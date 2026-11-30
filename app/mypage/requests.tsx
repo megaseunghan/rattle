@@ -67,7 +67,7 @@ export default function RequestApprovalsScreen() {
                     <View style={styles.dayList}>
                       {req.days.map(d => (
                         <Text key={d.day_of_week} style={styles.dayLine}>
-                          {WEEKDAYS[d.day_of_week]}요일 · {d.is_working ? d.start_time && d.end_time ? shiftRangeText(d.start_time, d.end_time, '-') : '시간 미설정' : '휴무'}
+                          {WEEKDAYS[d.day_of_week]}요일 · {d.is_working ? d.start_time && d.end_time ? shiftRangeText(d.start_time, d.end_time) : '시간 미설정' : '휴무'}
                         </Text>
                       ))}
                     </View>

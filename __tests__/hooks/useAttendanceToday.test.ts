@@ -59,3 +59,17 @@ describe('익일 근무와 요일 스케줄 짝짓기', () => {
     expect(scheduleForShift(undefined, '2026-11-28')).toBeNull();
   });
 });
+
+it('토요일 새벽, 금요일에 출근한 근무 중이면 금요일 스케줄을 돌려준다', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-28T01:00:00+09:00'));
+  const start = { id: 'in', kind: 'clock_in', event_order: 1, work_date: '2026-11-27', punched_at: '2026-11-27T22:00:00+09:00' } as AttendancePunchWithEmployee;
+  mockRecords.mockResolvedValue({ status: 'success', data: { rows: [start], nextOffset: null } });
+  mockSchedule.mockResolvedValue([
+    { id: 'fri', day_of_week: 5, is_working: true, start_time: '22:00:00', end_time: '02:00:00' },
+    { id: 'sat', day_of_week: 6, is_working: true, start_time: '10:00:00', end_time: '18:00:00' },
+  ]);
+  const { result } = renderHook(() => useAttendanceToday('employee'));
+  await waitFor(() => expect(result.current.start?.id).toBe('in'));
+  await waitFor(() => expect(result.current.schedule?.id).toBe('fri'));
+  jest.restoreAllMocks();
+});

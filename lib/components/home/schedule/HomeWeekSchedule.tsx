@@ -69,6 +69,9 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
   const counts = ready ? { staff: headcount('staff'), part: headcount('part') } : null;
   const list = crew.filter(row => row.type === type);
   const shown = expanded ? list : list.slice(0, LIMIT);
+  // 새벽에 같은 사람이 어제·오늘 두 줄일 수 있으니 더 볼 인원은 사람 기준으로 센다.
+  const shownIds = new Set(list.slice(0, LIMIT).map(row => row.employeeId));
+  const hiddenPeople = new Set(list.slice(LIMIT).map(row => row.employeeId).filter(id => !shownIds.has(id))).size;
   return <View style={styles.root}>
     <HomeSectionHeader title="근무표" tabsLabel="근무자 구분" selected={type} onSelect={id => { setType(id); setExpanded(false); }}
       tabs={[{ id: 'staff', label: '직원', count: counts?.staff ?? null }, { id: 'part', label: '파트타이머', count: counts?.part ?? null }]} />
@@ -83,7 +86,7 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
           </View> : <Text style={styles.empty}>이날은 {TYPE_LABEL[type]} 근무가 없어요</Text>}
           {list.length > LIMIT && <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
             style={({ pressed }) => [styles.more, pressed && styles.pressed]}>
-            <Text style={styles.moreText}>{expanded ? '접기' : `${list.length - LIMIT}명 더 보기`}</Text>
+            <Text style={styles.moreText}>{expanded ? '접기' : hiddenPeople ? `${hiddenPeople}명 더 보기` : '더 보기'}</Text>
             <AppIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.gray600} accessible={false} />
           </Pressable>}
         </>}
@@ -114,11 +117,17 @@ function Axis({ range }: { range: { start: number; end: number } }) {
 }
 
 const STATE_LABEL: Partial<Record<ShiftState, string>> = { on: ', 근무 중', done: ', 퇴근' };
+/** 화면 읽기용. 익일 근무는 끝 시각 앞에 '다음 날'(어제부터 이어진 줄은 '오늘')을 붙인다. */
+function spokenRange(row: CrewRow): string {
+  const [from, to] = row.label.split('–');
+  const prefix = row.end <= 24 * 60 ? '' : row.carry ? '오늘 ' : '다음 날 ';
+  return `${from}부터 ${prefix}${to}까지`;
+}
 function CrewBar({ row, range, state }: { row: CrewRow; range: { start: number; end: number }; state: ShiftState }) {
   const { left, width } = position(range, row);
   const tone = state === 'on' ? styles.barOn : state === 'done' ? styles.barDone : styles.barPlan;
   const text = state === 'on' ? styles.onText : state === 'done' ? styles.barDoneText : styles.barPlanText;
-  return <View style={styles.crewRow} accessible accessibilityLabel={`${row.name}, ${TYPE_LABEL[row.type]}, ${row.label.replace('–', '부터 ')}까지${STATE_LABEL[state] ?? ''}`}>
+  return <View style={styles.crewRow} accessible accessibilityLabel={`${row.name}, ${TYPE_LABEL[row.type]}, ${spokenRange(row)}${STATE_LABEL[state] ?? ''}`}>
     <Text style={styles.crewName} numberOfLines={1}>{row.name}</Text>
     <View style={styles.track}>
       <View style={[styles.bar, tone, { left: `${left * 100}%`, width: `${width * 100}%` }]}>
