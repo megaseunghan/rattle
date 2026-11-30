@@ -174,3 +174,37 @@ it('잘못된 요일 파라미터는 무시한다', async () => {
   mockRouteDay = '7'; await mount();
   expect(screen.queryByTestId('schedule-editor-3')).toBeNull();
 });
+
+describe('익일 근무 편집', () => {
+  const setEnd = (current: string, hours: number, minutes = 0) => {
+    fireEvent.press(screen.getByLabelText(`종료 시간 ${current}`));
+    const date = new Date(); date.setHours(hours, minutes, 0, 0);
+    fireEvent(screen.getByTestId('schedule-time-picker'), 'onChange', { type: 'set' }, date);
+  };
+
+  it('끝이 시작보다 이르면 다음 날로 보여 주고 적용하면 목록에 익일로 표시한다', async () => {
+    await mount(); open();
+    setEnd('오후 7:00', 2);
+    expect(screen.getByLabelText('종료 시간 다음 날 오전 2:00')).toBeTruthy();
+    expect(screen.queryByTestId('schedule-time-error')).toBeNull();
+    fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+    expect(within(screen.getByTestId('schedule-day-3')).getByText('10:00 — 익일 02:00')).toBeTruthy();
+    expect(screen.getByLabelText(/^수요일 오전 10:00부터 다음 날 오전 2:00까지 근무/)).toBeTruthy();
+  });
+
+  it('시작과 끝이 같으면 적용을 막는다', async () => {
+    await mount(); open();
+    setEnd('오후 7:00', 10);
+    expect(screen.getByTestId('schedule-time-error')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+    expect(screen.getByTestId('schedule-editor-3')).toBeTruthy();
+  });
+
+  it('16시간 넘는 근무는 경고만 하고 적용할 수 있다', async () => {
+    await mount(); open();
+    setEnd('오후 7:00', 3);
+    expect(screen.getByTestId('schedule-time-warning')).toBeTruthy();
+    fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+    expect(screen.queryByTestId('schedule-editor-3')).toBeNull();
+  });
+});

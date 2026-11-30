@@ -1,4 +1,4 @@
-import { axisRange, axisTicks, crewForDay, kstNow, position, shiftState, weekDays } from '../../lib/components/home/schedule/weekSchedule';
+import { axisRange, axisTicks, carryoverForToday, crewForDay, kstNow, position, shiftState, weekDays } from '../../lib/components/home/schedule/weekSchedule';
 import type { Employee, EmployeeSchedule } from '../../types';
 
 const employee = (id: string, name: string, type: 'regular' | 'part_time', active = true) =>
@@ -46,4 +46,39 @@ it('오늘 근무는 지금 시각으로, 지난 날은 끝남, 앞날은 예정
 
 it('한국 시각으로 날짜와 분을 계산한다', () => {
   expect(kstNow(Date.parse('2026-11-26T15:30:00Z'))).toEqual({ date: '2026-11-27', minutes: 30 });
+});
+
+describe('22:00–02:00 익일 근무', () => {
+  const crew = [employee('a', '야간', 'part_time')];
+  const rows = [schedule('a', 5, '22:00:00', '02:00:00')]; // 금요일 22시 ~ 토요일 2시
+
+  it('토요일 새벽 1시에는 오늘 칸에 어제 근무가 근무 중으로 보인다', () => {
+    const [carry] = carryoverForToday(rows, crew, 6, 60);
+    expect(carry).toMatchObject({ employeeId: 'a', carry: true, start: 22 * 60, end: 26 * 60, label: '어제 22:00–02:00' });
+    expect(shiftState(carry, 'today', 60)).toBe('on');
+  });
+
+  it('새벽 2시가 지나면 오늘 칸에서 빠진다', () => {
+    expect(carryoverForToday(rows, crew, 6, 120)).toEqual([]);
+    expect(carryoverForToday(rows, crew, 6, 23 * 60)).toEqual([]);
+  });
+
+  it('어제 칸에서도 새벽 끝 시각 전까지는 근무 중, 지나면 끝남이다', () => {
+    const [row] = crewForDay(rows, crew, 5);
+    expect(shiftState(row, 'past', 60, true)).toBe('on');
+    expect(shiftState(row, 'past', 120, true)).toBe('done');
+    expect(shiftState(row, 'past', 60, false)).toBe('done');
+  });
+
+  it('시작 = 끝인 예전 근무는 막대 없이 시간 확인 필요로 남기고 축 계산에서 뺀다', () => {
+    const rows = crewForDay([schedule('a', 5, '09:00:00', '09:00:00')], crew, 5);
+    expect(rows).toEqual([expect.objectContaining({ employeeId: 'a', unknown: true, label: '시간 확인 필요' })]);
+    expect(axisRange(rows)).toEqual({ start: 540, end: 1320 });
+    expect(carryoverForToday([schedule('a', 5, '09:00:00', '09:00:00')], crew, 6, 60)).toEqual([]);
+  });
+
+  it('일요일 근무는 월요일 새벽으로 이어진다', () => {
+    const sunday = [schedule('a', 0, '23:00:00', '03:00:00')];
+    expect(carryoverForToday(sunday, crew, 1, 30)).toHaveLength(1);
+  });
 });

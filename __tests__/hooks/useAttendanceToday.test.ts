@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { latestAttendance, useAttendanceToday } from '../../lib/hooks/useAttendanceToday';
-import type { AttendancePunchWithEmployee } from '../../types';
+import { latestAttendance, scheduleForShift, useAttendanceToday } from '../../lib/hooks/useAttendanceToday';
+import type { AttendancePunchWithEmployee, EmployeeSchedule } from '../../types';
 import { notifyManager } from '@tanstack/react-query';
 import { queryClient as mockSharedQueryClient } from '../../lib/query/client';
 // 훅이 공용 쿼리 캐시를 쓰므로 테스트마다 비우고, 화면 알림을 동기로 받아 act 안에서 반영되게 한다.
@@ -43,4 +43,33 @@ it('동일 시각 정정·재출근은 서버 순서의 최신 근무만 보여�
   const reentry = punch('bbbb', 'clock_in', '09:00', 3), correctedEnd = punch('aaaa', 'clock_out', '09:00', 4);
   expect(latestAttendance([firstEnd, reentry, first])).toEqual({ start: reentry, end: undefined });
   expect(latestAttendance([correctedEnd, first, reentry, firstEnd])).toEqual({ start: reentry, end: correctedEnd });
+});
+
+describe('익일 근무와 요일 스케줄 짝짓기', () => {
+  const sched = (day_of_week: number, start_time: string, end_time: string) =>
+    ({ id: `s${day_of_week}`, store_id: 's', employee_id: 'e', day_of_week, is_working: true, start_time, end_time, updated_at: '' }) as EmployeeSchedule;
+  const schedules = [sched(5, '22:00:00', '02:00:00'), sched(6, '10:00:00', '18:00:00')];
+
+  it('토요일 새벽, 금요일에 출근한 근무 중에는 금요일 스케줄을 짝짓는다', () => {
+    expect(scheduleForShift(schedules, '2026-11-28', { work_date: '2026-11-27' })?.day_of_week).toBe(5);
+  });
+
+  it('출근 전이면 오늘 요일 스케줄을 짝짓는다', () => {
+    expect(scheduleForShift(schedules, '2026-11-28')?.day_of_week).toBe(6);
+    expect(scheduleForShift(undefined, '2026-11-28')).toBeNull();
+  });
+});
+
+it('토요일 새벽, 금요일에 출근한 근무 중이면 금요일 스케줄을 돌려준다', async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-28T01:00:00+09:00'));
+  const start = { id: 'in', kind: 'clock_in', event_order: 1, work_date: '2026-11-27', punched_at: '2026-11-27T22:00:00+09:00' } as AttendancePunchWithEmployee;
+  mockRecords.mockResolvedValue({ status: 'success', data: { rows: [start], nextOffset: null } });
+  mockSchedule.mockResolvedValue([
+    { id: 'fri', day_of_week: 5, is_working: true, start_time: '22:00:00', end_time: '02:00:00' },
+    { id: 'sat', day_of_week: 6, is_working: true, start_time: '10:00:00', end_time: '18:00:00' },
+  ]);
+  const { result } = renderHook(() => useAttendanceToday('employee'));
+  await waitFor(() => expect(result.current.start?.id).toBe('in'));
+  await waitFor(() => expect(result.current.schedule?.id).toBe('fri'));
+  jest.restoreAllMocks();
 });

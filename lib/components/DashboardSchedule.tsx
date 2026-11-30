@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { Colors } from '../../constants/colors';
 import type { WeeklyScheduleDay } from '../services/adminDashboard';
+import { shiftRangeText } from '../utils/overnightShift';
 const DAYS = [{ id: 1, label: '월' }, { id: 2, label: '화' }, { id: 3, label: '수' }, { id: 4, label: '목' }, { id: 5, label: '금' }, { id: 6, label: '토' }, { id: 0, label: '일' }];
 export function DashboardSchedule({ days, error, partial = false, onManage }: { days?: WeeklyScheduleDay[]; error?: boolean; partial?: boolean; onManage?: () => void }) {
   const [weekday, setWeekday] = useState(new Date().getDay());
@@ -26,7 +27,7 @@ export function DashboardSchedule({ days, error, partial = false, onManage }: { 
         </Pressable>;
       })}</View>
       <View style={styles.heading}><Text style={styles.dayTitle}>{DAYS.find(day => day.id === weekday)?.label}요일 · {selected?.headcount ?? 0}명</Text><Text style={styles.caption}>총 {selected?.totalHours ?? 0}시간</Text></View>
-      {shifts.length === 0 ? <Text style={styles.notice}>등록된 근무가 없어요</Text> : <View>{shifts.slice(currentPage * 4, currentPage * 4 + 4).map((shift, i) => <View key={`${shift.employeeName}-${i}`} style={styles.shift}><Text style={styles.name} numberOfLines={2}>{shift.employeeName}</Text><Text style={styles.time}>{shift.start} – {shift.end}</Text></View>)}</View>}
+      {shifts.length === 0 ? <Text style={styles.notice}>등록된 근무가 없어요</Text> : <View>{shifts.slice(currentPage * 4, currentPage * 4 + 4).map((shift, i) => <View key={`${shift.employeeName}-${i}`} style={styles.shift}><Text style={styles.name} numberOfLines={2}>{shift.employeeName}</Text><Text style={styles.time}>{shiftRangeText(shift.start, shift.end)}</Text></View>)}</View>}
       {lastPage > 0 && <View style={styles.pages}><Pressable accessibilityRole="button" accessibilityLabel="이전 근무자" disabled={currentPage === 0} onPress={() => setPage(currentPage - 1)} style={styles.pageButton}><Text style={{ color: currentPage === 0 ? Colors.gray300 : Colors.action }}>이전</Text></Pressable><Text style={styles.caption}>{currentPage + 1} / {lastPage + 1}</Text><Pressable accessibilityRole="button" accessibilityLabel="다음 근무자" disabled={currentPage === lastPage} onPress={() => setPage(currentPage + 1)} style={styles.pageButton}><Text style={{ color: currentPage === lastPage ? Colors.gray300 : Colors.action }}>다음</Text></Pressable></View>}
     </>}
   </View>;

@@ -15,6 +15,7 @@ import { AppBar } from '../../lib/components/ui';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { NumericText } from '../../lib/components/ui/NumericText';
 import { EmployeeSchedule } from '../../types';
+import { shiftRangeText } from '../../lib/utils/overnightShift';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const DISPLAY_DAYS = [1, 2, 3, 4, 5, 6, 0];
@@ -23,7 +24,7 @@ function scheduleLabel(row: EmployeeSchedule | undefined): string {
   if (!row) return '미설정';
   if (!row.is_working) return '휴무';
   if (!row.start_time || !row.end_time) return '시간 미설정';
-  return `${row.start_time.slice(0, 5)} – ${row.end_time < row.start_time ? '익일 ' : ''}${row.end_time.slice(0, 5)}`;
+  return shiftRangeText(row.start_time, row.end_time);
 }
 function MenuRow({ illustration, label, onPress, withBorder }: {
   illustration: IllustrationName; label: string; onPress: () => void; withBorder?: boolean;

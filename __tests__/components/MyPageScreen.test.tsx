@@ -124,3 +124,9 @@ it('KST 자정이 지나면 오늘 요일을 갱신한다', async () => {
   act(() => jest.advanceTimersByTime(60_000));
   expect(screen.getByLabelText(/^오늘 근무 월요일 오늘은 쉬는 날이에요/)).toBeTruthy();
 });
+
+it('오늘 근무가 자정을 넘으면 끝 시각에 익일을 붙인다', async () => {
+  mockSchedule = [{ id: 'wed', day_of_week: 3, is_working: true, start_time: '22:00:00', end_time: '02:00:00' }];
+  render(<MyPageScreen />);
+  await waitFor(() => expect(screen.getByLabelText(/22:00 – 익일 02:00/)).toBeTruthy());
+});

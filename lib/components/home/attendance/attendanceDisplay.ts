@@ -1,5 +1,6 @@
 /** S04 홈 출퇴근 칸에 보여 줄 문구. 출근 전·근무 중·근무 끝 세 상태다. */
 import { attendanceTime } from '../../../hooks/attendanceTime';
+import { shiftRangeText } from '../../../utils/overnightShift';
 
 export type AttendanceAction = 'in' | 'out' | null;
 export interface AttendanceDisplay { label: string; value: string; action: AttendanceAction }
@@ -17,6 +18,6 @@ export function attendanceDisplay(input: { start?: Punch; end?: Punch; schedule?
   const { start, end, schedule } = input;
   if (start && end) return { label: '오늘 근무 끝', value: `${attendanceTime(start.punched_at)} ~ ${attendanceTime(end.punched_at)}`, action: null };
   if (start) return { label: `출근 ${attendanceTime(start.punched_at)} · 근무 중`, value: workedText(start.punched_at, nowMs), action: 'out' };
-  const planned = schedule?.start_time && schedule.end_time ? `${schedule.start_time.slice(0, 5)} ~ ${schedule.end_time.slice(0, 5)}` : '정해진 근무가 없어요';
+  const planned = schedule?.start_time && schedule.end_time ? shiftRangeText(schedule.start_time, schedule.end_time, ' ~ ') : '정해진 근무가 없어요';
   return { label: '오늘 근무', value: planned, action: 'in' };
 }

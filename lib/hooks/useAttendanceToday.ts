@@ -6,7 +6,7 @@ import { queryClient, queryKeys, useQueryScope } from '../query';
 import { STALE_TIME } from '../query/staleTimes';
 import { getAttendancePunches } from '../services/attendance';
 import { getEmployeeSchedule } from '../services/schedule';
-import type { AttendancePunchWithEmployee } from '../../types';
+import type { AttendancePunchWithEmployee, EmployeeSchedule } from '../../types';
 
 export { attendanceTime } from './attendanceTime';
 
@@ -24,6 +24,16 @@ export function latestAttendance(rows: AttendancePunchWithEmployee[]) {
   if (!latest) return { start: undefined, end: undefined };
   if (latest.kind === 'clock_in') return { start: latest, end: undefined };
   return { start: ordered.slice(1).find(row => row.kind === 'clock_in'), end: latest };
+}
+
+/**
+ * 지금 보이는 근무와 짝지을 요일 스케줄. 근무는 출근한 날짜에 귀속하므로,
+ * 어제 시작한 익일 근무(새벽 근무 중이거나 오늘 새벽에 끝남)에는 어제 요일 스케줄을 짝짓는다.
+ */
+export function scheduleForShift(schedules: readonly EmployeeSchedule[] | undefined, day: string, start?: Pick<AttendancePunchWithEmployee, 'work_date'>): EmployeeSchedule | null {
+  const workDate = start?.work_date ?? day;
+  const weekday = new Date(`${workDate}T12:00:00+09:00`).getUTCDay();
+  return schedules?.find(row => row.day_of_week === weekday && row.is_working) ?? null;
 }
 
 /** 오늘 근무와, 자정을 넘긴 진행 중 근무(또는 오늘 끝난 어제 출근)만 남긴다. */
@@ -86,10 +96,10 @@ export function useAttendanceToday(employeeId?: string, active = true, refreshKe
 
   const hasTarget = !!store && !!user && !!employeeId;
   const rows = hasTarget ? punches.data ?? [] : [];
-  const kstWeekday = new Date(`${day}T12:00:00+09:00`).getUTCDay();
-  const schedule = hasTarget ? schedules.data?.find(row => row.day_of_week === kstWeekday && row.is_working) ?? null : null;
+  const latest = latestAttendance(rows);
+  const schedule = hasTarget ? scheduleForShift(schedules.data, day, latest.start) : null;
   const loading = hasTarget && punches.isPending && !punches.isError;
   const error = hasTarget && punches.isError ? READ_ERROR : '';
   const scope = JSON.stringify([accessScope, storeId, employeeId ?? null, day]);
-  return { scope, rows, schedule, loading, error, scheduleError: hasTarget && schedules.isError, ...latestAttendance(rows), refetch };
+  return { scope, rows, schedule, loading, error, scheduleError: hasTarget && schedules.isError, ...latest, refetch };
 }

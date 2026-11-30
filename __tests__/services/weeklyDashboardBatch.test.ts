@@ -49,6 +49,24 @@ it('weekly schedules read all working weekdays with names once and preserve grou
   expect(result[3].headcount).toBe(0); expect(result.length).toBe(7);
 });
 
+it('22:00–02:00 익일 근무는 주간 합계에 4시간으로 더하고 끝 시각은 02:00으로 보낸다', async () => {
+  mockFrom.mockReturnValue(query([
+    { day_of_week:5,start_time:'22:00:00',end_time:'02:00:00',employees:{name:'night'} },
+    { day_of_week:5,start_time:'18:00:00',end_time:'23:00:00',employees:{name:'evening'} },
+    { day_of_week:5,start_time:'09:00:00',end_time:'09:00:00',employees:{name:'broken'} },
+  ]));
+  const result=await getWeeklyScheduleBreakdown('a');
+  const friday=result.find(day=>day.weekday===5)!;
+  // 시작 = 끝(broken)은 인원·목록에는 남고 합계·겹침에서만 빠진다
+  expect(friday).toMatchObject({headcount:3,totalHours:9,maxOverlap:2});
+  expect(friday.shifts).toEqual([
+    {employeeName:'night',start:'22:00',end:'02:00'},
+    {employeeName:'evening',start:'18:00',end:'23:00'},
+    {employeeName:'broken',start:'09:00',end:'09:00'},
+  ]);
+  expect(friday.segments.every(segment=>segment.endMin>segment.startMin)).toBe(true);
+});
+
 it('schedule approval invalidates once even if status update fails after schedule commit', async () => {
   mockFrom.mockImplementation(table => table === 'employee_schedules'
     ? { upsert: async () => ({ error: null }) }
