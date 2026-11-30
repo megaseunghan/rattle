@@ -1,4 +1,5 @@
 import { usePayrollDeductionDraft, PayrollDeductionDraft } from '../../lib/hooks/usePayrollDeductionDraft';
+import { SectionShell } from '../../lib/components/section/SectionShell';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { SheetModal } from '../../lib/components/ui/SheetModal';
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: DESIGN.md · designed-as-app */
@@ -474,7 +475,6 @@ export function PayrollScreen({ active = true }: { active?: boolean }) {
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <View style={styles.topBar}>
-        <Text style={styles.title}>{isAdmin ? '직원관리' : '내 급여'}</Text>
         <View style={styles.topBarRight}>
           {isAdmin && (
             <TouchableOpacity
@@ -690,7 +690,7 @@ export function PayrollScreen({ active = true }: { active?: boolean }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
   topBar: {
-    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 12,
+    flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: 12,
     paddingHorizontal: 20, paddingTop: 16, paddingBottom: 14,
     backgroundColor: 'transparent',
   },
@@ -813,4 +813,7 @@ const styles = StyleSheet.create({
   saveBtnText: { fontSize: 14, fontWeight: '600', color: Colors.white },
 });
 
-export default PayrollScreen;
+/** 더보기 바로가기 화면(상단 바 '매장 › 인건비'). */
+export default function PayrollScreenRoute() {
+  return <SectionShell title="인건비"><PayrollScreen /></SectionShell>;
+}

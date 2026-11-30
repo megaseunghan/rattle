@@ -57,7 +57,7 @@
   },
   {
     "id": "S05",
-    "source": "app/(tabs)/payroll.tsx",
+    "source": "app/payroll/index.tsx",
     "name": "직원관리·내 급여",
     "access": "관리자 수정, 구성원 본인 범위",
     "input": "직원 이름·조건·월·공제; 저장된 gross 이내의 0 이상 정수 공제액; 신규 PT 근무 입력은 일별 패널, 과거 월 제출 반영은 기존 경로 유지",
@@ -71,7 +71,7 @@
   },
   {
     "id": "S06",
-    "source": "app/(tabs)/purchases.tsx",
+    "source": "app/purchases/index.tsx",
     "name": "매입 목록",
     "access": "재무 조회 허용 구성원; 유형 관리 관리자",
     "input": "기간·유형·분류·검색",
@@ -85,7 +85,7 @@
   },
   {
     "id": "S07",
-    "source": "app/(tabs)/stock.tsx",
+    "source": "app/stock/index.tsx",
     "name": "재고 및 레시피 탭",
     "access": "승인 구성원; PT도 레시피 조회; 확인된 관리자/정규직은 관리, PT는 재고 수량만 변경",
     "input": "검색·분류·수량",

@@ -1,6 +1,6 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
-import { EmployeeCard } from '../../app/(tabs)/payroll';
+import { EmployeeCard } from '../../app/payroll/index';
 import { Employee, Payroll } from '../../types';
 jest.mock('expo-router', () => ({ router: {}, useFocusEffect: jest.fn(), useNavigation: jest.fn() }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: jest.fn() }));
@@ -84,7 +84,7 @@ it('다른 매장·월에는 이전 초안이 섞이지 않는다', () => {
  expect(screen.queryByText('편집 중 예상 실수령액 · 미저장')).toBeNull();
 });
 it('월 이동을 취소하면 공제 초안을 유지하고 이동 확정 후에는 버린다', async () => {
- const { PayrollScreen } = require('../../app/(tabs)/payroll');
+ const { PayrollScreen } = require('../../app/payroll/index');
  const { Alert } = require('react-native');
  require('../../lib/contexts/AuthContext').useAuth.mockReturnValue({ store: { id: 's' }, currentRole: 'admin', canManageStore: true, access: { is_owner: true }, user: { id: 'u' } });
  require('../../lib/hooks/useEmployees').useEmployees.mockReturnValue({ employees: [{ ...employee, store_id: 's', is_active: true, joined_at: '2026-01-01', created_at: '2026-01-01' }], loading: false, refetch: jest.fn() });

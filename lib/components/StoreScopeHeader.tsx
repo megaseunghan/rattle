@@ -15,10 +15,12 @@ export function StoreScopeHeader({ name, onPress }: { name: string; onPress: () 
   </SafeAreaView>;
 }
 
-export function StoreScopePicker({ visible, stores, selectedId, allSelected, allowAll, required, busy, error, onSelect, onAll, onClose }: {
+export function StoreScopePicker({ visible, stores, selectedId, allSelected, allowAll, required, busy, error, onSelect, onAll, onClose, onAddStore }: {
   visible: boolean; stores: { id: string; name: string }[]; selectedId?: string; allSelected: boolean;
   allowAll: boolean; required: boolean; busy: boolean; error: string | null;
   onSelect: (id: string) => void; onAll: () => void; onClose: () => void;
+  /** 더보기에서 연 시트: 맨 아래 '매장 추가·참여하기'. */
+  onAddStore?: () => void;
 }) {
   const [search, setSearch] = useState('');
   const matches = stores.filter(store => store.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
@@ -36,6 +38,7 @@ export function StoreScopePicker({ visible, stores, selectedId, allSelected, all
           {allowAll && !required && !search.trim() && <Pressable style={styles.row} disabled={busy} onPress={() => { setSearch(''); onAll(); }} accessibilityRole="button" accessibilityState={{ selected: allSelected }}><Text style={styles.rowName}>전체 매장</Text>{allSelected && <AppIcon name="checkmark-circle" size={22} color={Colors.deeper} />}</Pressable>}
           {matches.map(store => <Pressable key={store.id} style={styles.row} disabled={busy} onPress={() => onSelect(store.id)} accessibilityRole="button" accessibilityState={{ selected: !allSelected && selectedId === store.id }}><Text style={styles.rowName}>{store.name}</Text>{!allSelected && selectedId === store.id && <AppIcon name="checkmark-circle" size={22} color={Colors.deeper} />}</Pressable>)}
           {matches.length === 0 && <Text style={styles.empty}>검색 결과가 없어요</Text>}
+          {onAddStore && !required && !search.trim() && <Pressable style={styles.row} disabled={busy} onPress={() => { setSearch(''); onAddStore(); }} accessibilityRole="button"><AppIcon name="add" size={20} color={Colors.action} /><Text style={[styles.rowName, styles.addName]}>매장 추가·참여하기</Text></Pressable>}
         </ScrollView>
       </SafeAreaView>
     </View>
@@ -46,5 +49,5 @@ const styles = StyleSheet.create({
   header: { backgroundColor: Colors.glass.background }, scopeButton: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, marginHorizontal: 20 }, scopeName: { flex: 1, color: Colors.black, fontSize: 15, fontWeight: '700' },
   overlay: { flex: 1, backgroundColor: Colors.overlaySheet, justifyContent: 'flex-end' }, sheet: { maxHeight: '80%', backgroundColor: Colors.homeCanvas, paddingHorizontal: 20, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 12 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, title: { fontSize: 20, fontWeight: '700', color: Colors.black }, close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }, hint: { color: Colors.gray600, fontSize: 13, lineHeight: 20 },
-  search: { minHeight: 48, borderWidth: 1, borderColor: Colors.gray200, backgroundColor: Colors.white, borderRadius: 14, paddingHorizontal: 14, marginVertical: 12, color: Colors.black }, list: { flexGrow: 0 }, row: { minHeight: 54, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: Colors.gray200 }, rowName: { flex: 1, fontSize: 16, color: Colors.black, fontWeight: '600' }, empty: { padding: 24, color: Colors.gray600, textAlign: 'center' }, error: { color: Colors.danger, fontSize: 14, marginBottom: 10 }, loading: { flexDirection: 'row', gap: 10, paddingBottom: 12 },
+  search: { minHeight: 48, borderWidth: 1, borderColor: Colors.gray200, backgroundColor: Colors.white, borderRadius: 14, paddingHorizontal: 14, marginVertical: 12, color: Colors.black }, list: { flexGrow: 0 }, row: { minHeight: 54, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: 1, borderBottomColor: Colors.gray200 }, rowName: { flex: 1, fontSize: 16, color: Colors.black, fontWeight: '600' }, addName: { color: Colors.action }, empty: { padding: 24, color: Colors.gray600, textAlign: 'center' }, error: { color: Colors.danger, fontSize: 14, marginBottom: 10 }, loading: { flexDirection: 'row', gap: 10, paddingBottom: 12 },
 });

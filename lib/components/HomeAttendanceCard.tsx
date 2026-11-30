@@ -1,5 +1,5 @@
 /* S04 홈 출퇴근 칸(2026-11-27 확정 시안): 이름·직책, 출근 시각·근무 시간, 출근/퇴근 버튼(QR 화면으로 이동). */
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/colors';
@@ -7,6 +7,7 @@ import { Fonts } from '../../constants/fonts';
 import { CardStyle, Radius, Spacing, Type } from '../../constants/designTokens';
 import type { Employee } from '../../types';
 import { useAuth } from '../contexts/AuthContext';
+import { TabPagerContext } from '../contexts/TabPagerContext';
 import { useAttendanceToday } from '../hooks/useAttendanceToday';
 import { ErrorMessage } from './ErrorMessage';
 import { Skeleton, SkeletonGroup } from './skeleton';
@@ -33,10 +34,11 @@ export function HomeAttendanceCard({ employeeId, employee, active, refreshKey }:
   const working = !!record.start && !record.end;
   const now = useMinuteClock(active && working);
   const role = storeRole ? ROLE_LABELS[storeRole] : '역할 확인 중';
+  const pager = useContext(TabPagerContext);
   const display = attendanceDisplay(record, now);
   const name: string | null = employee?.name || user?.user_metadata?.full_name || null;
   return <View style={s.card}>
-    <Pressable accessibilityRole="button" accessibilityLabel="내 정보 보기" onPress={() => router.push('/mypage')} style={s.identity}>
+    <Pressable accessibilityRole="button" accessibilityLabel="내 근무 보기" onPress={() => { if (pager) pager.goToTab('work'); else router.push('/mypage'); }} style={s.identity}>
       {!!name && <Text style={s.name} numberOfLines={1}>{name}님</Text>}
       <Text style={s.pill}>{role}</Text>
       {employee?.is_probation && <Text style={[s.pill, s.probation]}>수습중</Text>}

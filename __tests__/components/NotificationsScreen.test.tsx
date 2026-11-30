@@ -40,10 +40,10 @@ it('응답 대기 중 연속 삭제를 차단한다', async () => {
  await act(async () => { finish(); });
 });
 
-it('관리자 미처리 알림은 급여 탭으로 이동한다', () => {
+it('관리자 미처리 알림은 인건비 화면으로 이동한다', () => {
  mockState.notifications=[{ ...items[0], type: 'attendance_labor_failed', message: '인건비 확인' }];
  render(<NotificationsScreen />); fireEvent.press(screen.getByLabelText('인건비 확인'));
- expect(require('expo-router').router.push).toHaveBeenCalledWith({ pathname: '/(tabs)', params: { targetTab: 'payroll', homeScope: 'store' } });
+ expect(require('expo-router').router.push).toHaveBeenCalledWith({ pathname: '/payroll', params: {} });
 });
 it('직원 퇴근 누락 알림은 해당 원본 정정으로 이동한다', () => {
  mockRole='employee'; mockState.notifications=[{ ...items[0], type: 'attendance_missing_checkout', attendance_punch_id: 'old-in', message: '퇴근 기록 확인' }];

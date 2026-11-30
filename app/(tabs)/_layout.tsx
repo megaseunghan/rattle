@@ -13,24 +13,21 @@ import { GlassBackdrop } from '../../lib/components/GlassBackdrop';
 import { Colors } from '../../constants/colors';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useEmployees } from '../../lib/hooks/useEmployees';
-import { resolveSelfEmployee } from '../../lib/utils/resolveSelfEmployee';
-import { TabPagerContext, TabName, HomeMode, useTabPager } from '../../lib/contexts/TabPagerContext';
+import { TabPagerContext, TabName, HomeMode, ScopeTarget, useTabPager } from '../../lib/contexts/TabPagerContext';
 import { StoreScopePicker } from '../../lib/components/StoreScopeHeader';
-import { MoreDrawer } from '../../lib/components/MoreDrawer';
+import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
+import { isSectionName, isTabName, openSection } from '../../lib/navigation/sections';
+import { MoreTab } from '../../lib/components/more/MoreTab';
+import { MyWorkPanel } from '../../lib/components/work/MyWorkPanel';
 import { HomeScreen } from './index';
-import { StockScreen } from './stock';
-import { PurchasesScreen } from './purchases';
-import { PayrollScreen } from './payroll';
 import { AdminDashboardScreen } from '../admin/index';
-import { PosScreen } from '../pos/index';
 
-const TAB_CONFIG: Record<TabName, { label: string; icon: keyof typeof AppIcon.glyphMap; iconActive: keyof typeof AppIcon.glyphMap }> = {
-  home:      { label: '홈',   icon: 'home-outline',        iconActive: 'home' },
-  stock:     { label: '재고', icon: 'cube-outline',         iconActive: 'cube' },
-  purchases: { label: '매입', icon: 'cart-outline',         iconActive: 'cart' },
-  payroll:   { label: '인건비', icon: 'people-outline',     iconActive: 'people' },
-  sales:     { label: '매출', icon: 'stats-chart-outline',  iconActive: 'stats-chart' },
-  more:      { label: '설정', icon: 'ellipsis-horizontal',  iconActive: 'ellipsis-horizontal' },
+/** 하단 탭 3개 '홈 | 내 근무 | 더보기'(DESIGN.md 2026-11-30). 매출·매입·재고 등은 더보기 바로가기 화면(lib/navigation/sections.ts). */
+const TABS: TabName[] = ['home', 'work', 'more'];
+const TAB_CONFIG: Record<TabName, { label: string; title?: string; icon: keyof typeof AppIcon.glyphMap; iconActive: keyof typeof AppIcon.glyphMap }> = {
+  home: { label: '홈', icon: 'home-outline', iconActive: 'home' },
+  work: { label: '내 근무', title: '내 근무', icon: 'time-outline', iconActive: 'time-outline' },
+  more: { label: '더보기', icon: 'grid-outline', iconActive: 'grid' },
 };
 
 function TabIcon({ tab, focused, badge }: { tab: TabName; focused: boolean; badge?: number }) {
@@ -53,15 +50,12 @@ function TabIcon({ tab, focused, badge }: { tab: TabName; focused: boolean; badg
 }
 
 export default function TabsLayout() {
-  const { user, store, stores, switchStore, currentRole, realRole, canViewOwnerDashboard, storeRole, devPreviewMode, devPreviewEmployeeId, canReadFinancials } = useAuth();
-  const { employees, refetch } = useEmployees();
+  const { store, stores, switchStore, currentRole, canViewOwnerDashboard, devPreviewMode } = useAuth();
+  const { refetch } = useEmployees();
   const { unreadCount } = useNotifications();
+  const canWrite = useScopedWriteGuard([]);
 
   useEffect(() => { refetch(); }, [refetch]);
-
-  // 파트타이머는 하단 탭을 홈·재고·설정으로 간소화 (관리자 테스트 미리보기도 반영)
-  const myEmployee = resolveSelfEmployee(employees, user?.id, devPreviewEmployeeId);
-  const isPartTime = storeRole === 'part_timer';
 
   // 사장님 본인(미리보기 아님)일 때만 홈 탭이 통합 대시보드/매장 홈을 오갈 수 있음
   const insets = useSafeAreaInsets();
@@ -71,25 +65,21 @@ export default function TabsLayout() {
   const effectiveHomeMode: HomeMode = isOwnerAdminSelf ? homeMode : 'store';
   const setHomeMode = useCallback((mode: HomeMode) => { requestedPage.current = null; setHomeModeState(mode); if (mode === 'dashboard') { setActiveIndex(0); pagerRef.current?.setPageWithoutAnimation(0); } }, []);
 
-  // 스와이프 가능한 탭 순서 — 더보기는 이제 페이지가 아니라 드로어라 여기 없음
-  const tabs: TabName[] = useMemo(
-    () => !canReadFinancials ? ['home', 'stock'] : isPartTime ? ['home', 'stock'] : ['home', 'stock', 'purchases', 'payroll', 'sales'],
-    [isPartTime, canReadFinancials]
-  );
+  // 세 탭은 모든 역할에 같다. 역할별 차이는 각 탭 안(더보기 바로가기·내 근무 메뉴)에서 난다.
+  const tabs = TABS;
 
   const tabRouter = useRouter();
   const pagerRef = useRef<PagerView>(null);
   const requestedPage = useRef<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const [visited, setVisited] = useState<Set<number>>(new Set([0]));
-  const [moreOpen, setMoreOpen] = useState(false);
   const [pickerVisible, setPickerVisible] = useState(false);
-  const [pendingTab, setPendingTab] = useState<TabName | undefined>();
+  const [pendingTab, setPendingTab] = useState<ScopeTarget | undefined>();
   const [containerHeight, setContainerHeight] = useState<number>();
   const [switching, setSwitching] = useState(false);
   const [innerGestureActive, setInnerGestureActive] = useState(false);
   const gestureOwners = useRef(new Set<string>());
-  const pagerCanScroll = effectiveHomeMode !== 'dashboard' && !switching && !moreOpen;
+  const pagerCanScroll = effectiveHomeMode !== 'dashboard' && !switching;
   const pagerCanScrollRef = useRef(pagerCanScroll); pagerCanScrollRef.current = pagerCanScroll;
   const setPagerGestureActive = useCallback((owner: string, active: boolean, allTouchesEnded = false) => {
     if (allTouchesEnded) gestureOwners.current.clear();
@@ -115,10 +105,13 @@ export default function TabsLayout() {
     const date = new Date();
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
   });
-  const openStorePicker = useCallback((targetTab?: TabName) => {
+  const showTab = useCallback((index: number) => {
+    setVisited(prev => prev.has(index) ? prev : new Set(prev).add(index)); setActiveIndex(index); pagerRef.current?.setPageWithoutAnimation(index);
+  }, []);
+  const openStorePicker = useCallback((targetTab?: ScopeTarget) => {
     setPendingTab(targetTab); setSwitchError(null); setPickerVisible(true);
   }, []);
-  const selectStoreScope = useCallback(async (storeId: string, targetTab?: TabName) => {
+  const selectStoreScope = useCallback(async (storeId: string, targetTab?: ScopeTarget) => {
     if (switching) return;
     setSwitching(true); setSwitchError(null);
     try {
@@ -127,16 +120,14 @@ export default function TabsLayout() {
       setHomeMode('store');
       setPickerVisible(false);
       const destination = targetTab ?? pendingTab;
-      if (destination) {
-        const index = tabs.indexOf(destination);
-        if (index >= 0) { setVisited(prev => new Set(prev).add(index)); setActiveIndex(index); pagerRef.current?.setPageWithoutAnimation(index); }
-      }
+      if (isTabName(destination)) showTab(tabs.indexOf(destination));
+      else if (isSectionName(destination)) openSection(destination);
       setPendingTab(undefined);
     } catch (error) {
       setSwitchError('매장을 바꾸지 못했어요. 다시 선택해 주세요.');
       throw error;
     } finally { setSwitching(false); }
-  }, [switching, switchStore, effectiveHomeMode, setHomeMode, pendingTab, tabs]);
+  }, [switching, switchStore, effectiveHomeMode, setHomeMode, pendingTab, tabs, showTab]);
   const routeParams = useLocalSearchParams<{ targetTab?: string; homeScope?: string; month?: string }>();
   useEffect(() => {
     if (!routeParams.targetTab) return;
@@ -144,27 +135,16 @@ export default function TabsLayout() {
     const restoringAll = routeParams.homeScope === 'all' && isOwnerAdminSelf;
     if (restoringAll) setHomeMode('dashboard');
     else if (routeParams.homeScope === 'store') setHomeMode('store');
-    const index = tabs.indexOf(routeParams.targetTab as TabName);
-    if (index > 0 && effectiveHomeMode === 'dashboard' && routeParams.homeScope !== 'store') { openStorePicker(routeParams.targetTab as TabName); }
-    else if (index >= 0) {
-      setVisited(prev => new Set(prev).add(index));
-      setActiveIndex(index);
-      pagerRef.current?.setPageWithoutAnimation(index);
-    }
+    // 예전 탭 이름(stock·purchases·payroll·sales)은 이제 바로가기 화면이라 그 화면을 연다.
+    const target = routeParams.targetTab;
+    const needsStore = (isSectionName(target) || (isTabName(target) && target !== 'home')) && effectiveHomeMode === 'dashboard' && routeParams.homeScope !== 'store';
+    if (needsStore) openStorePicker(target as ScopeTarget);
+    else if (isTabName(target)) showTab(tabs.indexOf(target));
+    else if (isSectionName(target)) openSection(target, routeParams.month);
     tabRouter.setParams({ targetTab: undefined, homeScope: undefined, month: undefined });
   }, [routeParams.targetTab, tabs, tabRouter]);
 
-  // 파트타이머 여부가 바뀌어 탭 개수가 줄면 인덱스 보정
-  useEffect(() => {
-    if (activeIndex >= tabs.length) {
-      setActiveIndex(0);
-      setVisited(new Set([0]));
-      pagerRef.current?.setPageWithoutAnimation(0);
-    }
-  }, [tabs.length, activeIndex]);
-
   const goToTab = useCallback((tab: TabName) => {
-    if (tab === 'more') { setMoreOpen(true); return; }
     if (tab !== 'home' && effectiveHomeMode === 'dashboard') { openStorePicker(tab); return; }
     setReturnScope('store');
     const idx = tabs.indexOf(tab);
@@ -197,7 +177,8 @@ export default function TabsLayout() {
         <GlassBackdrop />
         <View style={{ paddingTop: insets.top }}>
           <StoreAppBar name={effectiveHomeMode === 'dashboard' ? '전체 매장' : store?.name ?? '매장 선택'} unreadCount={unreadCount}
-            onMenu={() => setMoreOpen(true)}
+            title={TAB_CONFIG[activeTab].title}
+            onStorePress={activeTab === 'more' ? () => openStorePicker() : undefined}
             onNotifications={() => tabRouter.push('/notifications')} />
         </View>
         <PagerView
@@ -228,12 +209,8 @@ export default function TabsLayout() {
         <StoreScopePicker key={pickerVisible ? 'open' : 'closed'} visible={pickerVisible} stores={stores} selectedId={store?.id} allSelected={effectiveHomeMode === 'dashboard'} allowAll={isOwnerAdminSelf} required={!!pendingTab} busy={switching} error={switchError}
           onSelect={id => { void selectStoreScope(id).catch(() => {}); }}
           onAll={() => { setHomeMode('dashboard'); setPickerVisible(false); goToTab('home'); }}
+          onAddStore={canWrite() ? () => { setPickerVisible(false); tabRouter.push('/(auth)/select-store'); } : undefined}
           onClose={() => { if (!switching) { setPickerVisible(false); setPendingTab(undefined); } }} />
-
-        <MoreDrawer visible={moreOpen} onOpen={pickerVisible ? undefined : () => setMoreOpen(true)} onClose={() => setMoreOpen(false)}
-          allSelected={effectiveHomeMode === 'dashboard'}
-          onSelectStore={id => selectStoreScope(id)}
-          onAllStores={isOwnerAdminSelf ? () => { setHomeMode('dashboard'); goToTab('home'); } : undefined} />
       </View>
     </TabPagerContext.Provider>
   );
@@ -243,11 +220,8 @@ function TabPage({ tab, active }: { tab: TabName; active: boolean }) {
   const { homeMode } = useTabPager();
   switch (tab) {
     case 'home': return homeMode === 'dashboard' ? <AdminDashboardScreen embedded /> : <HomeScreen active={active} />;
-    case 'stock': return <StockScreen active={active} />;
-    case 'purchases': return <PurchasesScreen active={active} />;
-    case 'payroll': return <PayrollScreen active={active} />;
-    case 'sales': return <PosScreen active={active} />;
-    case 'more': return null;
+    case 'work': return <MyWorkPanel />;
+    case 'more': return <MoreTab active={active} />;
   }
 }
 

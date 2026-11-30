@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert } from 'react-native';
-import MyPageScreen from '../../app/mypage';
+import { MyWorkPanel as MyPageScreen } from '../../lib/components/work/MyWorkPanel';
 const mockPush = jest.fn(), mockReplace = jest.fn(), mockSignOut = jest.fn();
 const mockRefetch = jest.fn(), mockEmployeesRefetch = jest.fn();
 let mockRole = 'admin', mockRealRole = 'admin', mockMode = 'self', mockPreviewEmployee: string | null = null;
@@ -20,9 +20,6 @@ jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/icons/Illustration', () => ({ Illustration: ({ name, size }: any) => {
   const { View } = require('react-native'); return <View testID={`illustration-${name}`} style={{ width: size, height: size }} />;
 } }));
-jest.mock('../../lib/components/ui', () => ({ AppBar: ({ title }: any) => {
-  const { Text } = require('react-native'); return <Text>{title}</Text>;
-} }));
 beforeEach(() => {
   jest.clearAllMocks(); mockRole = 'admin'; mockRealRole = 'admin'; mockMode = 'self'; mockPreviewEmployee = null;
   mockUser = 'user'; mockStore = 'store'; mockLoading = false;
@@ -41,11 +38,10 @@ async function mount() {
 const toggle = () => fireEvent.press(screen.getByLabelText(/^오늘 근무/));
 it('화면형 소제목과 3D 메뉴를 표시하고 오늘 행은 초기 접힘이다', async () => {
   await mount();
-  for (const heading of ['내 정보', '근무 일정', '내 메뉴']) expect(screen.getByText(heading)).toBeTruthy();
+  for (const heading of ['근무 일정', '내 근무']) expect(screen.getByText(heading)).toBeTruthy();
   expect(screen.queryByTestId('mypage-weekly-schedule')).toBeNull();
   expect(screen.queryByLabelText('스케줄 설정')).toBeNull();
   expect(screen.getByTestId('illustration-payroll')).toBeTruthy();
-  expect(screen.getByTestId('illustration-staff')).toBeTruthy();
   expect(screen.getByTestId('illustration-review-pending')).toBeTruthy();
 });
 it('오늘 행을 눌러 주간 일정을 펼치고 재탭으로 접는다', async () => {
@@ -98,25 +94,28 @@ it('파트타이머 메뉴와 관리자 요청함 접근 조건을 유지한다'
   expect(screen.queryByLabelText('근무시간 제출')).toBeNull();
   fireEvent.press(screen.getByLabelText('근태 확인')); expect(mockPush).toHaveBeenCalledWith('/attendance/my-qr');
 });
-it('미리보기 중 개인정보 수정은 숨기고 기존 급여 경로는 유지한다', async () => {
+it('미리보기 중에도 기존 급여 경로를 유지한다', async () => {
   mockMode = 'regular'; mockPreviewEmployee = 'employee'; await mount();
-  expect(screen.queryByLabelText('개인정보 수정')).toBeNull();
   fireEvent.press(screen.getByLabelText('급여 명세서')); expect(mockPush).toHaveBeenCalledWith('/mypage/payslip');
 });
 it('직원 미연결이면 근무 영역과 급여 메뉴를 노출하지 않는다', async () => {
   mockUser = 'unlinked'; render(<MyPageScreen />);
   expect(screen.queryByText('근무 일정')).toBeNull();
   expect(screen.queryByLabelText('급여 명세서')).toBeNull();
-  expect(screen.getByLabelText('개인정보 수정')).toBeTruthy();
-});
-it('로그아웃은 기존 확인 후 실행 흐름을 유지한다', async () => {
-  await mount(); fireEvent.press(screen.getByLabelText('로그아웃'));
-  expect(mockSignOut).not.toHaveBeenCalled();
-  const actions = (Alert.alert as jest.Mock).mock.calls[0][2];
-  await act(async () => actions[1].onPress());
-  expect(mockSignOut).toHaveBeenCalledTimes(1); expect(mockReplace).toHaveBeenCalledWith('/(auth)/login');
+  expect(screen.getByText('매장 근무')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('요청함 (스케줄)')); expect(mockPush).toHaveBeenCalledWith('/mypage/requests');
 });
 
+it('이름·계정·로그아웃은 더보기 탭으로 옮겨 내 근무에는 두지 않는다', async () => {
+  await mount();
+  for (const label of ['로그아웃', '개인정보 수정']) expect(screen.queryByLabelText(label)).toBeNull();
+  expect(screen.queryByText('내 정보')).toBeNull();
+});
+
+it('연결된 직원도 관리 권한도 없으면 근무 메뉴 대신 안내를 보인다', () => {
+  mockUser = 'unlinked'; mockRole = 'member'; mockRealRole = 'member'; render(<MyPageScreen />);
+  expect(screen.getByText('연결된 직원 정보가 없어요. 매장 관리자에게 합류 승인을 요청해 주세요.')).toBeTruthy();
+});
 it('KST 자정이 지나면 오늘 요일을 갱신한다', async () => {
   jest.useFakeTimers(); jest.setSystemTime(new Date('2026-11-08T14:59:00Z'));
   await mount();

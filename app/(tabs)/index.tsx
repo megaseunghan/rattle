@@ -12,6 +12,7 @@ import { DailyOperationsHome } from '../../lib/components/DailyOperationsHome';
 import { useNotifications } from '../../lib/hooks/useNotifications';
 import { useTossSync } from '../../lib/hooks/useTossSync';
 import { useTabPager } from '../../lib/contexts/TabPagerContext';
+import { openSection } from '../../lib/navigation/sections';
 import { useStoreFillPrompt } from '../../lib/hooks/useStoreFillPrompt';
 import { resolveSelfEmployee, resolveSelfEmployeeId } from '../../lib/utils/resolveSelfEmployee';
 import { HomeAttendanceCard } from '../../lib/components/HomeAttendanceCard';
@@ -57,7 +58,7 @@ function useAlertAutoFold(identity: string) {
 
 export function HomeScreen({ active = true }: { active?: boolean }) {
   const { store, user, storeRole, canManageStore, devPreviewEmployeeId, canReadFinancials, access } = useAuth();
-  const { goToTab, innerGestureActive } = useTabPager();
+  const { innerGestureActive } = useTabPager();
   const { refetch: refetchNotifications } = useNotifications();
   const { employees, loading: employeesLoading, error: employeesError, denied: employeesDenied, refetch: refetchEmp } = useEmployees();
   const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
@@ -126,7 +127,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         <DailyOperationsHome active={active} refreshKey={refreshKey} isAdmin={canManageStore}
           canUseFinancialTabs={canReadFinancials && storeRoleAllowsFinancialTabs(canManageStore, storeRole)} />
         {canReadFinancials && <HomeProfitSection key={`${store?.id}-${user?.id}-${canManageStore}`} active={active} refreshKey={refreshKey}
-          onOpenPayroll={() => goToTab('payroll')} />}
+          onOpenPayroll={() => openSection('payroll')} />}
         {!!myEmployeeId && <HomeMyWork />}
         <Text style={styles.footerCaption}>{store?.name ?? ''} · {monthLabel}</Text>
       </ScrollView>

@@ -163,7 +163,7 @@ function NewPurchaseContent() {
     leaving.current = true;
     bypassLeaveGuard();
     if (router.canGoBack()) router.back();
-    else router.replace({ pathname: '/(tabs)', params: { targetTab: 'purchases', month, homeScope: 'store' } });
+    else router.replace({ pathname: '/purchases', params: { month } });
   }, [bypassLeaveGuard, month]);
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (leaveTimer.current) clearTimeout(leaveTimer.current); }, []);

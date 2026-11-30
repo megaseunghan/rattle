@@ -62,13 +62,13 @@
 
 **코드 구조**
 
-- **서비스 레이어**: DB 접근은 `lib/services/`에서만 하고 도메인별 hook이 service를 감싼다. 컴포넌트·훅에서 supabase를 직접 호출하지 않는다. 기존 예외(`useDashboard`·`useLowStockCount` 훅의 직접 호출, `MoreDrawer`·`StoreSetupWizard`의 서비스 직접 호출)는 따라 하지 않는다.
+- **서비스 레이어**: DB 접근은 `lib/services/`에서만 하고 도메인별 hook이 service를 감싼다. 컴포넌트·훅에서 supabase를 직접 호출하지 않는다. 기존 예외(`useDashboard`·`useLowStockCount` 훅의 직접 호출, `MoreTab`·`StoreSetupWizard`의 서비스 직접 호출)는 따라 하지 않는다.
 - **새 도메인 추가 순서**: `types/index.ts` → `lib/services/` → `lib/hooks/` → `app/`. 새 RPC를 만들면 서비스 계약과 `types/index.ts`를 함께 맞춘다.
 - **Toss API**: 모든 호출은 `toss-proxy` Edge Function 경유(`tossProxyRequest`). `toss-proxy`는 소유자·승인 멤버의 주문/카탈로그 GET만 허용하며 이 제약을 완화하지 않는다.
 - **색상·서체**: `Colors.*` 등 `constants/` 토큰을 쓰고 hex를 새로 넣지 않는다(`HomeWorkflowEditor`·`home-financial/theme.ts`의 hex는 기존 예외). 매장별 컬러는 store.id 기준 매핑. 본문·한글은 Wanted Sans, 숫자 강조는 Geist(`NumericText`). 서체 패밀리는 2종으로 유지하고, `Fonts`의 `pretendard*`·`spaceGrotesk*` 별칭은 기존 화면이 쓰므로 지우지 않는다. `designTokens.ts` → `colors.ts` 단방향 import를 지킨다.
 - **화면 헤더**: 기본 Stack 헤더는 숨기고 화면 자체 AppBar/헤더만 쓴다. `(tabs)` 같은 내부 경로명을 뒤로가기 라벨로 노출하지 않는다.
 - **에러/로딩**: `ErrorMessage`, `LoadingSpinner` 공통 컴포넌트와 `getErrorMessage(e, '<안내>')`를 쓴다.
-- **인증·화면 구조**: 라우트·권한·캐시·POS 변경 전에 [협업·기술 참고](docs/에이전트-협업-기술참고.md)의 화면/폴더 구조·인증 흐름·POS 절을 읽고 현재 코드와 대조한다. 인증은 `app/_layout.tsx`·`lib/contexts/AuthContext.tsx`, 탭은 `app/(tabs)/_layout.tsx`에서 확인한다. 계정·매장·권한·기간 전환 시 이전 응답과 캐시가 섞이지 않게 한다.
+- **인증·화면 구조**: 라우트·권한·캐시·POS 변경 전에 [협업·기술 참고](docs/에이전트-협업-기술참고.md)의 화면/폴더 구조·인증 흐름·POS 절을 읽고 현재 코드와 대조한다. 인증은 `app/_layout.tsx`·`lib/contexts/AuthContext.tsx`, 탭은 `app/(tabs)/_layout.tsx`, 더보기 바로가기 경로는 `lib/navigation/sections.ts`에서 확인한다. 계정·매장·권한·기간 전환 시 이전 응답과 캐시가 섞이지 않게 한다.
 - **수습 직원**: `is_probation` 플래그 → UI 뱃지 + 급여 계산 시 90% 적용.
 
 **UI/UX**
@@ -121,9 +121,9 @@
 
 **화면**
 
-- `(tabs)` 안에서 렌더되는 화면(`admin/index`, `pos/index` 포함)은 named export와 `active` prop을 유지한다. `active`가 false면 조회·자동 동기화를 시작하지 않는다. 탭 목록·순서를 바꾸면 `TAB_CONFIG`·`TabName`·인덱스 보정·`targetTab` 복원을 함께 고친다. 가로 제스처는 `setPagerGestureActive`로 페이저를 잠근다.
-- `app/(tabs)/payroll.tsx`는 이미 크므로 새 로직은 `lib/` 아래로 분리한다.
-- 설정 화면은 쓰기 성공 후 새로고침 실패를 "저장됨, 새로고침 필요"로 표시하고 재저장을 유도하지 않는다(`savedNeedsRefresh`). 매장 삭제는 소프트 삭제 + 복구 기한 구조이며 확인 문구·대상 일치 검사를 약화하지 않는다. 탈퇴는 `MoreDrawer`에서 시작된다.
+- 하단 탭은 '홈 | 내 근무 | 더보기' 3개다(2026-11-30). 매출·매입·재고·인건비(`pos/index`·`purchases/index`·`stock/index`·`payroll/index`)는 더보기 바로가기 화면으로 named export·`active` prop을 유지하고 기본 내보내기가 `SectionShell`로 감싼다. `active`가 false면 조회·자동 동기화를 시작하지 않는다. 탭을 바꾸면 `TAB_CONFIG`·`TabName`·`targetTab` 복원(예전 탭 이름은 바로가기 화면으로 연다)을 함께 고친다. 가로 제스처는 `setPagerGestureActive`로 페이저를 잠근다.
+- `app/payroll/index.tsx`는 이미 크므로 새 로직은 `lib/` 아래로 분리한다.
+- 설정 화면은 쓰기 성공 후 새로고침 실패를 "저장됨, 새로고침 필요"로 표시하고 재저장을 유도하지 않는다(`savedNeedsRefresh`). 매장 삭제는 소프트 삭제 + 복구 기한 구조이며 확인 문구·대상 일치 검사를 약화하지 않는다. 탈퇴는 더보기 탭(`MoreTab`) 맨 아래에서 시작된다.
 - QA 로그인은 `isQaLoginEnabled()` 게이트 밖으로 노출하지 않는다.
 
 **DB·서버**
