@@ -5,7 +5,7 @@ import StockDetail from '../../app/stock/[id]';
 import StockNew from '../../app/stock/new';
 import RecipeDetail from '../../app/recipes/[id]';
 import RecipeNew from '../../app/recipes/new';
-import Recipes from '../../app/recipes';
+import { RecipesScreen as Recipes } from '../../app/recipes';
 import { StockScreen } from '../../app/stock/index';
 
 let mockManage = false;

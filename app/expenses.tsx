@@ -1,20 +1,7 @@
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { StyleSheet } from 'react-native';
-import { router } from 'expo-router';
-import { GlassBackdrop } from '../lib/components/GlassBackdrop';
 import { ExpensesPanel } from '../lib/components/ExpensesPanel';
-import { AppBar } from '../lib/components/ui';
-import { Colors } from '../constants/colors';
+import { SectionShell } from '../lib/components/section/SectionShell';
 
+/** 더보기 바로가기 화면(상단 바 '매장 › 비용'). */
 export default function ExpensesScreen() {
-  return (
-    <SafeAreaView style={styles.safeArea}><GlassBackdrop />
-      <AppBar title="비용 등록" onBack={() => router.back()} />
-      <ExpensesPanel />
-    </SafeAreaView>
-  );
+  return <SectionShell title="비용"><ExpensesPanel /></SectionShell>;
 }
-
-const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: Colors.homeCanvas },
-});
