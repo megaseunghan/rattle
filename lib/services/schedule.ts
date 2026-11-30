@@ -1,4 +1,11 @@
 import { UserFacingError } from '../utils/error';
+
+/** 서버가 시작 = 끝 근무를 거절했는지(20261130120000_schedule_same_time_check.sql). */
+function isSameTimeRejection(error: { code?: string; message?: string }): boolean {
+  return error.code === '23514' && !!error.message?.includes('start_end_differ_check');
+}
+const SAME_TIME_REQUEST_MESSAGE = '시작과 종료 시간이 같은 요일이 있어요. 종료 시간을 바꿔 다시 요청해주세요.';
+const SAME_TIME_REVIEW_MESSAGE = '시작과 종료 시간이 같은 요일이 있어 승인할 수 없어요. 거절한 뒤 다시 요청받아 주세요.';
 import { invalidateCachedStore } from './cacheInvalidation';
 import { supabase } from '../supabase';
 import { EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
@@ -63,7 +70,7 @@ export async function submitScheduleRequest(
     .insert({ store_id: storeId, employee_id: employeeId, days })
     .select()
     .single();
-  if (error) throw new Error(error.message);
+  if (error) throw isSameTimeRejection(error) ? new UserFacingError(SAME_TIME_REQUEST_MESSAGE) : new Error(error.message);
   await invalidateCachedStore(storeId, ['schedule', 'notifications']);
   return data as ScheduleRequest;
 }
@@ -104,7 +111,7 @@ export async function reviewScheduleRequest(
       const { error: upsertError } = await supabase
         .from('employee_schedules')
         .upsert(rows, { onConflict: 'employee_id,day_of_week' });
-      if (upsertError) throw new Error(upsertError.message);
+      if (upsertError) throw isSameTimeRejection(upsertError) ? new UserFacingError(SAME_TIME_REVIEW_MESSAGE) : new Error(upsertError.message);
       changed = true;
     }
 
