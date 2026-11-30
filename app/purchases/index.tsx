@@ -1,4 +1,5 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: DESIGN.md · designed-as-app */
+import { SectionShell } from '../../lib/components/section/SectionShell';
 import { NumericText } from '../../lib/components/ui/NumericText';
 import { getErrorMessage } from '../../lib/utils/error';
 import { useState, useEffect, useMemo } from 'react';
@@ -255,7 +256,6 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <View style={styles.topBar}>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>매입 및 비용</Text>
           <Text style={styles.titleSummary}>{selectedMonth} 매입 {purchasesLoading ? '불러오는 중' : purchasesError ? '조회 필요' : `${monthPurchaseCount}건`} · 비용 {expensesLoading ? '불러오는 중' : expensesError ? '조회 필요' : `${monthExpenseCount}건`}</Text>
         </View>
         <View style={styles.innerTabRow}>
@@ -343,4 +343,7 @@ const styles = StyleSheet.create({
 
 });
 
-export default PurchasesScreen;
+/** 더보기 바로가기 화면(상단 바 '매장 › 매입'). */
+export default function PurchasesScreenRoute() {
+  return <SectionShell title="매입"><PurchasesScreen /></SectionShell>;
+}

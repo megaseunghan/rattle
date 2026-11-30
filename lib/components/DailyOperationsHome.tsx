@@ -8,7 +8,7 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { CardStyle, Type } from '../../constants/designTokens';
 import { useAuth } from '../contexts/AuthContext';
-import { useTabPager } from '../contexts/TabPagerContext';
+import { openSection } from '../navigation/sections';
 import { useDailyChecklistSummary } from '../hooks/useDailyChecklistSummary';
 import { useHomeWorkflow } from '../hooks/useHomeWorkflow';
 import { homeWorkflowLoadMessage } from '../services/homeWorkflow';
@@ -32,7 +32,6 @@ const ICONS: Record<HomeActionId, IconName> = {
 export const DailyOperationsHome = memo(function DailyOperationsHome({ active, refreshKey, canUseFinancialTabs, isAdmin }: {
   active: boolean; refreshKey: number; canUseFinancialTabs: boolean; isPartTime?: boolean; isAdmin: boolean;
 }) {
-  const { goToTab } = useTabPager();
   const { user, store, currentRole, devPreviewMode } = useAuth();
   const [phase, setPhase] = useState<HomePhase>('open');
   const [editorVisible, setEditorVisible] = useState(false);
@@ -47,9 +46,9 @@ export const DailyOperationsHome = memo(function DailyOperationsHome({ active, r
     open_check: () => router.push({ pathname: '/cleaning', params: { segment: 'open' } }),
     close_check: () => router.push({ pathname: '/cleaning', params: { segment: 'close' } }),
     weekday_check: () => router.push({ pathname: '/cleaning', params: { segment: 'weekday' } }),
-    stock: () => goToTab('stock'), stock_edit: () => goToTab('stock'),
+    stock: () => openSection('stock'), stock_edit: () => openSection('stock'),
     schedule: () => router.push('/mypage/schedule'), purchase: () => router.push('/purchases/new'),
-    recipes: () => router.push('/recipes'), sales: () => goToTab('sales'), expenses: () => router.push('/expenses'),
+    recipes: () => router.push('/recipes'), sales: () => openSection('sales'), expenses: () => router.push('/expenses'),
   };
   // 저장한 구성이 없으면(null) 기본 구성을 쓴다. 처음 불러오기가 실패하면 기본 구성으로 바꾸지 않고 실패를 보인다.
   const configuration = workflow.data ?? (workflow.isError ? null : DEFAULT_HOME_WORKFLOW);

@@ -1,4 +1,5 @@
 import { NumericText } from '../../lib/components/ui/NumericText';
+import { SectionShell } from '../../lib/components/section/SectionShell';
 import { GlassBackdrop } from '../../lib/components/GlassBackdrop';
 import { getErrorMessage } from '../../lib/utils/error';
 import { useState, useCallback, useRef, useEffect, useContext, useMemo } from 'react';
@@ -254,7 +255,6 @@ export function PosScreen({ active = true }: { active?: boolean }) {
     <SafeAreaView style={[styles.container, tabScope && { backgroundColor: 'transparent' }]} edges={tabScope ? ['left', 'right'] : ['top', 'left', 'right', 'bottom']}>{!tabScope && <GlassBackdrop />}
       <View style={styles.header}>
         <View style={styles.headerTitle}>
-          <Text style={styles.title}>매출</Text>
           {status === 'connected' && lastSyncAt && (
             <Text style={styles.lastSync}>
               마지막 동기화{' '}
@@ -750,4 +750,7 @@ const styles = StyleSheet.create({
   selectedDayEmptyText: { fontSize: 14, color: Colors.gray400 },
 });
 
-export default PosScreen;
+/** 더보기 바로가기 화면(상단 바 '매장 › 매출'). */
+export default function PosScreenRoute() {
+  return <SectionShell title="매출"><PosScreen /></SectionShell>;
+}

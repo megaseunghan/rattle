@@ -10,7 +10,7 @@ jest.mock('../../lib/supabase', () => ({ supabase: {} }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => mockAuth }));
 jest.mock('../../lib/hooks/useHomeWorkflow', () => ({ useHomeWorkflow: () => mockWorkflow }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
-jest.mock('../../lib/contexts/TabPagerContext', () => ({ useTabPager: () => ({ goToTab: mockTab }) }));
+jest.mock('../../lib/navigation/sections', () => ({ openSection: (...args: unknown[]) => mockTab(...args) }));
 jest.mock('../../lib/hooks/useDailyChecklistSummary', () => ({ useDailyChecklistSummary: () => mockSummary }));
 jest.mock('../../lib/components/HomeWorkflowEditor', () => ({ HomeWorkflowEditor: ({ visible, initialPhase, onClose }: any) => {
   const { Text, Pressable } = require('react-native');

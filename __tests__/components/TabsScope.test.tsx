@@ -37,45 +37,47 @@ jest.mock('react-native-pager-view', () => {
     return <View testID="pager" {...props} />;
   });
 });
-jest.mock('../../lib/components/MoreDrawer', () => ({ MoreDrawer: ({ visible, onSelectStore, onAllStores, onClose }: any) => {
-  if (!visible) return null;
-  const React = require('react'); const { View, Text, Pressable } = require('react-native');
-  return <View><Text>더보기 열림</Text><Pressable accessibilityLabel="서랍에서 나매장 선택" onPress={() => onSelectStore('b')} /><Pressable accessibilityLabel="서랍에서 전체 매장" onPress={onAllStores} /><Pressable accessibilityLabel="더보기 닫기" onPress={onClose} /></View>;
+const mockOpenSection = jest.fn();
+jest.mock('../../lib/navigation/sections', () => ({ ...jest.requireActual('../../lib/navigation/sections'), openSection: (...args: unknown[]) => mockOpenSection(...args) }));
+jest.mock('../../lib/hooks/useScopedWriteGuard', () => ({ useScopedWriteGuard: () => () => true }));
+jest.mock('../../lib/components/more/MoreTab', () => ({ MoreTab: ({ active }: any) => {
+  const { Text } = require('react-native'); return <Text>{active ? '더보기 탭 보임' : '더보기 탭 숨김'}</Text>;
+} }));
+jest.mock('../../lib/components/work/MyWorkPanel', () => ({ MyWorkPanel: () => {
+  const { Text } = require('react-native'); return <Text>내 근무 화면</Text>;
 } }));
 jest.mock('../../app/(tabs)/index', () => ({ HomeScreen: () => {
   mockPagerContext = require('../../lib/contexts/TabPagerContext').useTabPager();
   return null;
-} }));
-jest.mock('../../app/(tabs)/stock', () => ({ StockScreen: () => null }));
-jest.mock('../../app/(tabs)/purchases', () => ({ PurchasesScreen: () => null }));
-jest.mock('../../app/(tabs)/payroll', () => ({ PayrollScreen: () => {
-  const React = require('react'); const { Text, Pressable } = require('react-native');
-  const { useTabPager } = require('../../lib/contexts/TabPagerContext');
-  const ctx = useTabPager();
-  return ctx.employeeRegistration ? React.createElement(Pressable, { onPress: ctx.consumeEmployeeRegistration }, React.createElement(Text, null, `등록요청 ${ctx.employeeRegistration.storeId}`)) : null;
 } }));
 jest.mock('../../app/admin/index', () => ({ AdminDashboardScreen: () => {
   const React = require('react'); const { Text } = require('react-native');
   const { useTabPager } = require('../../lib/contexts/TabPagerContext');
   return React.createElement(Text, null, `전체 ${useTabPager().selectedMonth}`);
 } }));
-jest.mock('../../app/pos/index', () => ({ PosScreen: () => null }));
 
 beforeEach(() => { jest.clearAllMocks(); mockRouteParams = { targetTab: 'home', homeScope: 'all' }; mockSetParams.mockImplementation(params => { mockRouteParams = { ...mockRouteParams, ...params }; }); mockSwitchStore.mockResolvedValue(undefined); });
-it('전체매장에서 업무탭 선택 후 취소하면 이전 매장으로 넘어가지 않는다', () => {
+
+it('하단 탭은 홈 | 내 근무 | 더보기 세 개다(2026-11-30)', () => {
+  mockRouteParams = {};
   const view = renderTabs();
-  fireEvent.press(view.getByText('매입'));
+  expect(view.getAllByRole('tab').map(tab => tab.props.accessibilityLabel)).toEqual(['홈', '내 근무', '더보기']);
+  for (const old of ['재고', '매입', '인건비', '매출']) expect(view.queryByRole('tab', { name: old })).toBeNull();
+});
+it('전체매장에서 다른 탭을 고른 뒤 취소하면 이전 매장으로 넘어가지 않는다', () => {
+  const view = renderTabs();
+  fireEvent.press(view.getByRole('tab', { name: '내 근무' }));
   expect(view.getByText('이 업무를 진행할 매장을 먼저 선택해 주세요.')).toBeTruthy();
   expect(mockPager.setPage).not.toHaveBeenCalled();
   fireEvent.press(view.getByLabelText('매장 선택 닫기'));
   expect(mockSwitchStore).not.toHaveBeenCalled();
   expect(view.getByTestId('pager').props.scrollEnabled).toBe(false);
 });
-it('매장 선택이 성공한 뒤에만 요청한 업무탭으로 이동한다', async () => {
+it('매장 선택이 성공한 뒤에만 요청한 탭으로 이동한다', async () => {
   let resolve!: () => void;
   mockSwitchStore.mockImplementation(() => new Promise<void>(done => { resolve = done; }));
   const view = renderTabs();
-  fireEvent.press(view.getByText('매입'));
+  fireEvent.press(view.getByRole('tab', { name: '더보기' }));
   fireEvent.press(view.getByText('나매장'));
   expect(mockSwitchStore).toHaveBeenCalledWith('b');
   expect(mockPager.setPageWithoutAnimation).not.toHaveBeenCalled();
@@ -83,10 +85,10 @@ it('매장 선택이 성공한 뒤에만 요청한 업무탭으로 이동한다'
   expect(mockPager.setPageWithoutAnimation).toHaveBeenCalledWith(2);
   expect(view.getByTestId('pager').props.scrollEnabled).toBe(true);
 });
-it('전환 실패는 선택창에 남기고 업무탭으로 이동하지 않는다', async () => {
+it('전환 실패는 선택창에 남기고 탭을 옮기지 않는다', async () => {
   mockSwitchStore.mockRejectedValue(new Error('unavailable'));
   const view = renderTabs();
-  fireEvent.press(view.getByText('인건비'));
+  fireEvent.press(view.getByRole('tab', { name: '내 근무' }));
   fireEvent.press(view.getByText('나매장'));
   await waitFor(() => expect(view.getByText('매장을 바꾸지 못했어요. 다시 선택해 주세요.')).toBeTruthy());
   expect(mockPager.setPageWithoutAnimation).not.toHaveBeenCalled();
@@ -94,7 +96,7 @@ it('전환 실패는 선택창에 남기고 업무탭으로 이동하지 않는�
 });
 it('전체매장에서 페이지 이벤트가 도착해도 매장 선택을 우회하지 않는다', () => {
   const view = renderTabs();
-  fireEvent(view.getByTestId('pager'), 'pageSelected', { nativeEvent: { position: 3 } });
+  fireEvent(view.getByTestId('pager'), 'pageSelected', { nativeEvent: { position: 2 } });
   expect(mockPager.setPageWithoutAnimation).toHaveBeenCalledWith(0);
   expect(view.getByText('이 업무를 진행할 매장을 먼저 선택해 주세요.')).toBeTruthy();
   expect(mockSwitchStore).not.toHaveBeenCalled();
@@ -108,18 +110,30 @@ it('급여조건 완료의 복귀 요청에서 전체 범위와 과거 월을 �
   expect(mockSetParams).toHaveBeenCalledWith({ targetTab: undefined, homeScope: undefined, month: undefined });
 });
 
+it('예전 탭 이름으로 돌아오면 그 바로가기 화면을 그 달로 연다', () => {
+  mockRouteParams = { targetTab: 'payroll', homeScope: 'store', month: '2026-09' };
+  renderTabs();
+  expect(mockOpenSection).toHaveBeenCalledWith('payroll', '2026-09');
+});
+it('전체매장에서 바로가기 화면을 요청하면 매장을 고른 뒤에 연다', async () => {
+  const view = renderTabs();
+  act(() => { void (mockPagerContext as any).selectStoreScope('b', 'payroll'); });
+  await waitFor(() => expect(mockOpenSection).toHaveBeenCalledWith('payroll'));
+  expect(mockSwitchStore).toHaveBeenCalledWith('b');
+  expect(view.getByTestId('pager').props.scrollEnabled).toBe(true);
+});
+
 it('탭을 누르는 즉시 선택하고 이전 탭 콜백이 새 선택을 되돌리지 않는다', () => {
   mockRouteParams = { targetTab: 'home', homeScope: 'store', month: '2026-09' };
   const view = renderTabs();
-  fireEvent.press(view.getByRole('tab', { name: '재고' }));
-  expect(view.getByRole('tab', { name: '재고' }).props.accessibilityState.selected).toBe(true);
-  fireEvent.press(view.getByRole('tab', { name: '매입' }));
+  fireEvent.press(view.getByRole('tab', { name: '내 근무' }));
+  expect(view.getByRole('tab', { name: '내 근무' }).props.accessibilityState.selected).toBe(true);
+  fireEvent.press(view.getByRole('tab', { name: '더보기' }));
   fireEvent(view.getByTestId('pager'), 'pageSelected', { nativeEvent: { position: 1 } });
-  expect(view.getByRole('tab', { name: '매입' }).props.accessibilityState.selected).toBe(true);
+  expect(view.getByRole('tab', { name: '더보기' }).props.accessibilityState.selected).toBe(true);
   fireEvent(view.getByTestId('pager'), 'pageSelected', { nativeEvent: { position: 2 } });
-  fireEvent.press(view.getByRole('tab', { name: '매입' }));
-  fireEvent(view.getByTestId('pager'), 'pageSelected', { nativeEvent: { position: 3 } });
-  expect(view.getByRole('tab', { name: '인건비' }).props.accessibilityState.selected).toBe(true);
+  fireEvent(view.getByTestId('pager'), 'pageSelected', { nativeEvent: { position: 1 } });
+  expect(view.getByRole('tab', { name: '내 근무' }).props.accessibilityState.selected).toBe(true);
   expect(mockPager.setPage).not.toHaveBeenCalled();
 });
 
@@ -133,50 +147,49 @@ it('첫 홈은 선택된 매장 업무 흐름이며 전체 매장 범위로 시�
   mockRouteParams = {};
   const view = renderTabs();
   expect(view.getByTestId('pager').props.scrollEnabled).toBe(true);
-  fireEvent.press(view.getByRole('tab', { name: '매입' }));
+  fireEvent.press(view.getByRole('tab', { name: '내 근무' }));
   expect(view.queryByText('이 업무를 진행할 매장을 먼저 선택해 주세요.')).toBeNull();
+  expect(view.getByText('내 근무 화면')).toBeTruthy();
 });
 
-it('탭을 바꿔도 상단바는 하나이며 매장 전환과 마이페이지는 서랍에서 접근한다', async () => {
+it('상단 바는 하나이며 ≡ 서랍 없이 탭마다 홈 · 경로식 · 매장 바꾸기로 바뀐다', async () => {
   mockRouteParams = {};
   const view = renderTabs();
-  for (const name of ['재고', '매입', '인건비', '홈']) {
-    fireEvent.press(view.getByRole('tab', { name }));
-    expect(view.getAllByLabelText(/^Rattle, /)).toHaveLength(1);
-    expect(view.getAllByLabelText('더보기')).toHaveLength(1);
-    expect(view.queryByLabelText('매장 전환')).toBeNull();
-    expect(view.queryByLabelText('마이페이지')).toBeNull();
-  }
+  expect(view.getByLabelText('Rattle, 가매장')).toBeTruthy();
+  expect(view.queryByRole('button', { name: '더보기' })).toBeNull();
+  expect(view.queryByTestId('drawer-swipe-edge')).toBeNull();
+  fireEvent.press(view.getByRole('tab', { name: '내 근무' }));
+  expect(view.getByLabelText('가매장, 내 근무')).toBeTruthy();
+  fireEvent.press(view.getByRole('tab', { name: '더보기' }));
+  expect(view.getByText('더보기 탭 보임')).toBeTruthy();
   fireEvent.press(view.getByLabelText('알림'));
   expect(mockPush).toHaveBeenCalledWith('/notifications');
-  fireEvent.press(view.getByLabelText('더보기'));
-  expect(view.getByText('더보기 열림')).toBeTruthy();
-  fireEvent.press(view.getByLabelText('서랍에서 나매장 선택'));
+  fireEvent.press(view.getByRole('button', { name: '가매장, 매장 바꾸기' }));
+  expect(view.getByText('매장 추가·참여하기')).toBeTruthy();
+  fireEvent.press(view.getByText('나매장'));
   await waitFor(() => expect(mockSwitchStore).toHaveBeenCalledWith('b'));
 });
 
-it('더보기의 전체 매장 선택으로 대시보드를 열고 같은 매장으로 돌아올 수 있다', async () => {
+it('더보기 매장 시트의 전체 매장으로 대시보드를 열고 다시 매장을 고를 수 있다', async () => {
   mockRouteParams = {};
   const view = renderTabs();
-  fireEvent.press(view.getByLabelText('더보기'));
-  fireEvent.press(view.getByLabelText('서랍에서 전체 매장'));
+  fireEvent.press(view.getByRole('tab', { name: '더보기' }));
+  fireEvent.press(view.getByRole('button', { name: '가매장, 매장 바꾸기' }));
+  fireEvent.press(view.getByText('전체 매장'));
   expect(view.getByTestId('pager').props.scrollEnabled).toBe(false);
   expect(view.getByText(/^전체 20/)).toBeTruthy();
-  fireEvent.press(view.getByLabelText('서랍에서 나매장 선택'));
-  await waitFor(() => expect(view.getByTestId('pager').props.scrollEnabled).toBe(false));
-  fireEvent.press(view.getByLabelText('더보기 닫기'));
-  expect(view.getByTestId('pager').props.scrollEnabled).toBe(true);
+  expect(view.getByLabelText('Rattle, 전체 매장')).toBeTruthy();
 });
 
-
-it('더보기를 열어도 업무 범위가 같으면 컨텍스트 참조를 유지한다', () => {
+it('매장 시트를 열어도 업무 범위가 같으면 컨텍스트 참조를 유지한다', () => {
   mockRouteParams = {};
   const view = renderTabs();
+  fireEvent.press(view.getByRole('tab', { name: '더보기' }));
   const previous = mockPagerContext;
-  fireEvent.press(view.getByLabelText('더보기'));
+  fireEvent.press(view.getByRole('button', { name: '가매장, 매장 바꾸기' }));
   expect(mockPagerContext).toBe(previous);
-  fireEvent.press(view.getByLabelText('더보기 닫기'));
-  fireEvent.press(view.getByRole('tab', { name: '재고' }));
+  fireEvent.press(view.getByLabelText('매장 선택 닫기'));
+  fireEvent.press(view.getByRole('tab', { name: '홈' }));
   expect(mockPagerContext).not.toBe(previous);
 });
 
@@ -208,9 +221,6 @@ it('다른 알림 정리로 진행 중 스와이프 잠금을 해제하지 않�
   act(() => lock('row-b', false));
   expect(mockPager.setScrollEnabled).toHaveBeenLastCalledWith(true);
   expect(view.getByTestId('pager').props.scrollEnabled).toBe(true);
-  fireEvent.press(view.getByLabelText('더보기'));
-  act(() => { lock('row-a', true); lock('row-a', false); });
-  expect(mockPager.setScrollEnabled).toHaveBeenLastCalledWith(false);
 });
 it('실제 화면 전체 터치가 끝나면 동시배치에서 남은 모든 토큰을 해제한다', () => {
   mockRouteParams = {};

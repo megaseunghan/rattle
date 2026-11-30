@@ -39,7 +39,7 @@ export default function MembersScreen() {
     try { await action(); }
     catch (e: unknown) {
       if (mounted.current && scopeRef.current === scope) Alert.alert('처리 확인', getErrorMessage(e, '처리하지 못했어요. 다시 시도해주세요.'), [
-        { text: '확인' }, { text: '직원 정보 확인', onPress: () => router.dismissTo({ pathname: '/(tabs)', params: { targetTab: 'payroll' } }) },
+        { text: '확인' }, { text: '직원 정보 확인', onPress: () => router.replace('/payroll') },
       ]);
     } finally {
       busyRef.current = false;

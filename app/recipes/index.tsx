@@ -1,10 +1,9 @@
 import { entityKey } from '../../lib/utils/listKeys';
-import { GlassBackdrop } from '../../lib/components/GlassBackdrop';
+import { SectionShell } from '../../lib/components/section/SectionShell';
 import { SheetModal } from '../../lib/components/ui/SheetModal';
 import { getErrorMessage } from '../../lib/utils/error';
 import { useState, useCallback, useMemo, useRef } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, FlatList, Alert, ScrollView, ActivityIndicator } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../../constants/colors';
@@ -31,7 +30,7 @@ const SORT_OPTIONS: { key: SortKey; label: string }[] = [
   { key: 'cost_asc', label: '원가 낮은 순' },
 ];
 
-export default function RecipesScreen() {
+export function RecipesScreen() {
   const { store } = useAuth();
   const { canReadRecipes, canManageRecipes } = useStorePermissions();
   const writeAccess = useRef({ allowed: canManageRecipes, storeId: store?.id });
@@ -181,17 +180,15 @@ export default function RecipesScreen() {
   ), [remove, canManageRecipes]);
 
   if (!canReadRecipes) return <ErrorMessage message="매장을 선택한 뒤 레시피를 열어 주세요." />;
-  if (loading) return <SafeAreaView style={styles.container}><GlassBackdrop />
-    <View style={styles.header}><Text style={styles.title}>레시피</Text></View>
+  if (loading) return <View style={styles.container}>
     <SkeletonCardList count={6} label="레시피 불러오는 중" style={styles.listContent} />
-  </SafeAreaView>;
+  </View>;
   if (error) return <ErrorMessage message={error} onRetry={refetch} />;
 
   return (
-    <SafeAreaView style={styles.container}><GlassBackdrop />
+    <View style={styles.container}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>레시피</Text>
           {data.length > 0 && <Text style={styles.subtitle}>{data.length}개</Text>}
         </View>
         <View style={styles.headerButtons}>
@@ -401,12 +398,12 @@ export default function RecipesScreen() {
           />
         </>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.homeCanvas},
+  container: { flex: 1 },
 
   header: {
     flexDirection: 'row',
@@ -589,3 +586,8 @@ const styles = StyleSheet.create({
   unclassifiedText: { flexShrink: 1, fontVariant: ['tabular-nums'], fontSize: 13, fontWeight: '600', color: Colors.warning },
   unclassifiedAction: { flexShrink: 1, marginLeft: 8, fontSize: 13, fontWeight: '600', color: Colors.warning },
 });
+
+/** 더보기 바로가기 화면(상단 바 '매장 › 레시피'). */
+export default function RecipesRoute() {
+  return <SectionShell title="레시피"><RecipesScreen /></SectionShell>;
+}

@@ -1,4 +1,5 @@
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { SectionShell } from '../../lib/components/section/SectionShell';
 import { entityKey } from '../../lib/utils/listKeys';
 import { memo, useState, useEffect, useContext, useCallback, useMemo, useRef } from 'react';
 import {
@@ -160,9 +161,8 @@ export function StockScreen({ active = true }: { active?: boolean }) {
       {filterNotice && <Text accessibilityLiveRegion="polite" style={{ paddingHorizontal: 20, paddingVertical: 8, color: Colors.gray700 }}>{filterNotice}</Text>}
       {/* 헤더 */}
       <View style={styles.topBar}>
+        {activeTab === '레시피' && canManageRecipes && (
         <View style={styles.headingRow}>
-          <Text style={styles.title}>{canReadRecipes ? '재고 및 레시피' : '재고'}</Text>
-          {activeTab === '레시피' && canManageRecipes && (
             <TouchableOpacity
               style={styles.recipeAddButton}
               onPress={() => router.push('/recipes/new')}
@@ -173,8 +173,8 @@ export function StockScreen({ active = true }: { active?: boolean }) {
               <AppIcon name="add" size={18} color={Colors.primary} />
               <Text style={styles.recipeAddText}>레시피 추가</Text>
             </TouchableOpacity>
-          )}
         </View>
+        )}
 
         {activeTab === '재고현황' && ingredients.length > 0 && (
           <View style={styles.summaryRow}>
@@ -313,7 +313,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     gap: 14,
   },
-  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 12 },
+  headingRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', minHeight: 44, gap: 12 },
   recipeAddButton: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 44, paddingHorizontal: 12, borderRadius: 10, backgroundColor: Colors.tinted },
   recipeAddText: { fontSize: 14, fontWeight: '600', color: Colors.primary },
   title: { fontSize: 22, fontWeight: '700', color: Colors.black, flexShrink: 1 },
@@ -380,4 +380,7 @@ const styles = StyleSheet.create({
 
 });
 
-export default StockScreen;
+/** 더보기 바로가기 화면(상단 바 '매장 › 재고'). */
+export default function StockScreenRoute() {
+  return <SectionShell title="재고"><StockScreen /></SectionShell>;
+}

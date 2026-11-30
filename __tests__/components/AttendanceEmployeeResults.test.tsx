@@ -39,7 +39,7 @@ it('홈은 근무 중이면 퇴근하기를, 퇴근 후에는 최신 근무 시�
 });
 it('직원 행이 없으면 이름·역할은 유지하고 출퇴근 시각과 행동을 숨긴다', () => {
   const view = render(<HomeAttendanceCard employee={null} active refreshKey={0} />);
-  expect(view.getByLabelText('내 정보 보기')).toBeTruthy();
+  expect(view.getByLabelText('내 근무 보기')).toBeTruthy();
   expect(view.queryByText('오늘 근무')).toBeNull(); expect(view.queryByText('출근하기')).toBeNull();
   expect(view.queryByHintText('내 출퇴근 QR을 열어요')).toBeNull();
 });

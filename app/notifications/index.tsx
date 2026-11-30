@@ -43,7 +43,7 @@ export default function NotificationsScreen() {
           <NotificationSwipeRow item={n} disabled={!!deletingId} onDeleteRequest={() => deleteNotification(n.id)} scrollGesture={scrollGesture}
             onPress={() => { if (!n.is_read) void markRead(n.id); if (n.category === 'members') router.push('/settings/members');
               else if (n.type === 'attendance_missing_checkout' || n.type === 'attendance_labor_failed') {
-                if (storeRole === 'owner' || storeRole === 'manager') router.push({ pathname: '/(tabs)', params: { targetTab: 'payroll', homeScope: 'store', ...(n.attendance_work_date ? { month: n.attendance_work_date.slice(0, 7) } : {}) } });
+                if (storeRole === 'owner' || storeRole === 'manager') router.push({ pathname: '/payroll', params: n.attendance_work_date ? { month: n.attendance_work_date.slice(0, 7) } : {} });
                 else if (n.type === 'attendance_missing_checkout' && n.attendance_punch_id) router.push({ pathname: '/attendance/correction', params: { punchId: n.attendance_punch_id } });
               } }} />
         </Fragment>)}

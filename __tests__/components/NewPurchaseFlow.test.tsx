@@ -246,13 +246,13 @@ it('금액별은 입력한 분류만 저장하고 품목별 초안은 전환 중
   expect(router.replace).not.toHaveBeenCalled();
 });
 
-it('직접 들어온 경우 저장 뒤 해당 월의 매입 탭을 연다', async () => {
+it('직접 들어온 경우 저장 뒤 해당 월의 매입 화면을 연다', async () => {
   jest.mocked(router.canGoBack).mockReturnValue(false);
   mockWrite.mockResolvedValue({ purchaseId: 'saved', refreshFailed: false });
   const view = await filledPurchase();
   await save(view);
   await waitFor(() => expect(router.replace).toHaveBeenCalledWith({
-    pathname: '/(tabs)', params: { targetTab: 'purchases', month: '2026-10', homeScope: 'store' },
+    pathname: '/purchases', params: { month: '2026-10' },
   }), LEAVE);
   expect(router.back).not.toHaveBeenCalled();
 });

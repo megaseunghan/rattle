@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { act, render, screen, fireEvent } from '@testing-library/react-native';
-import { PurchasesScreen } from '../../app/(tabs)/purchases';
+import { PurchasesScreen } from '../../app/purchases/index';
 let mockManagementCapability = true;
 let mockPurchases: any[] = [];
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
