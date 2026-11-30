@@ -20,11 +20,11 @@ export function isOvernight(start: string | null | undefined, end: string | null
   return from != null && to != null && to < from;
 }
 
-/** 근무 길이(분). 끝 ≤ 시작이면 다음 날 끝으로 본다. 시각을 읽지 못하면 null. */
+/** 근무 길이(분). 끝 < 시작이면 다음 날 끝으로 본다. 시각을 읽지 못하거나 시작 = 끝(예전에 저장된 잘못된 입력)이면 null. */
 export function shiftMinutes(start: string | null | undefined, end: string | null | undefined): number | null {
   const from = clockMinutes(start), to = clockMinutes(end);
-  if (from == null || to == null) return null;
-  return to <= from ? to + DAY_MINUTES - from : to - from;
+  if (from == null || to == null || from === to) return null;
+  return to < from ? to + DAY_MINUTES - from : to - from;
 }
 
 /** '22:00 – 익일 02:00'처럼 끝 시각 앞에 익일을 붙인다. */
@@ -38,9 +38,10 @@ export type ShiftInputCheck =
 
 /** 근무표 편집 검사. 시작 = 끝만 막고, 익일은 허용하며, 16시간 넘는 근무는 경고만 한다. */
 export function checkShiftInput(start: string, end: string): ShiftInputCheck {
+  const from = clockMinutes(start), to = clockMinutes(end);
+  if (from != null && from === to) return { ok: false, message: '시작과 종료 시간이 같아요. 종료 시간을 바꿔주세요' };
   const minutes = shiftMinutes(start, end);
   if (minutes == null) return { ok: false, message: '시간을 다시 골라주세요' };
-  if (clockMinutes(start) === clockMinutes(end)) return { ok: false, message: '시작과 종료 시간이 같아요. 종료 시간을 바꿔주세요' };
   const hours = Math.floor(minutes / 60), rest = minutes % 60;
   const length = rest ? `${hours}시간 ${rest}분` : `${hours}시간`;
   return {

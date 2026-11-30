@@ -64,7 +64,9 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
     ...crewForDay(schedules, employees, day.dow),
   ], [schedules, employees, day.dow, isToday, now.minutes]);
   const ready = !!query.data && employeesState === 'ready';
-  const counts = ready ? { staff: crew.filter(row => row.type === 'staff').length, part: crew.filter(row => row.type === 'part').length } : null;
+  // 매일 익일 근무인 사람은 새벽에 어제·오늘 두 줄이 보이지만 인원은 한 번만 센다.
+  const headcount = (crewType: CrewType) => new Set(crew.filter(row => row.type === crewType).map(row => row.employeeId)).size;
+  const counts = ready ? { staff: headcount('staff'), part: headcount('part') } : null;
   const list = crew.filter(row => row.type === type);
   const shown = expanded ? list : list.slice(0, LIMIT);
   return <View style={styles.root}>

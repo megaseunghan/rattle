@@ -12,6 +12,7 @@ describe('익일(자정 넘는) 근무 계산', () => {
   it('시각을 읽지 못하면 길이를 지어내지 않는다', () => {
     expect(shiftMinutes(null, '02:00')).toBeNull();
     expect(shiftMinutes('abc', '02:00')).toBeNull();
+    expect(shiftMinutes('09:00:00', '09:00:00')).toBeNull(); // 예전에 저장된 시작 = 끝은 24시간으로 보지 않는다
   });
 
   it('끝 시각 앞에만 익일을 붙인다', () => {

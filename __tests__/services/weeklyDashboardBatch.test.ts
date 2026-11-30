@@ -53,6 +53,7 @@ it('22:00–02:00 익일 근무는 주간 합계에 4시간으로 더하고 끝 
   mockFrom.mockReturnValue(query([
     { day_of_week:5,start_time:'22:00:00',end_time:'02:00:00',employees:{name:'night'} },
     { day_of_week:5,start_time:'18:00:00',end_time:'23:00:00',employees:{name:'evening'} },
+    { day_of_week:5,start_time:'09:00:00',end_time:'09:00:00',employees:{name:'broken'} },
   ]));
   const result=await getWeeklyScheduleBreakdown('a');
   const friday=result.find(day=>day.weekday===5)!;

@@ -70,6 +70,10 @@ describe('22:00–02:00 익일 근무', () => {
     expect(shiftState(row, 'past', 60, false)).toBe('done');
   });
 
+  it('시작 = 끝인 예전 근무는 24시간 막대로 그리지 않는다', () => {
+    expect(crewForDay([schedule('a', 5, '09:00:00', '09:00:00')], crew, 5)).toEqual([]);
+  });
+
   it('일요일 근무는 월요일 새벽으로 이어진다', () => {
     const sunday = [schedule('a', 0, '23:00:00', '03:00:00')];
     expect(carryoverForToday(sunday, crew, 1, 30)).toHaveLength(1);

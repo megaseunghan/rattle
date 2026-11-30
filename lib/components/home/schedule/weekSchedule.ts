@@ -53,8 +53,9 @@ export function crewForDay(schedules: readonly EmployeeSchedule[], employees: re
   for (const schedule of schedules) {
     const employee = byId.get(schedule.employee_id);
     const start = toMinutes(schedule.start_time), rawEnd = toMinutes(schedule.end_time);
-    if (!employee || !schedule.is_working || schedule.day_of_week !== dow || start == null || rawEnd == null) continue;
-    const end = rawEnd <= start ? rawEnd + DAY : rawEnd;
+    // 시작 = 끝은 길이를 알 수 없는 예전 입력이라 막대를 지어내지 않는다.
+    if (!employee || !schedule.is_working || schedule.day_of_week !== dow || start == null || rawEnd == null || rawEnd === start) continue;
+    const end = rawEnd < start ? rawEnd + DAY : rawEnd;
     rows.push({ employeeId: employee.id, name: employee.name, type: employee.employment_type === 'part_time' ? 'part' : 'staff',
       start, end, label: `${hhmm(start)}–${hhmm(end)}` });
   }

@@ -3,11 +3,12 @@ import { HomeWeekSchedule } from '../../../lib/components/home/schedule/HomeWeek
 import type { Employee } from '../../../types';
 
 let mockQuery: any;
+let mockNow = { date: '2026-11-26', minutes: 14 * 60 + 20 }; // 목요일 14:20
 jest.mock('../../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 'QA-store' }, user: { id: 'QA-user' } }) }));
 jest.mock('../../../lib/hooks/useHomeWeekSchedule', () => ({ useHomeWeekSchedule: () => mockQuery }));
 jest.mock('../../../lib/components/home/schedule/weekSchedule', () => ({
   ...jest.requireActual('../../../lib/components/home/schedule/weekSchedule'),
-  kstNow: () => ({ date: '2026-11-26', minutes: 14 * 60 + 20 }), // 목요일 14:20
+  kstNow: () => mockNow,
 }));
 
 const employees = [
@@ -17,6 +18,7 @@ const employees = [
 const row = (employee_id: string, dow: number, start: string, end: string) =>
   ({ id: `${employee_id}${dow}`, store_id: 'QA-store', employee_id, day_of_week: dow, is_working: true, start_time: start, end_time: end, updated_at: '' });
 beforeEach(() => {
+  mockNow = { date: '2026-11-26', minutes: 14 * 60 + 20 };
   mockQuery = { data: [row('b', 4, '10:00:00', '18:00:00'), row('a', 4, '15:00:00', '22:00:00'), row('a', 5, '09:00:00', '13:00:00')], isError: false, refetch: jest.fn() };
 });
 
@@ -48,4 +50,15 @@ it('불러오기 실패는 근무 없음으로 보이지 않는다', () => {
   expect(screen.queryByText(/근무가 없어요/)).toBeNull();
   fireEvent.press(screen.getByText('다시 시도'));
   expect(mockQuery.refetch).toHaveBeenCalled();
+});
+
+it('새벽에는 어제 시작한 익일 근무를 오늘 근무 중으로 보이고, 매일 같은 근무여도 인원은 한 번만 센다', () => {
+  mockNow = { date: '2026-11-27', minutes: 60 }; // 금요일 01:00
+  mockQuery = { data: [row('b', 4, '22:00:00', '02:00:00'), row('b', 5, '22:00:00', '02:00:00')], isError: false, refetch: jest.fn() };
+  render(<HomeWeekSchedule active refreshKey={0} employees={employees} />);
+  expect(screen.getByRole('tab', { name: '직원 1명' })).toBeTruthy();
+  expect(screen.getByLabelText('박서준, 직원, 어제 22:00부터 02:00까지, 근무 중')).toBeTruthy();
+  expect(screen.getByLabelText('박서준, 직원, 22:00부터 02:00까지')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('목요일'));
+  expect(screen.getByLabelText('박서준, 직원, 22:00부터 02:00까지, 근무 중')).toBeTruthy();
 });

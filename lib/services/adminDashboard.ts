@@ -197,11 +197,12 @@ export async function getWeeklyScheduleBreakdown(storeId: string): Promise<Weekl
   const weeklyRows = await getStoreWeeklySchedule(storeId);
 
   return WEEK_ORDER.map(weekday => {
-    const rows = weeklyRows.filter(r => r.day_of_week === weekday && r.start_time && r.end_time);
-    // 끝 ≤ 시작이면 다음 날 끝(익일 근무)으로 본다. 근무는 출근한 요일에 둔다.
+    // 시작 = 끝은 길이를 알 수 없는 예전 입력이라 합계·막대에 넣지 않는다.
+    const rows = weeklyRows.filter(r => r.day_of_week === weekday && r.start_time && r.end_time && timeToMinutes(r.start_time) !== timeToMinutes(r.end_time));
+    // 끝 < 시작이면 다음 날 끝(익일 근무)으로 본다. 근무는 출근한 요일에 둔다.
     const shifts = rows.map(r => {
       const start = timeToMinutes(r.start_time!), end = timeToMinutes(r.end_time!);
-      return { employeeName: r.employee_name, start, end: end <= start ? end + DAY_MINUTES : end };
+      return { employeeName: r.employee_name, start, end: end < start ? end + DAY_MINUTES : end };
     });
     const totalMinutes = shifts.reduce((sum, s) => sum + (s.end - s.start), 0);
     const { segments, maxOverlap } = computeOverlapSegments(shifts);
