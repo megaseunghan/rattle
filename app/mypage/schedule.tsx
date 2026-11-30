@@ -17,6 +17,7 @@ import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { getErrorMessage } from '../../lib/utils/error';
 import { resolveSelfEmployee } from '../../lib/utils/resolveSelfEmployee';
 import { ScheduleDayInput } from '../../types';
+import { checkShiftInput, isOvernight, shiftRangeText } from '../../lib/utils/overnightShift';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const DISPLAY_DAYS = [1, 2, 3, 4, 5, 6, 0];
@@ -47,6 +48,9 @@ function DayEditor({ day, onCancel, onApply }: {
   const [end, setEnd] = useState(day.end_time ?? '18:00:00');
   const [field, setField] = useState<'start' | 'end' | null>(null);
   const [others, setOthers] = useState<number[]>([]);
+  const check = working ? checkShiftInput(start, end) : null;
+  const endText = `${check?.ok && check.overnight ? '다음 날 ' : ''}${summary(end)}`;
+  const blocked = check !== null && !check.ok;
   return <View style={styles.editor} testID={`schedule-editor-${day.day_of_week}`}>
     <View style={styles.workRow}>
       <Text style={styles.body}>근무</Text>
@@ -57,12 +61,12 @@ function DayEditor({ day, onCancel, onApply }: {
     {working && <>
       <View style={styles.timeButtons}>
         {(['start', 'end'] as const).map(key => <TouchableOpacity key={key}
-          accessibilityRole="button" accessibilityLabel={`${key === 'start' ? '시작' : '종료'} 시간 ${summary(key === 'start' ? start : end)}`}
+          accessibilityRole="button" accessibilityLabel={`${key === 'start' ? '시작' : '종료'} 시간 ${key === 'start' ? summary(start) : endText}`}
           accessibilityState={{ expanded: field === key }} activeOpacity={0.7}
           onPress={() => setField(value => value === key ? null : key)}
           style={[styles.timeButton, field === key && styles.timeSelected]}>
           <Text style={[styles.timeLabel, field === key && styles.selectedText]}>{key === 'start' ? '시작' : '종료'}</Text>
-          <NumericText style={[styles.timeValue, field === key && styles.selectedText]}>{summary(key === 'start' ? start : end)}</NumericText>
+          <NumericText style={[styles.timeValue, field === key && styles.selectedText]}>{key === 'start' ? summary(start) : endText}</NumericText>
         </TouchableOpacity>)}
       </View>
       {field && <View style={styles.pickerWrap}>
@@ -75,6 +79,8 @@ function DayEditor({ day, onCancel, onApply }: {
             if (field === 'start') setStart(toTime(date)); else setEnd(toTime(date));
           }} />
       </View>}
+      {check && !check.ok && <Text testID="schedule-time-error" accessibilityLiveRegion="polite" style={styles.timeError}>{check.message}</Text>}
+      {check?.ok && check.warning && <Text testID="schedule-time-warning" accessibilityLiveRegion="polite" style={styles.timeWarning}>{check.warning}</Text>}
       <Text style={styles.bulkLabel}>다른 요일에도 적용</Text>
       <View style={styles.bulkDays}>
         {DISPLAY_DAYS.filter(i => i !== day.day_of_week).map(i => <TouchableOpacity key={i}
@@ -89,8 +95,9 @@ function DayEditor({ day, onCancel, onApply }: {
       <TouchableOpacity accessibilityRole="button" accessibilityLabel="요일 수정 취소" onPress={onCancel} style={styles.cancel}>
         <Text style={styles.body}>취소</Text>
       </TouchableOpacity>
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel="요일 변경 적용" style={styles.apply}
-        onPress={() => onApply({ ...day, is_working: working, start_time: working ? start : null, end_time: working ? end : null }, working ? others : [])}>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="요일 변경 적용" accessibilityState={{ disabled: blocked }}
+        disabled={blocked} style={[styles.apply, blocked && styles.applyDisabled]}
+        onPress={() => !blocked && onApply({ ...day, is_working: working, start_time: working ? start : null, end_time: working ? end : null }, working ? others : [])}>
         <Text style={styles.applyText}>적용</Text>
       </TouchableOpacity>
     </View>
@@ -204,11 +211,11 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
               const day = days[i];
               const open = editing === i;
               return <View key={i} testID={`schedule-day-${i}`}>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${WEEKDAYS[i]}요일 ${day.is_working ? `${day.start_time ? summary(day.start_time) : '시작 시간 미확인'}부터 ${day.end_time ? summary(day.end_time) : '종료 시간 미확인'}까지 근무` : '휴무'}, 일정 수정`}
+                <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${WEEKDAYS[i]}요일 ${day.is_working ? `${day.start_time ? summary(day.start_time) : '시작 시간 미확인'}부터 ${day.end_time ? `${isOvernight(day.start_time, day.end_time) ? '다음 날 ' : ''}${summary(day.end_time)}` : '종료 시간 미확인'}까지 근무` : '휴무'}, 일정 수정`}
                   accessibilityState={{ expanded: open, disabled: submitting }} disabled={submitting}
                   onPress={() => { if (!saving.current) setEditing(open ? null : i); }} style={[styles.row, open && styles.rowOpen]}>
                   <Text style={[styles.day, open && styles.selectedText]}>{WEEKDAYS[i]}</Text>
-                  {day.is_working ? <NumericText style={styles.rowTime}>{day.start_time?.slice(0, 5) ?? '--:--'} — {day.end_time?.slice(0, 5) ?? '--:--'}</NumericText>
+                  {day.is_working ? <NumericText style={styles.rowTime}>{day.start_time && day.end_time ? shiftRangeText(day.start_time, day.end_time, ' — ') : `${day.start_time?.slice(0, 5) ?? '--:--'} — ${day.end_time?.slice(0, 5) ?? '--:--'}`}</NumericText>
                     : <Text style={styles.off}>휴무</Text>}
                   <AppIcon name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={open ? Colors.action : Colors.gray500} />
                 </TouchableOpacity>
@@ -262,5 +269,8 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', gap: 8 },
   cancel: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.gray100, borderRadius: 10 },
   apply: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.action, borderRadius: 10 },
+  applyDisabled: { backgroundColor: Colors.gray300 },
+  timeError: { fontSize: 12, lineHeight: 18, color: Colors.danger },
+  timeWarning: { fontSize: 12, lineHeight: 18, color: Colors.gray600 },
   applyText: { fontSize: 14, color: Colors.white, fontWeight: '600' },
 });

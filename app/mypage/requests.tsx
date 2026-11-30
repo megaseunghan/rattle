@@ -6,6 +6,7 @@ import { Colors } from '../../constants/colors';
 import { Spacing } from '../../constants/designTokens';
 import { useRequestApprovals } from '../../lib/hooks/useRequestApprovals';
 import { ScheduleRequest } from '../../types';
+import { shiftRangeText } from '../../lib/utils/overnightShift';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { AppBar, EmptyState } from '../../lib/components/ui';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
@@ -66,7 +67,7 @@ export default function RequestApprovalsScreen() {
                     <View style={styles.dayList}>
                       {req.days.map(d => (
                         <Text key={d.day_of_week} style={styles.dayLine}>
-                          {WEEKDAYS[d.day_of_week]}요일 · {d.is_working ? `${d.start_time?.slice(0, 5)}-${d.end_time?.slice(0, 5)}` : '휴무'}
+                          {WEEKDAYS[d.day_of_week]}요일 · {d.is_working ? d.start_time && d.end_time ? shiftRangeText(d.start_time, d.end_time, '-') : '시간 미설정' : '휴무'}
                         </Text>
                       ))}
                     </View>

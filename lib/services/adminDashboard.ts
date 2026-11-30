@@ -98,6 +98,8 @@ export async function getMultiStoreYearlyTrend(stores: Store[], year: number, ye
   return targets.map(target => ({ label: `${target}년`, value: sumKnown(rows.filter((_, i) => months[i].startsWith(`${target}-`)).flatMap(month => month.map(row => row.profit))) }));
 }
 
+const DAY_MINUTES = 24 * 60;
+
 function timeToMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
@@ -196,14 +198,14 @@ export async function getWeeklyScheduleBreakdown(storeId: string): Promise<Weekl
 
   return WEEK_ORDER.map(weekday => {
     const rows = weeklyRows.filter(r => r.day_of_week === weekday && r.start_time && r.end_time);
-    const shifts = rows.map(r => ({
-      employeeName: r.employee_name,
-      start: timeToMinutes(r.start_time!),
-      end: timeToMinutes(r.end_time!),
-    }));
+    // 끝 ≤ 시작이면 다음 날 끝(익일 근무)으로 본다. 근무는 출근한 요일에 둔다.
+    const shifts = rows.map(r => {
+      const start = timeToMinutes(r.start_time!), end = timeToMinutes(r.end_time!);
+      return { employeeName: r.employee_name, start, end: end <= start ? end + DAY_MINUTES : end };
+    });
     const totalMinutes = shifts.reduce((sum, s) => sum + (s.end - s.start), 0);
     const { segments, maxOverlap } = computeOverlapSegments(shifts);
-    const toHHmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+    const toHHmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
     return {
       weekday,

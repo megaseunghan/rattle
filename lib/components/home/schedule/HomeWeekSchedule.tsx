@@ -17,7 +17,7 @@ import { Skeleton, SkeletonGroup } from '../../skeleton';
 import { NumericText } from '../../ui/NumericText';
 import { HomeSectionHeader } from '../HomeSectionHeader';
 import {
-  axisRange, axisTicks, crewForDay, kstNow, position, shiftState, weekDays,
+  axisRange, axisTicks, carryoverForToday, crewForDay, kstNow, position, previousDate, shiftState, weekDays,
   type CrewRow, type CrewType, type ShiftState, type WeekDay,
 } from './weekSchedule';
 
@@ -57,7 +57,12 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
   const day = days.find(item => item.date === selected) ?? days.find(item => item.kind === 'today')!;
   const schedules = query.data ?? [];
   const range = useMemo(() => axisRange(days.flatMap(item => crewForDay(schedules, employees, item.dow))), [days, schedules, employees]);
-  const crew = useMemo(() => crewForDay(schedules, employees, day.dow), [schedules, employees, day.dow]);
+  const isToday = day.kind === 'today';
+  const isYesterday = day.date === previousDate(now.date);
+  const crew = useMemo(() => [
+    ...(isToday ? carryoverForToday(schedules, employees, day.dow, now.minutes) : []),
+    ...crewForDay(schedules, employees, day.dow),
+  ], [schedules, employees, day.dow, isToday, now.minutes]);
   const ready = !!query.data && employeesState === 'ready';
   const counts = ready ? { staff: crew.filter(row => row.type === 'staff').length, part: crew.filter(row => row.type === 'part').length } : null;
   const list = crew.filter(row => row.type === type);
@@ -72,7 +77,7 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
         : <>
           <Axis range={range} />
           {!ready ? <CrewSkeleton /> : list.length ? <View accessibilityRole="list">
-            {shown.map(row => <CrewBar key={row.employeeId} row={row} range={range} state={shiftState(row, day.kind, now.minutes)} />)}
+            {shown.map(row => <CrewBar key={`${row.carry ? 'carry:' : ''}${row.employeeId}`} row={row} range={range} state={shiftState(row, day.kind, now.minutes, isYesterday)} />)}
           </View> : <Text style={styles.empty}>이날은 {TYPE_LABEL[type]} 근무가 없어요</Text>}
           {list.length > LIMIT && <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}
             style={({ pressed }) => [styles.more, pressed && styles.pressed]}>
