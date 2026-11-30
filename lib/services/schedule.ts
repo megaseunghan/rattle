@@ -1,4 +1,7 @@
 import { UserFacingError } from '../utils/error';
+import { invalidateCachedStore } from './cacheInvalidation';
+import { supabase } from '../supabase';
+import { EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
 
 /** 서버가 시작 = 끝 근무를 거절했는지(20261130120000_schedule_same_time_check.sql). */
 function isSameTimeRejection(error: { code?: string; message?: string }): boolean {
@@ -6,9 +9,6 @@ function isSameTimeRejection(error: { code?: string; message?: string }): boolea
 }
 const SAME_TIME_REQUEST_MESSAGE = '시작과 종료 시간이 같은 요일이 있어요. 종료 시간을 바꿔 다시 요청해주세요.';
 const SAME_TIME_REVIEW_MESSAGE = '시작과 종료 시간이 같은 요일이 있어 승인할 수 없어요. 거절한 뒤 다시 요청받아 주세요.';
-import { invalidateCachedStore } from './cacheInvalidation';
-import { supabase } from '../supabase';
-import { EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
 
 export async function getEmployeeSchedule(employeeId: string): Promise<EmployeeSchedule[]> {
   const { data, error } = await supabase

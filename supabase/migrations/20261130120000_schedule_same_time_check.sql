@@ -3,14 +3,16 @@
 --   끝 < 시작은 익일 근무로 허용한다(서버 QR 스케줄 비교와 같은 기준). 시간이 비어(NULL) 있는 행은 그대로 허용한다.
 -- 정책 문서: docs/intent/탭-구조-뼈대와-익일-근무-표시.md 「A」, Notion 「기능 후보」 F5.
 -- 선행 파일: 20260910_schedule_and_corrections.sql(employee_schedules·schedule_requests 생성).
--- 기존 자료(2026-11-30 원격 조회): employee_schedules 84행 중 start_time = end_time 0건,
---   schedule_requests.days 안 start_time = end_time 0건. 자료는 바꾸지 않는다.
+-- 기존 자료(2026-11-30 원격 조회, 읽기만): employee_schedules 84행 중 start_time = end_time 0건,
+--   schedule_requests 2행: days가 배열이 아닌 행 0건, 아래 시각 형식에 맞지 않는 값 0건, start_time = end_time 0건. 자료는 바꾸지 않는다.
 -- 재실행: 함수는 CREATE OR REPLACE, 제약은 이름이 있으면 건너뛴다.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- schedule_requests.days(JSONB 배열) 안에 시작 = 끝인 요일이 없으면 true. 시간을 읽지 못하는 값은 형 변환 오류로 거절된다.
--- CHECK에서 쓰므로 IMMUTABLE이고, 요청을 넣는 역할(authenticated)이 실행할 수 있어야 한다.
+-- schedule_requests.days(JSONB 배열) 안에 시작 = 끝인 요일이 없으면 true.
+-- 시각은 'H:MM'·'HH:MM'·'HH:MM:SS'(끝은 24:00도 허용)만 받는다. 형식이 틀리면 false(같은 제약으로 거절)라서
+--   'now' 같은 특수 입력이 time으로 해석되지 않고, 형 변환 오류(22007·22008) 대신 늘 23514로 거절된다.
+--   형식을 먼저 확인한 값만 time으로 바꾸므로 결과가 입력에만 달려 CHECK에 쓸 수 있다(IMMUTABLE).
 CREATE OR REPLACE FUNCTION public.schedule_days_have_no_same_time(days jsonb)
 RETURNS boolean
 LANGUAGE sql
@@ -21,11 +23,18 @@ AS $$
     SELECT 1
     FROM pg_catalog.jsonb_array_elements(days) AS d(day)
     WHERE pg_catalog.jsonb_typeof(d.day) = 'object'
-      AND d.day ->> 'start_time' IS NOT NULL
-      AND d.day ->> 'end_time' IS NOT NULL
-      AND (d.day ->> 'start_time')::time = (d.day ->> 'end_time')::time
+      AND (
+        (d.day ->> 'start_time' IS NOT NULL AND d.day ->> 'start_time' !~ '^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$')
+        OR (d.day ->> 'end_time' IS NOT NULL AND d.day ->> 'end_time' !~ '^(([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?|24:00(:00)?)$')
+        OR (d.day ->> 'start_time' ~ '^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
+          AND d.day ->> 'end_time' ~ '^(([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?|24:00(:00)?)$'
+          AND (d.day ->> 'start_time')::time = (d.day ->> 'end_time')::time)
+      )
   )
 $$;
+-- 순수 함수지만 익명 호출 노출을 줄인다. CHECK는 쓰는 역할의 권한으로 실행되므로 요청을 넣는 역할에는 남긴다.
+REVOKE ALL ON FUNCTION public.schedule_days_have_no_same_time(jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.schedule_days_have_no_same_time(jsonb) TO authenticated, service_role;
 COMMENT ON FUNCTION public.schedule_days_have_no_same_time(jsonb) IS '스케줄 변경 요청에 시작 = 끝인 요일이 없는지(익일 근무는 허용)';
 
 DO $$

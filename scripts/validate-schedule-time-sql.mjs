@@ -11,7 +11,7 @@ const check = (actual, expected, name) => { assert.deepEqual(actual, expected, n
 async function rejects(promise, code, name) { await assert.rejects(promise, e => String(e.message).includes(code), name); checks++; }
 const migration = await readFile(new URL('../supabase/migrations/20261130120000_schedule_same_time_check.sql', import.meta.url), 'utf8');
 
-await db.exec(`CREATE ROLE authenticated;
+await db.exec(`CREATE ROLE authenticated; CREATE ROLE anon; CREATE ROLE service_role;
  GRANT USAGE ON SCHEMA public TO authenticated;
  CREATE TABLE public.employee_schedules(id serial PRIMARY KEY, store_id uuid, employee_id uuid, day_of_week smallint,
    is_working boolean NOT NULL DEFAULT false, start_time time, end_time time, UNIQUE(employee_id, day_of_week));
@@ -44,6 +44,14 @@ await request([{ day_of_week: 5, is_working: true, start_time: '22:00:00', end_t
   { day_of_week: 0, is_working: false, start_time: null, end_time: null }]);
 check((await db.query('SELECT count(*)::int AS n FROM public.schedule_requests')).rows, [{ n: 1 }], 'overnight and day-off request allowed');
 check((await db.query("SELECT public.schedule_days_have_no_same_time('{}'::jsonb) AS ok")).rows, [{ ok: true }], 'non-array days left to other checks');
+// 형식이 틀린 시각은 형 변환 오류가 아니라 같은 제약(23514)으로 거절하고, 'now' 같은 특수 입력을 시각으로 읽지 않는다.
+for (const [start, end] of [['now', '10:00'], ['', '10:00'], ['25:00', '10:00'], ['10:00', 'allballs'], ['24:00', '10:00']]) {
+  await rejects(request([{ day_of_week: 2, is_working: true, start_time: start, end_time: end }]), 'schedule_requests_start_end_differ_check', `bad time ${start}-${end} rejected by check`);
+}
+check((await db.query(`SELECT public.schedule_days_have_no_same_time('[{"start_time":"9:00","end_time":"09:00:00"}]') AS same,
+  public.schedule_days_have_no_same_time('[{"start_time":"00:00","end_time":"24:00"}]') AS full_day`)).rows, [{ same: false, full_day: true }], 'mixed formats compared as time');
+check((await db.query("SELECT has_function_privilege('anon', 'public.schedule_days_have_no_same_time(jsonb)', 'EXECUTE') AS anon, has_function_privilege('authenticated', 'public.schedule_days_have_no_same_time(jsonb)', 'EXECUTE') AS auth")).rows,
+  [{ anon: false, auth: true }], 'anon cannot call check function');
 
 await db.exec(migration);
 check((await db.query("SELECT count(*)::int AS n FROM pg_constraint WHERE conname LIKE '%start_end_differ_check'")).rows, [{ n: 2 }], 'rerun keeps one constraint each');
