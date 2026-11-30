@@ -3,6 +3,7 @@
  * 저장된 근무만 쓰고, 시간이 없는 근무는 막대를 지어내지 않고 뺀다.
  */
 import type { Employee, EmployeeSchedule } from '../../../../types';
+import { UNKNOWN_SHIFT_TEXT } from '../../../utils/overnightShift';
 
 export type CrewType = 'staff' | 'part';
 export type ShiftState = 'on' | 'wait' | 'done' | 'plan';
@@ -12,6 +13,8 @@ export interface CrewRow {
   employeeId: string; name: string; type: CrewType; start: number; end: number; label: string;
   /** 어제 시작해 오늘 새벽까지 이어지는 근무. 막대는 어제 근무와 같은 자리에 그린다. */
   carry?: boolean;
+  /** 시작 = 끝처럼 길이를 알 수 없는 근무. 막대 없이 '시간 확인 필요'로 보인다. */
+  unknown?: boolean;
 }
 
 const LETTERS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -53,8 +56,13 @@ export function crewForDay(schedules: readonly EmployeeSchedule[], employees: re
   for (const schedule of schedules) {
     const employee = byId.get(schedule.employee_id);
     const start = toMinutes(schedule.start_time), rawEnd = toMinutes(schedule.end_time);
-    // 시작 = 끝은 길이를 알 수 없는 예전 입력이라 막대를 지어내지 않는다.
-    if (!employee || !schedule.is_working || schedule.day_of_week !== dow || start == null || rawEnd == null || rawEnd === start) continue;
+    if (!employee || !schedule.is_working || schedule.day_of_week !== dow || start == null || rawEnd == null) continue;
+    // 시작 = 끝은 길이를 알 수 없는 예전 입력이다. 막대를 지어내지 않고 '시간 확인 필요'로 남긴다.
+    if (rawEnd === start) {
+      rows.push({ employeeId: employee.id, name: employee.name, type: employee.employment_type === 'part_time' ? 'part' : 'staff',
+        start, end: start, label: UNKNOWN_SHIFT_TEXT, unknown: true });
+      continue;
+    }
     const end = rawEnd < start ? rawEnd + DAY : rawEnd;
     rows.push({ employeeId: employee.id, name: employee.name, type: employee.employment_type === 'part_time' ? 'part' : 'staff',
       start, end, label: `${hhmm(start)}–${hhmm(end)}` });
@@ -70,7 +78,8 @@ export function carryoverForToday(schedules: readonly EmployeeSchedule[], employ
 }
 
 /** 이번 주 전체 근무의 가장 이른 출근~가장 늦은 퇴근(정시로 넓힘). 근무가 없으면 기본 9~22시. */
-export function axisRange(rows: readonly CrewRow[]): { start: number; end: number } {
+export function axisRange(allRows: readonly CrewRow[]): { start: number; end: number } {
+  const rows = allRows.filter(row => !row.unknown);
   if (!rows.length) return { ...DEFAULT_AXIS };
   const start = Math.floor(Math.min(...rows.map(row => row.start)) / 60) * 60;
   let end = Math.ceil(Math.max(...rows.map(row => row.end)) / 60) * 60;

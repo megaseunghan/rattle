@@ -197,15 +197,16 @@ export async function getWeeklyScheduleBreakdown(storeId: string): Promise<Weekl
   const weeklyRows = await getStoreWeeklySchedule(storeId);
 
   return WEEK_ORDER.map(weekday => {
-    // 시작 = 끝은 길이를 알 수 없는 예전 입력이라 합계·막대에 넣지 않는다.
-    const rows = weeklyRows.filter(r => r.day_of_week === weekday && r.start_time && r.end_time && timeToMinutes(r.start_time) !== timeToMinutes(r.end_time));
+    const rows = weeklyRows.filter(r => r.day_of_week === weekday && r.start_time && r.end_time);
     // 끝 < 시작이면 다음 날 끝(익일 근무)으로 본다. 근무는 출근한 요일에 둔다.
     const shifts = rows.map(r => {
       const start = timeToMinutes(r.start_time!), end = timeToMinutes(r.end_time!);
       return { employeeName: r.employee_name, start, end: end < start ? end + DAY_MINUTES : end };
     });
-    const totalMinutes = shifts.reduce((sum, s) => sum + (s.end - s.start), 0);
-    const { segments, maxOverlap } = computeOverlapSegments(shifts);
+    // 시작 = 끝은 길이를 알 수 없는 예전 입력이다. 인원·목록에는 '시간 확인 필요'로 남기고 합계·겹침에서만 뺀다.
+    const known = shifts.filter(s => s.end !== s.start);
+    const totalMinutes = known.reduce((sum, s) => sum + (s.end - s.start), 0);
+    const { segments, maxOverlap } = computeOverlapSegments(known);
     const toHHmm = (min: number) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
     return {

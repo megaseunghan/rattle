@@ -70,8 +70,11 @@ describe('22:00–02:00 익일 근무', () => {
     expect(shiftState(row, 'past', 60, false)).toBe('done');
   });
 
-  it('시작 = 끝인 예전 근무는 24시간 막대로 그리지 않는다', () => {
-    expect(crewForDay([schedule('a', 5, '09:00:00', '09:00:00')], crew, 5)).toEqual([]);
+  it('시작 = 끝인 예전 근무는 막대 없이 시간 확인 필요로 남기고 축 계산에서 뺀다', () => {
+    const rows = crewForDay([schedule('a', 5, '09:00:00', '09:00:00')], crew, 5);
+    expect(rows).toEqual([expect.objectContaining({ employeeId: 'a', unknown: true, label: '시간 확인 필요' })]);
+    expect(axisRange(rows)).toEqual({ start: 540, end: 1320 });
+    expect(carryoverForToday([schedule('a', 5, '09:00:00', '09:00:00')], crew, 6, 60)).toEqual([]);
   });
 
   it('일요일 근무는 월요일 새벽으로 이어진다', () => {

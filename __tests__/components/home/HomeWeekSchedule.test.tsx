@@ -79,3 +79,10 @@ it('더 볼 인원은 줄 수가 아니라 사람 수로 센다', () => {
   expect(screen.getByRole('tab', { name: '직원 6명' })).toBeTruthy();
   expect(screen.getByText('더 보기')).toBeTruthy(); // 가려진 줄은 이미 보이는 b의 오늘 줄뿐
 });
+
+it('시작 = 끝인 근무는 숨기지 않고 시간 확인 필요로 보이고 인원에 넣는다', () => {
+  mockQuery = { data: [row('b', 4, '10:00:00', '18:00:00'), row('a', 4, '09:00:00', '09:00:00')], isError: false, refetch: jest.fn() };
+  render(<HomeWeekSchedule active refreshKey={0} employees={employees} />);
+  fireEvent.press(screen.getByRole('tab', { name: '파트타이머 1명' }));
+  expect(screen.getByLabelText('김하늘, 파트타이머, 시간 확인 필요')).toBeTruthy();
+});

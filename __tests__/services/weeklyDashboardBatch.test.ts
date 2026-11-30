@@ -57,10 +57,12 @@ it('22:00–02:00 익일 근무는 주간 합계에 4시간으로 더하고 끝 
   ]));
   const result=await getWeeklyScheduleBreakdown('a');
   const friday=result.find(day=>day.weekday===5)!;
-  expect(friday).toMatchObject({headcount:2,totalHours:9,maxOverlap:2});
+  // 시작 = 끝(broken)은 인원·목록에는 남고 합계·겹침에서만 빠진다
+  expect(friday).toMatchObject({headcount:3,totalHours:9,maxOverlap:2});
   expect(friday.shifts).toEqual([
     {employeeName:'night',start:'22:00',end:'02:00'},
     {employeeName:'evening',start:'18:00',end:'23:00'},
+    {employeeName:'broken',start:'09:00',end:'09:00'},
   ]);
   expect(friday.segments.every(segment=>segment.endMin>segment.startMin)).toBe(true);
 });

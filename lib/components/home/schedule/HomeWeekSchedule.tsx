@@ -124,6 +124,10 @@ function spokenRange(row: CrewRow): string {
   return `${from}부터 ${prefix}${to}까지`;
 }
 function CrewBar({ row, range, state }: { row: CrewRow; range: { start: number; end: number }; state: ShiftState }) {
+  if (row.unknown) return <View style={styles.crewRow} accessible accessibilityLabel={`${row.name}, ${TYPE_LABEL[row.type]}, ${row.label}`}>
+    <Text style={styles.crewName} numberOfLines={1}>{row.name}</Text>
+    <View style={[styles.track, styles.unknownTrack]}><Text style={styles.unknownText} numberOfLines={1}>{row.label}</Text></View>
+  </View>;
   const { left, width } = position(range, row);
   const tone = state === 'on' ? styles.barOn : state === 'done' ? styles.barDone : styles.barPlan;
   const text = state === 'on' ? styles.onText : state === 'done' ? styles.barDoneText : styles.barPlanText;
@@ -166,6 +170,8 @@ const styles = StyleSheet.create({
   barPlan: { backgroundColor: Colors.bg },
   barDone: { backgroundColor: Colors.gray100 },
   barText: { fontSize: Type.xs, fontWeight: '600' },
+  unknownTrack: { justifyContent: 'center' },
+  unknownText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.xs, color: Colors.gray600 },
   barPlanText: { color: Colors.action },
   barDoneText: { color: Colors.gray500 },
   empty: { paddingVertical: 18, textAlign: 'center', fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500 },

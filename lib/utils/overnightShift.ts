@@ -27,8 +27,18 @@ export function shiftMinutes(start: string | null | undefined, end: string | nul
   return to < from ? to + DAY_MINUTES - from : to - from;
 }
 
-/** '22:00 – 익일 02:00'처럼 끝 시각 앞에 익일을 붙인다. */
+/** 시작 = 끝처럼 길이를 알 수 없는 근무에 보이는 문구. 숨기지 않고 고칠 수 있게 보인다. */
+export const UNKNOWN_SHIFT_TEXT = '시간 확인 필요';
+
+/** 시작 = 끝(길이를 알 수 없는 예전 입력)인지. */
+export function isUnknownShift(start: string | null | undefined, end: string | null | undefined): boolean {
+  const from = clockMinutes(start);
+  return from != null && from === clockMinutes(end);
+}
+
+/** '22:00 – 익일 02:00'처럼 끝 시각 앞에 익일을 붙인다. 시작 = 끝이면 '시간 확인 필요'. */
 export function shiftRangeText(start: string, end: string, separator = ' – '): string {
+  if (isUnknownShift(start, end)) return UNKNOWN_SHIFT_TEXT;
   return `${start.slice(0, 5)}${separator}${isOvernight(start, end) ? '익일 ' : ''}${end.slice(0, 5)}`;
 }
 
