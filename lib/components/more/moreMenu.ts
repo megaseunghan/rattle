@@ -23,7 +23,7 @@ export function canOpenFinancialSections(access: MoreAccess): boolean {
 
 /**
  * 바로가기 3×2(DESIGN.md 2026-11-30): 사장·점장 6개, 손익을 볼 수 있는 정규직 5개(인건비 없음),
- * 그 밖의 직원은 재고·레시피. 시안의 파트타이머 '매출 보기만'은 보기 전용 매출 화면과 경로 허용이 생긴 뒤에 붙인다.
+ * 그 밖의 직원은 재고·레시피. 매출 화면 차단은 유지한다(사용자 결정 2026-11-30, '매출 보기만' 없음).
  */
 export function visibleShortcuts(access: MoreAccess): SectionName[] {
   if (access.canManageStore) return ['sales', 'purchases', 'expenses', 'stock', 'recipes', 'payroll'];
