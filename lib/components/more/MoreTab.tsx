@@ -1,7 +1,7 @@
 /* design-system: DESIGN.md 「탭 구조·주요 화면 시안 확정 · 2026-11-30」 — 하단 '더보기' 탭.
  * 프로필 카드 → 바로가기 3×2 → 매장 관리·계정·도움 묶음 다 펼침 → 맨 아래 작은 회색 글자 약관·탈퇴.
  * 매장 바꾸기는 상단 바 매장 이름 ⌄(탭 셸이 연다). 예전 ≡ 서랍(MoreDrawer)을 대체한다. */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { AppIcon } from '../../icons/AppIcon';
@@ -17,6 +17,7 @@ import { getErrorMessage } from '../../utils/error';
 import { resolveSelfEmployee } from '../../utils/resolveSelfEmployee';
 import { SECTIONS, openSection } from '../../navigation/sections';
 import type { SectionName } from '../../contexts/TabPagerContext';
+import { LogoutSheet } from './LogoutSheet';
 import { ROLE_LABELS, accountMenuRows, shortcutRows, storeMenuRows, visibleShortcuts, type MenuRowSpec } from './moreMenu';
 
 const SUPPORT_MAIL = 'mailto:rattle.support@gmail.com';
@@ -49,6 +50,7 @@ export function MoreTab({ active }: { active: boolean }) {
   const { employees } = useEmployees();
   const { members, loading: membersLoading, error: membersError, refetch: refetchMembers } = useStoreMembers();
   const canWrite = useScopedWriteGuard([]);
+  const [logoutOpen, setLogoutOpen] = useState(false);
   useEffect(() => { if (active && canManageStore) void refetchMembers(); }, [active, canManageStore, refetchMembers]);
 
   const isPreviewing = realRole === 'admin' && devPreviewMode !== 'self';
@@ -67,14 +69,10 @@ export function MoreTab({ active }: { active: boolean }) {
   function openSupport() {
     Linking.openURL(SUPPORT_MAIL).catch(() => Alert.alert('고객센터', 'rattle.support@gmail.com 으로 메일을 보내 주세요.'));
   }
-  function handleSignOut() {
-    Alert.alert('로그아웃할까요?', '다시 들어오려면 로그인해야 해요.', [
-      { text: '닫기', style: 'cancel' },
-      { text: '로그아웃', onPress: async () => {
-        try { await signOut(); router.replace('/(auth)/login'); }
-        catch { Alert.alert('로그아웃', '로그아웃하지 못했어요. 다시 시도해주세요.'); }
-      } },
-    ]);
+  async function signOutAndLeave() {
+    await signOut();
+    setLogoutOpen(false);
+    router.replace('/(auth)/login');
   }
   function handleDeleteAccount() {
     if (!canWrite()) return;
@@ -124,7 +122,7 @@ export function MoreTab({ active }: { active: boolean }) {
     </MenuCard>
     <MenuCard caption="도움">
       <MenuRow row={{ label: '고객센터', icon: 'mail-outline' }} first onPress={openSupport} />
-      <MenuRow row={{ label: '로그아웃', icon: 'log-out-outline' }} first={false} onPress={handleSignOut} />
+      <MenuRow row={{ label: '로그아웃', icon: 'log-out-outline' }} first={false} onPress={() => setLogoutOpen(true)} />
     </MenuCard>
 
     <View style={styles.links}>
@@ -136,6 +134,7 @@ export function MoreTab({ active }: { active: boolean }) {
         <Pressable accessibilityRole="button" onPress={handleDeleteAccount} style={styles.link}><Text style={styles.linkText}>회원 탈퇴</Text></Pressable>
       </>}
     </View>
+    <LogoutSheet visible={logoutOpen} onClose={() => setLogoutOpen(false)} onConfirm={signOutAndLeave} />
   </ScrollView>;
 }
 

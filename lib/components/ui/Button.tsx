@@ -11,13 +11,15 @@ interface ButtonProps {
   variant?: ButtonVariant;
   disabled?: boolean;
   loading?: boolean;
+  testID?: string;
 }
 
-export function Button({ label, onPress, variant = 'primary', disabled = false, loading = false }: ButtonProps) {
+export function Button({ label, onPress, variant = 'primary', disabled = false, loading = false, testID }: ButtonProps) {
   const isDisabled = disabled || loading;
 
   return (
     <Pressable
+      testID={testID}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ disabled: isDisabled, busy: loading }}

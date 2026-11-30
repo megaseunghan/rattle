@@ -69,14 +69,32 @@ it('맨 아래 작은 글자로 약관·개인정보처리방침·회원 탈퇴�
   expect(screen.queryByText('비밀번호 변경')).toBeNull();
 });
 
-it('로그아웃은 확인한 뒤에만 실행한다', async () => {
+it('로그아웃은 아래 시트에서 확인한 뒤에만 실행한다', async () => {
   render(<MoreTab active />);
   fireEvent.press(screen.getByRole('button', { name: '로그아웃' }));
   expect(mockSignOut).not.toHaveBeenCalled();
-  const [title, , buttons] = (Alert.alert as jest.Mock).mock.calls[0];
-  expect(title).toBe('로그아웃할까요?');
-  await act(async () => buttons[1].onPress());
+  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(screen.getByText('로그아웃할까요?')).toBeTruthy();
+  expect(screen.getByText('다시 들어오려면 로그인해야 해요.')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', { name: '닫기' }));
+  expect(screen.queryByText('로그아웃할까요?')).toBeNull();
+  expect(mockSignOut).not.toHaveBeenCalled();
+
+  fireEvent.press(screen.getByRole('button', { name: '로그아웃' }));
+  await act(async () => { fireEvent.press(screen.getByTestId('logout-confirm')); });
   expect(mockSignOut).toHaveBeenCalledTimes(1);
+  expect(mockReplace).toHaveBeenCalledWith('/(auth)/login');
+});
+
+it('로그아웃에 실패하면 시트 안에 안내하고 다시 누를 수 있다', async () => {
+  mockSignOut.mockRejectedValueOnce(new Error('network'));
+  render(<MoreTab active />);
+  fireEvent.press(screen.getByRole('button', { name: '로그아웃' }));
+  await act(async () => { fireEvent.press(screen.getByTestId('logout-confirm')); });
+  expect(screen.getByText('로그아웃하지 못했어요. 다시 시도해 주세요.')).toBeTruthy();
+  expect(mockReplace).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.press(screen.getByTestId('logout-confirm')); });
+  expect(mockSignOut).toHaveBeenCalledTimes(2);
   expect(mockReplace).toHaveBeenCalledWith('/(auth)/login');
 });
 
