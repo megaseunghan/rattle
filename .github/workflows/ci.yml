@@ -36,7 +36,9 @@ jobs:
           deno-version: v2.x
 
       - name: Edge Functions type check
-        run: deno check --config supabase/functions/deno.json supabase/functions/delete-account/index.ts supabase/functions/account-unlink-retry/index.ts supabase/functions/toss-webhook/index.ts supabase/functions/toss-proxy/index.ts
+        run: deno check --config supabase/functions/deno.json supabase/functions/delete-account/index.ts supabase/functions/account-unlink-retry/index.ts supabase/functions/toss-webhook/index.ts supabase/functions/toss-proxy/index.ts supabase/functions/_shared/accountUnlinks.test.ts supabase/functions/_shared/appleUnlink.test.ts
 
       - name: Account unlink recovery tests
-        run: deno test --config supabase/functions/deno.json supabase/functions/_shared/accountUnlinks.test.ts supabase/functions/_shared/appleUnlink.test.ts
+        # 타입은 위 단계에서 검사한다. 실행 때 타입 검사를 끄면 esm.sh 런타임 파일(tslib 등)을 받지 않아,
+        # esm.sh가 지역마다 다른 파일을 줘서 잠금 해시가 어긋나는 실패를 피한다.
+        run: deno test --no-check --config supabase/functions/deno.json supabase/functions/_shared/accountUnlinks.test.ts supabase/functions/_shared/appleUnlink.test.ts
