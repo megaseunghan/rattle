@@ -62,8 +62,8 @@ export function useCorrectionReview(refresh: () => Promise<unknown>) {
       if (result.status === 'success') setState({ id, outcome: approve ? 'approved' : 'rejected' });
       else if (result.status === 'unknown') setState({ id, outcome: 'unknown' });
       else setState({ id, outcome: result.error.code === 'ATTENDANCE_OWNER_REQUIRED' ? 'forbidden' : 'failed' });
-      // 결과 불명이거나 저장 후 갱신에 실패했으면 쓰기를 다시 하지 않고 목록·기록만 다시 받는다.
-      if (result.status === 'unknown' || (result.status === 'success' && result.refreshRequired)) await refresh().catch(() => undefined);
+      // 결과 불명·저장 후 갱신 실패·거절(이미 처리·취소됐거나 퇴사 등)이면 쓰기를 다시 하지 않고 목록·기록만 다시 받는다.
+      if (result.status !== 'success' || result.refreshRequired) await refresh().catch(() => undefined);
     } catch {
       if (canWrite()) setState({ id, outcome: 'unknown' });
       await refresh().catch(() => undefined);

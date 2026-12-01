@@ -4,7 +4,8 @@ import { cancelAttendanceCorrection, getAttendanceCorrections, requestAttendance
 import type { AttendanceCorrectionWithHistory, AttendanceRpcArgs } from '../../types';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
 
-export function useAttendanceCorrections(employeeId?: string) {
+/** active가 false(숨은 탭)면 조회를 시작하지 않는다 */
+export function useAttendanceCorrections(employeeId?: string, active = true) {
   const canWrite = useScopedWriteGuard([employeeId]);
   const { user, store, devPreviewMode, permissionRevision } = useAuth();
   const scope = `${user?.id}:${store?.id}:${employeeId}:${devPreviewMode}:${permissionRevision}`;
@@ -23,7 +24,7 @@ export function useAttendanceCorrections(employeeId?: string) {
         error: result.status === 'success' ? '' : '요청한 기록을 불러오지 못했어요. 다시 확인해주세요', outcome: old.scope === scope ? old.outcome : '' }));
     } catch { if (identity.current === scope) setState({ scope, rows: [], loading: false, error: '요청한 기록을 불러오지 못했어요', outcome: '' }); }
   }, [scope, store?.id, employeeId]);
-  useEffect(() => { busy.current = false; void refetch(); return () => { request.current++; }; }, [refetch]);
+  useEffect(() => { busy.current = false; if (!active) return; void refetch(); return () => { request.current++; }; }, [refetch, active]);
   async function submit(args: Omit<AttendanceRpcArgs<'request_attendance_correction'>, 'p_store_id' | 'p_employee_id'>) {
     if (busy.current || !canWrite() || !store || !employeeId || devPreviewMode !== 'self' || identity.current !== scope || ['unknown', 'saving', 'saved'].includes(state.outcome)) return;
     busy.current = true;

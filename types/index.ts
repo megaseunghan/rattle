@@ -313,6 +313,8 @@ export type IncomeType = 'employee' | 'freelancer';
 
 export interface Employee {
   wage_history_missing?: boolean;
+  /** 현재 급여 조건이 적용된 날(current_employee_wages.effective_date) */
+  wage_effective_date?: string | null;
   id: string;
   store_id: string;
   user_id: string | null;              // 연결된 로그인 계정 (급여 명세서·스케줄 본인 확인용)

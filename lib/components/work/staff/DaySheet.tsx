@@ -28,6 +28,9 @@ export interface DaySheetProps {
   dailyWork: DailyWorkRecord | null;
   dailyWorkError: boolean;
   corrections: readonly AttendanceCorrectionWithHistory[];
+  /** 정정 요청 목록 상태. 불러오는 중·실패면 이미 낸 요청을 모르므로 새 요청을 막는다 */
+  correctionsState: 'ready' | 'loading' | 'error';
+  onRetryCorrections: () => void;
   /** 정정 요청이 걸린 근무일(익일 퇴근 추가는 전날) */
   requestDate: (request: AttendanceCorrectionWithHistory) => string | null;
   isManager: boolean;
@@ -71,7 +74,7 @@ export function DaySheet(props: DaySheetProps) {
     const pending = pendingFor(props.corrections, cell.date, kind, punch?.id ?? undefined, props.requestDate);
     const overnight = kind === 'clock_out' && !!punch && kstDateOf(punch.punched_at) > cell.date;
     const value = punch && !working ? `${overnight ? '익일 ' : ''}${kstTime(punch.punched_at)}` : working ? '근무 중' : '기록 없음';
-    const canRequest = !props.previewing && !working && cell.date <= today;
+    const canRequest = !props.previewing && !working && cell.date <= today && props.correctionsState === 'ready';
     return <View style={s.row}>
       <Text style={s.label}>{kind === 'clock_in' ? '출근' : '퇴근'}</Text>
       <NumericText style={[s.value, !punch && s.valueMuted, working && s.working]}>{value}</NumericText>
@@ -103,6 +106,10 @@ export function DaySheet(props: DaySheetProps) {
             <NumericText style={s.sub}>{durationText(Number(work.worked_minutes))} · 세전 예상</NumericText>
           </View>
         </View>)}
+      {!future && !props.previewing && props.correctionsState === 'error' && <View style={s.inline}>
+        <Text style={s.note}>요청한 기록을 불러오지 못했어요</Text>
+        <Pressable accessibilityRole="button" onPress={props.onRetryCorrections} style={s.action}><Text style={s.link}>다시 불러오기</Text></Pressable>
+      </View>}
       {!!confirming && <Text style={s.note}>요청을 취소해도 기존 출퇴근 기록은 바뀌지 않아요</Text>}
       {!future && !props.previewing && <Text style={s.note}>{props.isManager ? '사장님이 확인하면 기록이 바뀌어요' : '사장님이나 점장님이 확인하면 기록이 바뀌어요'}</Text>}
     </View>}
@@ -110,6 +117,7 @@ export function DaySheet(props: DaySheetProps) {
 }
 
 const s = StyleSheet.create({
+  inline: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Colors.homeBorder },
   label: { width: 52, fontFamily: Fonts.wantedRegular, fontSize: Type.md, color: Colors.gray600 },
   value: { flex: 1, fontSize: Type.lg, fontWeight: '700', color: Colors.black },

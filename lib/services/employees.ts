@@ -48,7 +48,7 @@ export async function getEmployees(storeId: string, includeInactive = false): Pr
     }
     return { ...employee, base_salary: Number(wage.base_salary),
       hourly_wage: wage.hourly_wage == null ? null : Number(wage.hourly_wage),
-      non_taxable: Number(wage.non_taxable), wage_history_missing: false };
+      non_taxable: Number(wage.non_taxable), wage_effective_date: wage.effective_date, wage_history_missing: false };
   });
 }
 

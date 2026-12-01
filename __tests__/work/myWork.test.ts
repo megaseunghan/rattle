@@ -147,6 +147,13 @@ describe('오늘 근무 현황 · 퇴근 누락', () => {
     const records = groupRecords([punch('a', 'clock_in', '2026-11-26', kst('2026-11-26', '00:30'))], late);
     expect(todayCrew(people, '2026-11-26', 17 * 60, records)[0].status).toBe('noOut');
   });
+  it('이번 주 칸도 퇴근이 빠졌으면 근무함이 아니고 주 합계에서 뺀다', () => {
+    const people: Person[] = [{ employeeId: 'a', name: '가', joinedAt: null, roleLabel: '정규직', schedules: week([1], '09:00', '18:00') }];
+    const records = groupRecords([punch('a', 'clock_in', '2026-11-23', kst('2026-11-23', '09:00'))], NOW);
+    const [row] = buildBoard(people, weekDates('2026-11-23'), TODAY, records);
+    expect(row.cells[0].state).toBe('noOut');
+    expect(row.totalMinutes).toBe(0);
+  });
 });
 
 describe('급여 예상', () => {
@@ -180,6 +187,16 @@ describe('급여 예상', () => {
   });
   it('정규직: 말일 기준 날수로 나눈 오늘까지', () => {
     expect(estimateRegular({ month: '2026-11', today: TODAY, monthlyGross: 3_000_000 })).toEqual({ kind: 'regular', totalDays: 30, elapsedDays: 26, monthEndGross: 3_000_000, toDateGross: 2_600_000 });
+  });
+  it('정규직: 이번 달 입사면 입사일부터 일할', () => {
+    // 11/15 입사 → 오늘(26일)까지 12일, 월말까지 16일
+    expect(estimateRegular({ month: '2026-11', today: TODAY, monthlyGross: 3_000_000, joinedAt: '2026-11-15', wageSince: '2026-11-15' }))
+      .toMatchObject({ elapsedDays: 12, toDateGross: 1_200_000, monthEndGross: 1_600_000 });
+  });
+  it('정규직: 이번 달 중간에 급여가 바뀌었으면 예상하지 않는다(null)', () => {
+    expect(estimateRegular({ month: '2026-11', today: TODAY, monthlyGross: 3_000_000, joinedAt: '2026-01-02', wageSince: '2026-11-10' })).toBeNull();
+    // 지난달 이전에 바뀐 급여는 그대로 계산
+    expect(estimateRegular({ month: '2026-11', today: TODAY, monthlyGross: 3_000_000, joinedAt: '2026-01-02', wageSince: '2026-10-01' })?.monthEndGross).toBe(3_000_000);
   });
   it('시간 표기', () => {
     expect(durationText(4404)).toBe('73시간 24분');

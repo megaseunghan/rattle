@@ -27,7 +27,7 @@ export function hoursDecimal(minutes: number): string {
 export { durationText };
 
 // ─── 이번 주 근무표 ──────────────────────────────────────
-export type BoardState = 'done' | 'working' | 'planned' | 'missed' | 'past' | 'off';
+export type BoardState = 'done' | 'working' | 'planned' | 'missed' | 'past' | 'off' | 'noOut';
 
 export interface BoardCell {
   date: string;
@@ -52,7 +52,8 @@ export function boardCell(person: Person, date: string, today: string, records: 
   const record = found && (found.clockIn || found.clockOut) ? found : null;
   const minutes = planned?.minutes ?? record?.workedMinutes ?? null;
   const base = { date, planned, record, minutes };
-  if (record) return { ...base, state: record.working ? 'working' : 'done' };
+  // 출근만 있고 근무 중 판정 시간이 지나면 퇴근이 빠진 것 — 근무함으로 보이지 않는다.
+  if (record) return { ...base, state: record.working ? 'working' : record.clockIn && !record.clockOut ? 'noOut' : 'done' };
   if (!planned) return { ...base, state: 'off' };
   if (date >= today) return { ...base, state: 'planned' };
   return { ...base, state: 'missed' };
@@ -66,8 +67,8 @@ export function buildBoard(people: readonly Person[], dates: readonly string[], 
     const todayRecord = records.get(recordKey(person.employeeId, today));
     const worksToday = !!todayPlan || !!todayRecord?.clockIn || !!todayRecord?.clockOut;
     const todayStart = todayPlan ? clockMinutes(todayPlan.start) : todayRecord?.clockIn ? clockMinutes(kstTime(todayRecord.clockIn.punched_at)) : null;
-    return { person, cells, worksToday, todayStart, // 빠진 날은 일하지 않았으므로 주 합계에 넣지 않는다.
-    totalMinutes: cells.reduce((sum, cell) => sum + (cell.state === 'missed' ? 0 : cell.minutes ?? 0), 0) };
+    return { person, cells, worksToday, todayStart, // 빠진 날·퇴근이 빠진 날은 근무 시간을 모르므로 주 합계에 넣지 않는다.
+    totalMinutes: cells.reduce((sum, cell) => sum + (cell.state === 'missed' || cell.state === 'noOut' ? 0 : cell.minutes ?? 0), 0) };
   });
   return rows.sort((a, b) => Number(b.worksToday) - Number(a.worksToday)
     || (a.todayStart ?? 0) - (b.todayStart ?? 0)

@@ -31,7 +31,8 @@ export function useNowTick(active: boolean): number {
   return now;
 }
 
-export function useMyWorkMonth(employee: Employee | null, month: string, active: boolean) {
+/** withPunches가 false면 출퇴근 기록은 받지 않는다(급여 요약용 이번 달 조회) */
+export function useMyWorkMonth(employee: Employee | null, month: string, active: boolean, withPunches = true) {
   const { store } = useAuth();
   const scope = useQueryScope();
   const storeId = store?.id ?? '';
@@ -44,7 +45,7 @@ export function useMyWorkMonth(employee: Employee | null, month: string, active:
       if (!rows) throw new Error(READ_ERROR);
       return rows;
     },
-    enabled, staleTime: STALE_TIME.homeStatus,
+    enabled: enabled && withPunches, staleTime: STALE_TIME.homeStatus,
   }, queryClient);
   const schedules = useQuery({
     queryKey: queryKeys.store(scope, storeId, 'schedule', 'employee', employeeId),

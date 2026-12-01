@@ -190,7 +190,7 @@ describe('현재 적용 급여 View', () => {
   });
   it('실제 적용 이력의 금액을 사용하고 매장 범위로 제한한다', async () => {
     const wageRead = mockEmployeeWages([{ employee_id: 'employee', wage_history_id: 'history', effective_date: '2026-10-01', base_salary: '3200000', hourly_wage: null, non_taxable: '100000' }]);
-    await expect(getEmployees('store')).resolves.toEqual([{ ...employee, base_salary: 3200000, hourly_wage: null, non_taxable: 100000, wage_history_missing: false }]);
+    await expect(getEmployees('store')).resolves.toEqual([{ ...employee, base_salary: 3200000, hourly_wage: null, non_taxable: 100000, wage_effective_date: '2026-10-01', wage_history_missing: false }]);
     expect(wageRead.eq).toHaveBeenCalledWith('store_id', 'store');
   });
   it('직원 목록을 기다리지 않고 급여 View를 동시에 조회한다', async () => {

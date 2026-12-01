@@ -24,6 +24,7 @@ import { buildBoard, Person, todayCrew } from '../../../work/storeBoard';
 import { shiftRangeText } from '../../../utils/overnightShift';
 import type { Employee, EmployeeSchedule } from '../../../../types';
 import { CorrectionNotice, CorrectionSheet } from './CorrectionSheet';
+import { MyLinks } from '../MyLinks';
 import { PersonDay, PersonDaySheet, TodayList, WeekBoard } from './StoreBoardViews';
 
 const WEEKS_BACK = 26;
@@ -38,7 +39,7 @@ function MyClockLine({ employeeId, active }: { employeeId: string; active: boole
   return <View style={[s.card, s.clock]} testID="my-work-clock">
     <View style={s.flex}>
       <NumericText style={s.clockLabel} numberOfLines={1}>내 출퇴근{planned}</NumericText>
-      {today.loading ? <SkeletonGroup label="내 출퇴근 불러오는 중"><Skeleton width={140} height={18} /></SkeletonGroup>
+      {today.loading || today.scheduleLoading ? <SkeletonGroup label="내 출퇴근 불러오는 중"><Skeleton width={140} height={18} /></SkeletonGroup>
         : <NumericText style={s.clockStatus} numberOfLines={1}>{status}</NumericText>}
     </View>
     <Pressable accessibilityRole="button" accessibilityHint="내 출퇴근 QR을 열어요" onPress={() => router.push('/attendance/my-qr')} style={({ pressed }) => [s.clockButton, pressed && s.pressed]}>
@@ -126,6 +127,7 @@ export function StoreWork({ active }: { active: boolean }) {
         <Text style={s.editText}>근무표 편집</Text>
       </Pressable>}
     </View>
+    {!!access.employee_id && <MyLinks />}
     <CorrectionSheet visible={sheet} rows={pending} managerEmployeeId={access.manager_employee_id} isOwner={isOwner}
       outcome={review} onReview={(id, approve, note) => { void review.review(id, approve, note); }} onClose={() => setSheet(false)} />
     <PersonDaySheet value={personDay} today={today} onClose={() => setPersonDay(null)} />

@@ -55,9 +55,15 @@ const OUTCOME_TEXT: Partial<Record<ReviewOutcome, string>> = {
   approved: '승인했어요. 기록이 바뀌었어요',
   rejected: '반려했어요',
   unknown: '처리됐는지 확인하지 못했어요. 시트를 닫았다가 다시 열어 확인해 주세요',
-  failed: '처리하지 못했어요. 잠시 후 다시 시도해 주세요',
+  failed: '처리하지 못했어요. 이미 처리됐거나 취소된 요청일 수 있어요',
   forbidden: '점장 본인 요청은 사장님만 확인할 수 있어요',
 };
+
+/** 사장 화면의 '권한 없음'은 점장 본인 요청 때문이 아니다(퇴사한 직원 등) — 다른 안내를 보인다 */
+function outcomeText(outcome: ReviewOutcome, isOwner: boolean): string | undefined {
+  if (outcome === 'forbidden' && isOwner) return '처리할 수 없는 요청이에요. 목록을 다시 확인해 주세요';
+  return OUTCOME_TEXT[outcome];
+}
 
 export interface CorrectionSheetProps {
   visible: boolean;
@@ -78,11 +84,11 @@ export function CorrectionSheet({ visible, rows, managerEmployeeId, isOwner, out
   return <WorkSheet visible={visible} title={`출퇴근 정정 요청 ${rows.length}건`} onClose={onClose}>
     {!!rows.length && <Text style={s.hint}>승인하면 요청한 시각으로 기록이 바뀌어요.</Text>}
     {!rows.length && <Text style={s.hint}>확인할 정정 요청이 없어요</Text>}
-    {!!outcome.outcome && !rows.some(row => row.id === outcome.id) && <Text accessibilityLiveRegion="polite" style={s.result}>{OUTCOME_TEXT[outcome.outcome]}</Text>}
+    {!!outcome.outcome && !rows.some(row => row.id === outcome.id) && <Text accessibilityLiveRegion="polite" style={s.result}>{outcomeText(outcome.outcome, isOwner)}</Text>}
     {rows.map((row, index) => {
       const isRejecting = rejecting === row.id;
       const ownManager = isOwner && !!managerEmployeeId && row.employee_id === managerEmployeeId;
-      const message = outcome.id === row.id ? OUTCOME_TEXT[outcome.outcome] : undefined;
+      const message = outcome.id === row.id ? outcomeText(outcome.outcome, isOwner) : undefined;
       // 처리했거나 결과를 모르는 요청은 목록을 새로 받을 때까지(시트를 다시 열 때까지) 다시 누르지 못하게 한다.
       const locked = busy || (outcome.id === row.id && ['approved', 'rejected', 'unknown'].includes(outcome.outcome));
       return <View key={row.id} style={[s.item, index > 0 && s.itemBorder]}>

@@ -66,11 +66,30 @@ export function estimatePartTime(input: {
   return { kind: 'part_time', toDateGross, toDateMinutes, monthEndGross: unknown ? null : toDateGross + remaining, hourlyWage: wage };
 }
 
-export function estimateRegular(input: { month: string; today: string; monthlyGross: number }): RegularEstimate {
+export interface RegularInput {
+  month: string;
+  today: string;
+  monthlyGross: number;
+  /** 입사일. 이번 달에 입사했으면 입사일부터 일할한다 */
+  joinedAt?: string | null;
+  /** 지금 급여가 적용된 날. 이번 달 근무 시작일보다 늦으면 그 전 날들의 급여를 몰라 예상하지 않는다(null) */
+  wageSince?: string | null;
+}
+
+/** 정규직 이번 달 예상(일할). 최초 조건은 입사일부터, 이번 달 중간 변경은 알 수 없으므로 null */
+export function estimateRegular(input: RegularInput): RegularEstimate | null {
   const totalDays = daysInMonth(input.month);
-  const elapsedDays = input.today < `${input.month}-01` ? 0 : input.today.startsWith(input.month) ? Number(input.today.slice(8)) : totalDays;
+  const first = `${input.month}-01`;
+  const last = `${input.month}-${String(totalDays).padStart(2, '0')}`;
+  const start = input.joinedAt && input.joinedAt > first ? input.joinedAt : first;
+  if (input.wageSince && input.wageSince > start && input.wageSince <= last) return null;
+  const startDay = start > last ? totalDays + 1 : Number(start.slice(8));
+  const throughDay = input.today < first ? 0 : input.today.startsWith(input.month) ? Number(input.today.slice(8)) : totalDays;
+  const daysUntil = (day: number) => Math.max(0, day - startDay + 1);
+  const elapsedDays = daysUntil(throughDay);
   return {
-    kind: 'regular', totalDays, elapsedDays, monthEndGross: input.monthlyGross,
+    kind: 'regular', totalDays, elapsedDays,
+    monthEndGross: Math.floor(input.monthlyGross * daysUntil(totalDays) / totalDays),
     toDateGross: Math.floor(input.monthlyGross * elapsedDays / totalDays),
   };
 }

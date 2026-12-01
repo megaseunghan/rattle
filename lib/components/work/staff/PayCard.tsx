@@ -23,7 +23,7 @@ export interface PayCardProps {
   estimate: PayEstimate | null;
   loading: boolean;
   /** 급여 자료를 불러오지 못했거나 급여 정보가 없어 계산할 수 없다 */
-  unavailable: 'error' | 'no_wage' | null;
+  unavailable: 'error' | 'no_wage' | 'changed' | null;
   onRetry: () => void;
 }
 
@@ -38,7 +38,7 @@ export function PayCard({ employee, month, estimate, loading, unavailable, onRet
     {loading ? <SkeletonGroup label="급여 불러오는 중" style={s.skeleton}>
       <Skeleton width={60} height={13} /><Skeleton width="56%" height={34} /><Skeleton width="80%" height={13} />
     </SkeletonGroup> : unavailable ? <View style={s.failure}>
-      <Text style={s.muted}>{unavailable === 'error' ? '급여를 불러오지 못했어요' : '급여 정보가 아직 없어요. 사장님에게 확인해 주세요'}</Text>
+      <Text style={s.muted}>{unavailable === 'error' ? '급여를 불러오지 못했어요' : unavailable === 'changed' ? '이번 달 중간에 급여가 바뀌어서 예상 금액을 보여드리기 어려워요. 급여 명세에서 확인해 주세요' : '급여 정보가 아직 없어요. 사장님에게 확인해 주세요'}</Text>
       {unavailable === 'error' && <Pressable accessibilityRole="button" onPress={onRetry} style={s.retry}><Text style={s.link}>다시 불러오기</Text></Pressable>}
     </View> : estimate && <>
       <Text style={s.caption}>오늘까지</Text>
@@ -94,14 +94,14 @@ function PayslipSheet({ open, onClose, employee, month, monthEndGross }: { open:
         <View style={s.sheetRow}><Text style={s.sheetLabel}>세전 합계(예상)</Text><NumericText style={s.sheetValue}>{won(row.gross)}</NumericText></View>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)} style={s.sheetRow}>
           <Text style={s.sheetLabel}>공제 합계(예상)</Text>
-          <NumericText style={s.sheetValue}>{deductionTotal ? `−${won(deductionTotal)}` : '0원'}</NumericText>
+          <NumericText style={[s.sheetValue, needsHours && s.unknownValue]}>{needsHours ? '확인 필요' : deductionTotal ? `−${won(deductionTotal)}` : '0원'}</NumericText>
           {deductions.length > 0 && <AppIcon name={expanded ? 'chevron-up' : 'chevron-down'} size={16} color={Colors.gray500} />}
         </Pressable>
         {expanded && deductions.map(item => <View key={item.label} style={s.subRow}>
           <Text style={s.subLabel}>{item.label}</Text><NumericText style={s.subValue}>−{won(item.value)}</NumericText>
         </View>)}
         {needsHours && <Text style={s.note}>주 근무시간이 정해지면 공제를 계산해요</Text>}
-        <View style={[s.sheetRow, s.totalRow]}><Text style={s.totalLabel}>예상 실수령액</Text><NumericText style={s.totalValue}>{won(row.net_pay)}</NumericText></View>
+        <View style={[s.sheetRow, s.totalRow]}><Text style={s.totalLabel}>예상 실수령액</Text><NumericText style={[s.totalValue, needsHours && s.unknownValue]}>{needsHours ? '확인 필요' : won(row.net_pay)}</NumericText></View>
         <Text style={s.note}>세금·보험은 예상 금액이에요. 확정 금액은 급여 마감 뒤 사장님께 확인해 주세요.</Text>
       </View>}
     <View style={s.divider} />
@@ -123,6 +123,7 @@ function PayslipSheet({ open, onClose, employee, month, monthEndGross }: { open:
 }
 
 const s = StyleSheet.create({
+  unknownValue: { fontSize: Type.md, fontWeight: '600', color: Colors.gray500 },
   card: { ...CardStyle, padding: 20, gap: 6 },
   head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 },
   title: { fontFamily: Fonts.wantedBold, fontSize: Type.lg, color: Colors.black },

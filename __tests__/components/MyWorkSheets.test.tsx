@@ -61,7 +61,7 @@ describe('직원 하루 시트', () => {
   const records = groupRecords(punches, NOW);
   const schedules = [{ day_of_week: 3, is_working: true, start_time: '11:00:00', end_time: '17:00:00', updated_at: '2026-10-01T00:00:00Z' }];
   const base = { employeeId: 'e1', records, schedules, context: { today: '2026-11-26' }, pending: new Set<string>() };
-  const props = { today: '2026-11-26', nowMs: NOW, isPartTime: true, dailyWorkError: false, corrections: [], requestDate: (row: any) => row.original_snapshot?.work_date ?? row.requested_time?.slice(0, 10) ?? null, isManager: false, previewing: false, cancelBusy: false, onCancel: jest.fn(), onClose: jest.fn() };
+  const props = { today: '2026-11-26', nowMs: NOW, isPartTime: true, dailyWorkError: false, corrections: [], requestDate: (row: any) => row.original_snapshot?.work_date ?? row.requested_time?.slice(0, 10) ?? null, correctionsState: 'ready' as const, onRetryCorrections: jest.fn(), isManager: false, previewing: false, cancelBusy: false, onCancel: jest.fn(), onClose: jest.fn() };
 
   it('근무표 줄, 있는 기록은 수정 요청, 빠진 퇴근은 추가 요청(근무표 끝 시각)', () => {
     const cell = monthCell('2026-11-25', base);
@@ -82,6 +82,16 @@ describe('직원 하루 시트', () => {
     expect(screen.getByText('11:00–17:00')).toBeTruthy();
     expect(screen.queryByText('출근')).toBeNull();
     expect(screen.queryByText('추가 요청')).toBeNull();
+  });
+
+  it('요청한 기록을 불러오지 못하면 새 요청을 막고 다시 불러오기를 보인다', () => {
+    const onRetryCorrections = jest.fn();
+    const cell = monthCell('2026-11-25', base);
+    render(<DaySheet {...props} correctionsState="error" onRetryCorrections={onRetryCorrections} cell={cell} record={records.get(recordKey('e1', '2026-11-25'))!} dailyWork={null} />);
+    expect(screen.queryByText('수정 요청')).toBeNull();
+    expect(screen.queryByText('추가 요청')).toBeNull();
+    fireEvent.press(screen.getByText('다시 불러오기'));
+    expect(onRetryCorrections).toHaveBeenCalled();
   });
 
   it('확인 대기 요청은 취소를 한 번 더 확인한다', () => {

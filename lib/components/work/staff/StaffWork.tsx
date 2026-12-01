@@ -19,6 +19,7 @@ import { TodayCard } from './TodayCard';
 import { MonthCalendarCard } from './MonthCalendarCard';
 import { DaySheet } from './DaySheet';
 import { PayCard } from './PayCard';
+import { MyLinks } from '../MyLinks';
 
 const MONTHS_BACK = 12;
 
@@ -38,8 +39,8 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
 
   const todayRecord = useAttendanceToday(employee.id, active);
   const { punches, schedules, dailyWork, isPartTime } = useMyWorkMonth(employee, month, active);
-  const payMonth = useMyWorkMonth(employee, currentMonth, active && month !== currentMonth);
-  const corrections = useAttendanceCorrections(employee.id);
+  const payMonth = useMyWorkMonth(employee, currentMonth, active && month !== currentMonth, false);
+  const corrections = useAttendanceCorrections(employee.id, active);
   const { refetch: refetchCorrections } = corrections;
   useFocusEffect(useCallback(() => { if (active) void refetchCorrections(); }, [active, refetchCorrections]));
 
@@ -54,24 +55,27 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
   // 급여 요약은 늘 이번 달 기준이다(달력을 넘겨도 바뀌지 않는다).
   const payDaily = month === currentMonth ? dailyWork : payMonth.dailyWork;
   const paySchedules = schedules;
-  const payUnavailable: 'error' | 'no_wage' | null = isPartTime && (payDaily.isError || paySchedules.isError) ? 'error'
-    : employee.wage_history_missing ? 'no_wage' : null;
+  const regularEstimate = useMemo(() => isPartTime ? null : estimateRegular({
+    month: currentMonth, today, joinedAt: employee.joined_at, wageSince: employee.wage_effective_date,
+    monthlyGross: Math.floor(Number(employee.base_salary) * probationFactor(employee, currentMonth)),
+  }), [isPartTime, currentMonth, today, employee]);
+  const payUnavailable: 'error' | 'no_wage' | 'changed' | null = isPartTime && (payDaily.isError || paySchedules.isError) ? 'error'
+    : employee.wage_history_missing ? 'no_wage' : !isPartTime && !regularEstimate ? 'changed' : null;
   const payLoading = !payUnavailable && isPartTime && (paySchedules.isPending || payDaily.isPending);
   const estimate: PayEstimate | null = useMemo(() => {
     if (payUnavailable || payLoading) return null;
     if (isPartTime) {
       return estimatePartTime({ month: currentMonth, dailyRows: payDaily.data ?? [], schedules: paySchedules.data, context, hourlyWage: employee.hourly_wage });
     }
-    const monthly = Math.floor(Number(employee.base_salary) * probationFactor(employee, currentMonth));
-    return estimateRegular({ month: currentMonth, today, monthlyGross: monthly });
-  }, [payUnavailable, payLoading, isPartTime, currentMonth, payDaily.data, paySchedules.data, context, employee, today]);
+    return regularEstimate;
+  }, [payUnavailable, payLoading, isPartTime, currentMonth, payDaily.data, paySchedules.data, context, employee, regularEstimate]);
 
   const selectedRecord = selected ? records.get(recordKey(employee.id, selected.date)) ?? null : null;
   const selectedDaily = selected ? (dailyWork.data ?? []).find(row => row.work_date === selected.date) ?? null : null;
   const isManager = storeRole === 'manager';
   const earliest = shiftMonth(currentMonth, -MONTHS_BACK);
   return <View style={{ gap: 14 }}>
-    <TodayCard today={today} roleLabel={roleLabelFor(employee, isManager)} loading={todayRecord.loading} error={!!todayRecord.error}
+    <TodayCard today={today} roleLabel={roleLabelFor(employee, isManager)} loading={todayRecord.loading || todayRecord.scheduleLoading} error={!!todayRecord.error}
       start={todayRecord.start} end={todayRecord.end} schedule={todayRecord.schedule} scheduleError={todayRecord.scheduleError}
       onRetry={() => { void todayRecord.refetch(); }} />
     <MonthCalendarCard month={month} grid={grid} loading={punches.isPending || schedules.isPending} error={punches.isError || schedules.isError}
@@ -81,8 +85,10 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
       onSelect={cell => { if (cell.date <= today || cell.planned) setSelected(cell); }} />
     <PayCard employee={employee} month={currentMonth} estimate={estimate} loading={payLoading} unavailable={payUnavailable}
       onRetry={() => { void payDaily.refetch(); void paySchedules.refetch(); }} />
+    <MyLinks />
     <DaySheet cell={selected} record={selectedRecord} today={today} nowMs={nowMs} isPartTime={isPartTime}
-      dailyWork={selectedDaily} dailyWorkError={dailyWork.isError} corrections={corrections.rows} requestDate={requestDate} isManager={isManager}
+      dailyWork={selectedDaily} dailyWorkError={dailyWork.isError} corrections={corrections.rows} requestDate={requestDate}
+      correctionsState={corrections.error ? 'error' : corrections.loading ? 'loading' : 'ready'} onRetryCorrections={() => { void refetchCorrections(); }} isManager={isManager}
       previewing={previewing} cancelBusy={['saving', 'unknown'].includes(corrections.outcome)}
       onCancel={id => { void corrections.cancel(id); }} onClose={() => setSelected(null)} />
   </View>;

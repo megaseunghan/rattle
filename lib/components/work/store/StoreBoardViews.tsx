@@ -50,8 +50,8 @@ export const TodayList = memo(function TodayList({ rows, onSelect }: { rows: rea
 // ─── 이번 주 ─────────────────────────────────────────────
 function cellLabel(row: BoardRow, cell: BoardCell): string {
   const day = `${shortDateText(cell.date)}`;
-  const text = { done: '근무함', working: '근무 중', planned: '예정', missed: '빠짐', past: '', off: '근무 없음' }[cell.state];
-  return `${row.person.name} ${day} ${text}${cell.minutes != null && cell.state !== 'missed' && cell.state !== 'off' ? ` ${durationText(cell.minutes)}` : ''}`;
+  const text = { done: '근무함', working: '근무 중', planned: '예정', missed: '빠짐', noOut: '퇴근 기록 없음', past: '', off: '근무 없음' }[cell.state];
+  return `${row.person.name} ${day} ${text}${cell.minutes != null && cell.state !== 'missed' && cell.state !== 'noOut' && cell.state !== 'off' ? ` ${durationText(cell.minutes)}` : ''}`;
 }
 
 function Cell({ row, cell, today, onPress }: { row: BoardRow; cell: BoardCell; today: string; onPress: () => void }) {
@@ -59,8 +59,8 @@ function Cell({ row, cell, today, onPress }: { row: BoardRow; cell: BoardCell; t
   if (cell.state === 'off') return <View style={s.cell}><Text style={s.offDot}>·</Text></View>;
   return <Pressable accessibilityRole="button" accessibilityLabel={cellLabel(row, cell)} onPress={onPress}
     style={[s.cell, s.cellBox, cell.state === 'done' && s.cellDone, cell.state === 'working' && s.cellWorking,
-      cell.state === 'planned' && s.cellPlanned, cell.state === 'missed' && s.cellMissed, cell.date === today && cell.state === 'done' && s.cellTodayDone]}>
-    {cell.state === 'missed' ? <Text style={s.missedText}>빠짐</Text>
+      cell.state === 'planned' && s.cellPlanned, (cell.state === 'missed' || cell.state === 'noOut') && s.cellMissed, cell.date === today && cell.state === 'done' && s.cellTodayDone]}>
+    {cell.state === 'missed' || cell.state === 'noOut' ? <Text style={s.missedText}>빠짐</Text>
       : <NumericText style={[s.cellText, cell.state === 'working' && s.cellTextOn, cell.state === 'planned' && s.cellTextPlan]} numberOfLines={1} adjustsFontSizeToFit>{number}</NumericText>}
   </Pressable>;
 }
