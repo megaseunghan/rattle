@@ -283,3 +283,17 @@ export async function settlePayrolls(ids: string[]): Promise<void> {
   }
   if (!complete) throw new UserFacingError('일부 급여가 처리되지 않았어요. 처리된 정산은 유지돼요. 목록을 다시 불러와 남은 항목을 확인해주세요.');
 }
+
+/** 내 근무 '올해 받은 급여': 정산한 월 명세만, 최근 달부터. */
+export async function getMySettledPayrolls(employeeId: string, year: number): Promise<Payroll[]> {
+  const { data, error } = await supabase
+    .from('payroll')
+    .select('*')
+    .eq('employee_id', employeeId)
+    .eq('is_settled', true)
+    .gte('year_month', `${year}-01`)
+    .lte('year_month', `${year}-12`)
+    .order('year_month', { ascending: false });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as Payroll[];
+}

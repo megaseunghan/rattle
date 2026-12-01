@@ -101,5 +101,6 @@ export function useAttendanceToday(employeeId?: string, active = true, refreshKe
   const loading = hasTarget && punches.isPending && !punches.isError;
   const error = hasTarget && punches.isError ? READ_ERROR : '';
   const scope = JSON.stringify([accessScope, storeId, employeeId ?? null, day]);
-  return { scope, rows, schedule, loading, error, scheduleError: hasTarget && schedules.isError, ...latest, refetch };
+  return { scope, rows, schedule, loading, error, scheduleError: hasTarget && schedules.isError,
+    scheduleLoading: hasTarget && schedules.isPending && !schedules.isError, ...latest, refetch };
 }

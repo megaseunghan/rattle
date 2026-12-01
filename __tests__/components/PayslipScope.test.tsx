@@ -7,7 +7,7 @@ let mockEmployees: any;
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => mockAuth }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => mockEmployees }));
 jest.mock('../../lib/services/payroll', () => ({ getMyPayroll: (...args: unknown[]) => mockRead(...args) }));
-jest.mock('expo-router', () => ({ router: { back: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { back: jest.fn() }, useLocalSearchParams: () => ({}) }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/ui', () => {
   const { Text } = require('react-native');

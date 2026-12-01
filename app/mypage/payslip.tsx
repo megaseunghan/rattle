@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../../lib/icons/AppIcon';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
@@ -56,7 +56,12 @@ export default function PayslipScreen() {
   useEffect(() => { refetchEmployees(); }, [refetchEmployees]);
 
   const now = new Date();
-  const [{ year, month }, setPeriod] = useState(() => ({ year: now.getFullYear(), month: now.getMonth() + 1 }));
+  // 내 근무 '받은 급여' 줄에서 그 달 명세로 바로 연다('YYYY-MM').
+  const { month: monthParam } = useLocalSearchParams<{ month?: string }>();
+  const [{ year, month }, setPeriod] = useState(() => {
+    const match = typeof monthParam === 'string' ? monthParam.match(/^(\d{4})-(0[1-9]|1[0-2])$/) : null;
+    return match ? { year: Number(match[1]), month: Number(match[2]) } : { year: now.getFullYear(), month: now.getMonth() + 1 };
+  });
   const [reload, setReload] = useState(0);
   const [result, setResult] = useState<{ scope: object; payroll: Payroll | null; error: string | null } | null>(null);
 
