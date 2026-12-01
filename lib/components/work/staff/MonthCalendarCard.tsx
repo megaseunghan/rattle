@@ -46,6 +46,11 @@ const CalendarCell = memo(function CalendarCell({ cell, onSelect }: { cell: Mont
       <NumericText style={[s.time, s.plannedTime]} numberOfLines={1} adjustsFontSizeToFit>{cell.planned.end}</NumericText>
       {cell.planned.overnight && <Text style={s.overnight}>익일</Text>}
     </>}
+    {cell.kind === 'pastPlanned' && cell.planned && <>
+      <NumericText style={[s.time, s.pastTime]} numberOfLines={1} adjustsFontSizeToFit>{cell.planned.start}</NumericText>
+      <NumericText style={[s.time, s.pastTime]} numberOfLines={1} adjustsFontSizeToFit>{cell.planned.end}</NumericText>
+      {cell.planned.overnight && <Text style={s.overnight}>익일</Text>}
+    </>}
     {cell.kind === 'noRecord' && <Text style={s.noRecord} numberOfLines={2}>{NO_RECORD_TEXT}</Text>}
   </Pressable>;
 });
@@ -55,6 +60,7 @@ function cellLabel(cell: MonthCell): string {
   const pending = cell.pending ? ', 확인 대기 중인 요청 있음' : '';
   if (cell.kind === 'record') return `${day} 출근 ${cell.inText}, 퇴근 ${cell.overnight ? '익일 ' : ''}${cell.outText}${pending}`;
   if (cell.kind === 'planned' && cell.planned) return `${day} 근무 예정 ${cell.planned.start}부터 ${cell.planned.overnight ? '익일 ' : ''}${cell.planned.end}까지${pending}`;
+  if (cell.kind === 'pastPlanned' && cell.planned) return `${day} 근무표 ${cell.planned.start}부터 ${cell.planned.overnight ? '익일 ' : ''}${cell.planned.end}까지${pending}`;
   if (cell.kind === 'noRecord') return `${day} ${NO_RECORD_TEXT}${pending}`;
   return `${day}${pending}`;
 }
@@ -88,6 +94,7 @@ export function MonthCalendarCard(props: MonthCalendarCardProps) {
 }
 
 const s = StyleSheet.create({
+  pastTime: { color: Colors.gray400 },
   card: { ...CardStyle, paddingHorizontal: 12, paddingTop: 18, paddingBottom: 14 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, marginBottom: 10 },
   title: { fontFamily: Fonts.wantedBold, fontSize: Type.lg, color: Colors.black },

@@ -156,6 +156,29 @@ describe('오늘 근무 현황 · 퇴근 누락', () => {
   });
 });
 
+describe('출퇴근 기록을 쓰지 않는 매장', () => {
+  const people: Person[] = [{ employeeId: 'a', name: '가', joinedAt: null, roleLabel: '정규직', schedules: week([1, 2, 3, 4, 5], '09:00', '18:00') }];
+  const none = new Map();
+  it('지난 근무표는 빠짐이 아니라 지난 근무표로 보이고 주 합계에 넣는다', () => {
+    const [row] = buildBoard(people, weekDates('2026-11-23'), TODAY, none, false);
+    expect(row.cells.slice(0, 3).map(cell => cell.state)).toEqual(['past', 'past', 'past']);
+    expect(row.totalMinutes).toBe(540 * 5);
+    // 기록을 쓰는 매장은 그대로 빠짐
+    expect(buildBoard(people, weekDates('2026-11-23'), TODAY, none)[0].cells[0].state).toBe('missed');
+  });
+  it('달력은 기록 없음 대신 지난 근무표', () => {
+    const input = { employeeId: 'a', records: none, schedules: people[0].schedules, context: { today: TODAY }, pending: new Set<string>() };
+    expect(monthCell('2026-11-24', { ...input, tracksAttendance: false }).kind).toBe('pastPlanned');
+    expect(monthCell('2026-11-24', input).kind).toBe('noRecord');
+  });
+  it('오늘 현황은 출근 전 대신 근무 시간·근무 끝', () => {
+    expect(todayCrew(people, TODAY, 12 * 60, none, false)[0].status).toBe('onShift');
+    expect(todayCrew(people, TODAY, 19 * 60, none, false)[0].status).toBe('shiftOver');
+    expect(todayCrew(people, TODAY, 8 * 60, none, false)[0].status).toBe('planned');
+    expect(todayCrew(people, TODAY, 12 * 60, none)[0].status).toBe('notYet');
+  });
+});
+
 describe('급여 예상', () => {
   it('하루 세전은 원 단위 반올림', () => {
     expect(dayGross(364, 12_500)).toBe(75_833);

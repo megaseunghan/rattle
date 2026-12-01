@@ -9,11 +9,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../contexts/AuthContext';
 import { queryClient, queryKeys, useQueryScope } from '../query';
 import { STALE_TIME } from '../query/staleTimes';
-import { getAllAttendancePunches } from '../services/attendance';
+import { getAllAttendancePunches, hasAttendancePunches } from '../services/attendance';
 import { getEmployeeSchedule } from '../services/schedule';
 import { getDailyWork } from '../services/dailyWork';
 import { calculatePayroll, getMySettledPayrolls } from '../services/payroll';
-import { daysInMonth, kstDate } from '../work/dates';
+import { addDays, daysInMonth, kstDate } from '../work/dates';
 import type { Employee } from '../../types';
 
 const READ_ERROR = 'PUNCHES_READ_FAILED';
@@ -81,3 +81,26 @@ export function useMyPayslipEstimate(employee: Employee | null, month: string, m
 }
 
 export const todayMonth = (nowMs: number): string => kstDate(nowMs).slice(0, 7);
+
+/** 출퇴근 기록을 쓰는지 판단하는 기간(최근 5주) */
+export const ATTENDANCE_LOOKBACK_DAYS = 35;
+
+/**
+ * 최근 5주 안에 출퇴근 기록이 있으면 QR 출퇴근을 쓰는 것으로 본다. 기록이 없으면 지난 근무표를 '빠짐·기록 없음'으로 보이지 않는다.
+ * employeeId가 없으면 매장 전체(사장·점장), 있으면 본인. 모르는 동안(불러오는 중·실패)은 기존처럼 기록을 쓰는 것으로 본다.
+ */
+export function useTracksAttendance(employeeId: string | null, active: boolean, today: string): { tracks: boolean; loading: boolean } {
+  const { store } = useAuth();
+  const scope = useQueryScope();
+  const storeId = store?.id ?? '';
+  const query = useQuery({
+    queryKey: queryKeys.store(scope, storeId, 'attendance-punches', 'recent-any', employeeId ?? 'store', today),
+    queryFn: async ({ signal }) => {
+      const found = await hasAttendancePunches({ storeId, employeeId: employeeId ?? undefined, fromDate: addDays(today, -ATTENDANCE_LOOKBACK_DAYS), toDate: today, signal });
+      if (found == null) throw new Error(READ_ERROR);
+      return found;
+    },
+    enabled: active && !!store, staleTime: STALE_TIME.config,
+  }, queryClient);
+  return { tracks: query.data ?? true, loading: query.isPending && !query.isError && active };
+}

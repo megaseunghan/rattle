@@ -6,7 +6,8 @@ import { addDays, daysInMonth, kstDateOf, kstTime, weekdayOf } from './dates';
 import { DayRecord, recordKey } from './records';
 import { PlannedShift, plannedShiftFor, ScheduleContext, ScheduleLike } from './schedule';
 
-export type CellKind = 'record' | 'planned' | 'noRecord' | 'empty';
+/** pastPlanned: 출퇴근 기록을 쓰지 않는 매장의 지난 근무표(빠짐·기록 없음으로 판단하지 않는다) */
+export type CellKind = 'record' | 'planned' | 'pastPlanned' | 'noRecord' | 'empty';
 
 export interface MonthCell {
   date: string;
@@ -81,6 +82,8 @@ export interface MonthInput {
   schedules: readonly ScheduleLike[] | undefined;
   context: ScheduleContext;
   pending: ReadonlySet<string>;
+  /** 출퇴근 기록을 쓰는지(최근 기록이 있는지). false면 지난 근무표를 '기록 없음'으로 보지 않는다. 기본 true */
+  tracksAttendance?: boolean;
 }
 
 export function monthCell(date: string, input: Omit<MonthInput, 'month'>): MonthCell {
@@ -97,7 +100,7 @@ export function monthCell(date: string, input: Omit<MonthInput, 'month'>): Month
     };
   }
   if (planned && date >= today) return { ...base, kind: 'planned' };
-  if (planned && date < today) return { ...base, kind: 'noRecord' };
+  if (planned && date < today) return { ...base, kind: input.tracksAttendance === false ? 'pastPlanned' : 'noRecord' };
   return { ...base, kind: 'empty' };
 }
 

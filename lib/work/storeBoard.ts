@@ -46,7 +46,8 @@ export interface BoardRow {
   todayStart: number | null;
 }
 
-export function boardCell(person: Person, date: string, today: string, records: ReadonlyMap<string, DayRecord>): BoardCell {
+/** tracks가 false(출퇴근 기록을 쓰지 않는 매장)면 지난 근무표를 빠짐이 아니라 지난 근무표(past)로 본다 */
+export function boardCell(person: Person, date: string, today: string, records: ReadonlyMap<string, DayRecord>, tracks = true): BoardCell {
   const planned = plannedShiftFor(person.schedules, date, { today, joinedAt: person.joinedAt });
   const found = records.get(recordKey(person.employeeId, date));
   const record = found && (found.clockIn || found.clockOut) ? found : null;
@@ -56,13 +57,13 @@ export function boardCell(person: Person, date: string, today: string, records: 
   if (record) return { ...base, state: record.working ? 'working' : record.clockIn && !record.clockOut ? 'noOut' : 'done' };
   if (!planned) return { ...base, state: 'off' };
   if (date >= today) return { ...base, state: 'planned' };
-  return { ...base, state: 'missed' };
+  return { ...base, state: tracks ? 'missed' : 'past' };
 }
 
 /** 오늘 근무하는 사람 먼저(출근 예정 순), 나머지는 이름 순 */
-export function buildBoard(people: readonly Person[], dates: readonly string[], today: string, records: ReadonlyMap<string, DayRecord>): BoardRow[] {
+export function buildBoard(people: readonly Person[], dates: readonly string[], today: string, records: ReadonlyMap<string, DayRecord>, tracks = true): BoardRow[] {
   const rows = people.map(person => {
-    const cells = dates.map(date => boardCell(person, date, today, records));
+    const cells = dates.map(date => boardCell(person, date, today, records, tracks));
     const todayPlan = plannedShiftFor(person.schedules, today, { today, joinedAt: person.joinedAt });
     const todayRecord = records.get(recordKey(person.employeeId, today));
     const worksToday = !!todayPlan || !!todayRecord?.clockIn || !!todayRecord?.clockOut;
@@ -75,9 +76,16 @@ export function buildBoard(people: readonly Person[], dates: readonly string[], 
     || a.person.name.localeCompare(b.person.name, 'ko'));
 }
 
+/** 출퇴근 기록을 쓰지 않는 매장에서 근무표 시간이 지났는지(익일 근무는 오늘 안에 끝나지 않는다) */
+function shiftEnded(planned: PlannedShift | null, nowMinutes: number): boolean {
+  if (!planned || planned.overnight) return false;
+  const end = clockMinutes(planned.end);
+  return end != null && nowMinutes >= end;
+}
+
 // ─── 오늘 탭 ─────────────────────────────────────────────
-export type CrewStatus = 'working' | 'planned' | 'notYet' | 'left' | 'noOut';
-export const CREW_STATUS_TEXT: Record<CrewStatus, string> = { working: '근무 중', planned: '예정', notYet: '출근 전', left: '퇴근했어요', noOut: '퇴근 기록 없음' };
+export type CrewStatus = 'working' | 'planned' | 'notYet' | 'left' | 'noOut' | 'onShift' | 'shiftOver';
+export const CREW_STATUS_TEXT: Record<CrewStatus, string> = { working: '근무 중', planned: '예정', notYet: '출근 전', left: '퇴근했어요', noOut: '퇴근 기록 없음', onShift: '근무 시간', shiftOver: '근무 끝' };
 
 export interface TodayCrewRow {
   person: Person;
@@ -93,7 +101,7 @@ export interface TodayCrewRow {
  * 오늘 근무표에 있거나 오늘 출근한 사람, 그리고 어제 시작해 아직 끝나지 않은 익일 근무.
  * 기록이 있으면 근무 중/퇴근했어요, 없으면 출근 시각 전은 예정, 지나면 출근 전.
  */
-export function todayCrew(people: readonly Person[], today: string, nowMinutes: number, records: ReadonlyMap<string, DayRecord>): TodayCrewRow[] {
+export function todayCrew(people: readonly Person[], today: string, nowMinutes: number, records: ReadonlyMap<string, DayRecord>, tracks = true): TodayCrewRow[] {
   const yesterday = addDays(today, -1);
   const rows: TodayCrewRow[] = [];
   for (const person of people) {
@@ -110,7 +118,7 @@ export function todayCrew(people: readonly Person[], today: string, nowMinutes: 
     if (!planned && !record) continue;
     const start = planned ? clockMinutes(planned.start) ?? 0 : record?.clockIn ? clockMinutes(kstTime(record.clockIn.punched_at)) ?? 0 : 0;
     const status: CrewStatus = record ? (record.working ? 'working' : record.clockOut ? 'left' : record.clockIn ? 'noOut' : 'notYet')
-      : nowMinutes < start ? 'planned' : 'notYet';
+      : nowMinutes < start ? 'planned' : tracks ? 'notYet' : shiftEnded(planned, nowMinutes) ? 'shiftOver' : 'onShift';
     rows.push({ person, status, planned, record, carry: false, sortKey: start });
   }
   return rows.sort((a, b) => a.sortKey - b.sortKey || a.person.name.localeCompare(b.person.name, 'ko'));

@@ -8,7 +8,7 @@ import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useAttendanceToday } from '../../../hooks/useAttendanceToday';
 import { useAttendanceCorrections } from '../../../hooks/useAttendanceCorrections';
-import { useMyWorkMonth, useNowTick, todayMonth } from '../../../hooks/useMyWork';
+import { useMyWorkMonth, useNowTick, useTracksAttendance, todayMonth } from '../../../hooks/useMyWork';
 import { probationFactor } from '../../../services/payroll';
 import { kstDate, shiftMonth } from '../../../work/dates';
 import { groupRecords, recordKey } from '../../../work/records';
@@ -41,6 +41,7 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
   const { punches, schedules, dailyWork, isPartTime } = useMyWorkMonth(employee, month, active);
   const payMonth = useMyWorkMonth(employee, currentMonth, active && month !== currentMonth, false);
   const corrections = useAttendanceCorrections(employee.id, active);
+  const tracking = useTracksAttendance(employee.id, active, today);
   const { refetch: refetchCorrections } = corrections;
   useFocusEffect(useCallback(() => { if (active) void refetchCorrections(); }, [active, refetchCorrections]));
 
@@ -49,8 +50,8 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
   const dateInput = useMemo(() => ({ employeeId: employee.id, records, schedules: schedules.data, context }), [employee.id, records, schedules.data, context]);
   const pending = useMemo(() => pendingDates(corrections.rows, dateInput), [corrections.rows, dateInput]);
   const requestDate = useCallback((request: Parameters<typeof requestWorkDate>[0]) => requestWorkDate(request, dateInput), [dateInput]);
-  const grid = useMemo(() => monthGrid({ month, employeeId: employee.id, records, schedules: schedules.data, context, pending }),
-    [month, employee.id, records, schedules.data, context, pending]);
+  const grid = useMemo(() => monthGrid({ month, employeeId: employee.id, records, schedules: schedules.data, context, pending, tracksAttendance: tracking.tracks }),
+    [month, employee.id, records, schedules.data, context, pending, tracking.tracks]);
 
   // 급여 요약은 늘 이번 달 기준이다(달력을 넘겨도 바뀌지 않는다).
   const payDaily = month === currentMonth ? dailyWork : payMonth.dailyWork;
@@ -78,7 +79,7 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
     <TodayCard today={today} roleLabel={roleLabelFor(employee, isManager)} loading={todayRecord.loading || todayRecord.scheduleLoading} error={!!todayRecord.error}
       start={todayRecord.start} end={todayRecord.end} schedule={todayRecord.schedule} scheduleError={todayRecord.scheduleError}
       onRetry={() => { void todayRecord.refetch(); }} />
-    <MonthCalendarCard month={month} grid={grid} loading={punches.isPending || schedules.isPending} error={punches.isError || schedules.isError}
+    <MonthCalendarCard month={month} grid={grid} loading={punches.isPending || schedules.isPending || tracking.loading} error={punches.isError || schedules.isError}
       canPrev={month > earliest} canNext={month < shiftMonth(currentMonth, 1)}
       onPrev={() => setMonth(value => shiftMonth(value, -1))} onNext={() => setMonth(value => shiftMonth(value, 1))}
       onRetry={() => { void punches.refetch(); void schedules.refetch(); }}

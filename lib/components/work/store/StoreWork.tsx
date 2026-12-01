@@ -15,7 +15,7 @@ import { Skeleton, SkeletonGroup } from '../../skeleton';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useEmployees } from '../../../hooks/useEmployees';
 import { useAttendanceToday } from '../../../hooks/useAttendanceToday';
-import { useNowTick } from '../../../hooks/useMyWork';
+import { useNowTick, useTracksAttendance } from '../../../hooks/useMyWork';
 import { useCorrectionReview, useStoreWork } from '../../../hooks/useStoreWork';
 import { attendanceTime } from '../../../hooks/attendanceTime';
 import { addDays, dotDateText, kstDate, kstMinutes, longDateText, mondayOf, weekDates } from '../../../work/dates';
@@ -82,13 +82,14 @@ export function StoreWork({ active }: { active: boolean }) {
 
   const people = useMemo(() => toPeople(employees.employees, work.schedules.data ?? [], access.manager_employee_id), [employees.employees, work.schedules.data, access.manager_employee_id]);
   const records = useMemo(() => groupRecords(work.punches.data ?? [], nowMs), [work.punches.data, nowMs]);
-  const crew = useMemo(() => todayCrew(people, today, kstMinutes(nowMs), records), [people, today, nowMs, records]);
-  const board = useMemo(() => buildBoard(people, dates, today, records).filter(row => row.cells.some(cell => cell.state !== 'off')), [people, dates, today, records]);
+  const tracking = useTracksAttendance(null, active, today);
+  const crew = useMemo(() => todayCrew(people, today, kstMinutes(nowMs), records, tracking.tracks), [people, today, nowMs, records, tracking.tracks]);
+  const board = useMemo(() => buildBoard(people, dates, today, records, tracking.tracks).filter(row => row.cells.some(cell => cell.state !== 'off')), [people, dates, today, records, tracking.tracks]);
   // 점장 본인 요청은 사장님만 승인한다(서버 ATTENDANCE_OWNER_REQUIRED) — 점장 화면 목록에서 뺀다.
   const pending = useMemo(() => (work.corrections.data ?? []).filter(row => isOwner || row.employee_id !== access.employee_id), [work.corrections.data, isOwner, access.employee_id]);
   const pendingNames = useMemo(() => [...new Set(pending.map(row => row.employee?.name ?? '').filter(Boolean))], [pending]);
 
-  const loading = employees.loading || work.schedules.isPending || work.punches.isPending || work.punches.isPlaceholderData;
+  const loading = employees.loading || work.schedules.isPending || work.punches.isPending || work.punches.isPlaceholderData || tracking.loading;
   const failed = !!employees.error || work.schedules.isError || (work.punches.isError && !work.punches.data);
   const retry = () => { void employees.refetch(true); void work.schedules.refetch(); void work.punches.refetch(); };
   const isManagerWithRecord = storeRole === 'manager' && !!access.employee_id;

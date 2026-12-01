@@ -50,7 +50,7 @@ export const TodayList = memo(function TodayList({ rows, onSelect }: { rows: rea
 // ─── 이번 주 ─────────────────────────────────────────────
 function cellLabel(row: BoardRow, cell: BoardCell): string {
   const day = `${shortDateText(cell.date)}`;
-  const text = { done: '근무함', working: '근무 중', planned: '예정', missed: '빠짐', noOut: '퇴근 기록 없음', past: '', off: '근무 없음' }[cell.state];
+  const text = { done: '근무함', working: '근무 중', planned: '예정', missed: '빠짐', noOut: '퇴근 기록 없음', past: '지난 근무표', off: '근무 없음' }[cell.state];
   return `${row.person.name} ${day} ${text}${cell.minutes != null && cell.state !== 'missed' && cell.state !== 'noOut' && cell.state !== 'off' ? ` ${durationText(cell.minutes)}` : ''}`;
 }
 
@@ -59,9 +59,9 @@ function Cell({ row, cell, today, onPress }: { row: BoardRow; cell: BoardCell; t
   if (cell.state === 'off') return <View style={s.cell}><Text style={s.offDot}>·</Text></View>;
   return <Pressable accessibilityRole="button" accessibilityLabel={cellLabel(row, cell)} onPress={onPress}
     style={[s.cell, s.cellBox, cell.state === 'done' && s.cellDone, cell.state === 'working' && s.cellWorking,
-      cell.state === 'planned' && s.cellPlanned, (cell.state === 'missed' || cell.state === 'noOut') && s.cellMissed, cell.date === today && cell.state === 'done' && s.cellTodayDone]}>
+      cell.state === 'planned' && s.cellPlanned, cell.state === 'past' && s.cellPast, (cell.state === 'missed' || cell.state === 'noOut') && s.cellMissed, cell.date === today && cell.state === 'done' && s.cellTodayDone]}>
     {cell.state === 'missed' || cell.state === 'noOut' ? <Text style={s.missedText}>빠짐</Text>
-      : <NumericText style={[s.cellText, cell.state === 'working' && s.cellTextOn, cell.state === 'planned' && s.cellTextPlan]} numberOfLines={1} adjustsFontSizeToFit>{number}</NumericText>}
+      : <NumericText style={[s.cellText, cell.state === 'working' && s.cellTextOn, cell.state === 'planned' && s.cellTextPlan, cell.state === 'past' && s.cellTextPast]} numberOfLines={1} adjustsFontSizeToFit>{number}</NumericText>}
   </Pressable>;
 }
 
@@ -133,6 +133,8 @@ export function PersonDaySheet({ value, today, onClose }: { value: PersonDay | n
 }
 
 const s = StyleSheet.create({
+  cellPast: { backgroundColor: Colors.gray100, borderColor: Colors.gray100 },
+  cellTextPast: { color: Colors.gray500 },
   flex: { flex: 1, minWidth: 0 },
   empty: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.gray500, paddingVertical: 20, textAlign: 'center' },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8 },

@@ -156,3 +156,11 @@ export async function getAllAttendancePunches(input: Omit<AttendancePeriodQuery,
   }
   return rows;
 }
+/**
+ * 기간 안에 출퇴근 기록이 한 건이라도 있는지(QR 출퇴근을 쓰는 매장·직원인지 판단용). 조회 실패는 null.
+ * employeeId가 없으면 매장 전체(관리 권한 RLS), 있으면 그 직원만.
+ */
+export async function hasAttendancePunches(input: Omit<AttendancePeriodQuery, 'offset' | 'pageSize'>): Promise<boolean | null> {
+  const result = await getAttendancePunches({ ...input, offset: 0, pageSize: 1 });
+  return result.status === 'success' ? result.data.rows.length > 0 : null;
+}
