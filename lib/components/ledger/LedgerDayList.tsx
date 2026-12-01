@@ -3,7 +3,6 @@
  * 비어 있는 날 줄은 회색 글자와 오른쪽 '입력하기'(보기만 하는 사람은 비움).
  */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { Colors } from '../../../constants/colors';
 import { CardStyle } from '../../../constants/designTokens';
 import { Fonts } from '../../../constants/fonts';
@@ -52,7 +51,7 @@ export function LedgerDayList({ items, sort, onToggleSort, loading }: LedgerDayL
   return <View style={s.card} testID="ledger-day-list">
     <View style={s.head}>
       <Pressable onPress={onToggleSort} accessibilityRole="button" accessibilityLabel={`정렬 바꾸기, 지금 ${sortLabel}`} style={s.sort}>
-        <Ionicons name="swap-vertical" size={16} color={Colors.gray600} />
+        <AppIcon name="swap-vertical" size={16} color={Colors.gray600} />
         <Text style={s.sortText}>{sortLabel}</Text>
       </Pressable>
     </View>

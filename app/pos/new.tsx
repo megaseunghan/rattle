@@ -5,7 +5,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { AppIcon } from '../../lib/icons/AppIcon';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
@@ -38,7 +38,17 @@ function fmtWon(n: number): string {
 }
 
 /** 화면 11 · 매출 추가 — 현금/카드를 동시에 입력하고 할인액(선택)까지 기록하는 수기 매출 폼 */
+/**
+ * 예전 매출 추가 화면. 매출 달력(S25 B안)의 하루 시트로 옮겨 들어가는 버튼은 없다.
+ * 딥링크로 들어와도 입력 권한(사장·점장·정규직)이 없으면 매출 화면으로 돌려보낸다.
+ */
 export default function ManualSaleNewScreen() {
+  const { canManageStore, storeRole } = useAuth();
+  if (!canManageStore && storeRole !== 'employee') return <Redirect href="/pos" />;
+  return <ManualSaleNewForm />;
+}
+
+function ManualSaleNewForm() {
   const { store } = useAuth();
   const { canWrite } = usePreviewWriteGuard();
   const [date, setDate] = useState(new Date());

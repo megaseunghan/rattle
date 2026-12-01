@@ -122,6 +122,14 @@ export function PosScreen({ active = true }: { active?: boolean }) {
   const closingTime = (store?.closing_time as string | null | undefined)?.slice(0, 5) ?? '23:00';
   const initialRange = monthRange(month, closingTime);
   const { summaries, loadingSummaries, fetchSummariesByRange, error: summariesError } = usePosAnalytics(initialRange.from, initialRange.to);
+  // 지금 매장·달의 POS 매출을 한 번이라도 받아 봤는지. 받기 전에는 빈 달('받은 매출이 없어요') 대신 불러오는 중으로 둔다.
+  const [posAnswered, setPosAnswered] = useState<string | null>(null);
+  const fetchMonthSummaries = useCallback(async (target: string, force = false) => {
+    const identity = currentStoreId.current;
+    const { from, to } = monthRange(target, closingTime);
+    await fetchSummariesByRange(from, to, force);
+    if (currentStoreId.current === identity && monthRef.current === target) setPosAnswered(`${identity}|${target}`);
+  }, [closingTime, fetchSummariesByRange]);
 
   // POS 미연동이 확인된 활성 화면에서만 직접 입력 매출을 받는다(진입은 enabled 전환과 재사용 시간이 맡는다).
   const manualSalesActive = active && !loadingStatus && currentStoreId.current === statusStore.current && status === 'unregistered';
@@ -134,11 +142,8 @@ export function PosScreen({ active = true }: { active?: boolean }) {
     if (next === monthRef.current) return;
     monthRef.current = next;
     setMonth(next);
-    if (status === 'connected') {
-      const { from, to } = monthRange(next, closingTime);
-      void fetchSummariesByRange(from, to);
-    }
-  }, [status, closingTime, fetchSummariesByRange]);
+    if (status === 'connected') void fetchMonthSummaries(next);
+  }, [status, fetchMonthSummaries]);
 
   useEffect(() => {
     const selected = tabScope?.selectedMonth;
@@ -178,10 +183,7 @@ export function PosScreen({ active = true }: { active?: boolean }) {
         // the store context; connection data must not override that selected config.
         const ct = closingTime;
         // Show saved sales immediately, independently of the slower POS import.
-        const refreshSaved = () => {
-          const { from, to } = monthRange(monthRef.current, ct);
-          return Promise.all([loadTodaySales(), fetchSummariesByRange(from, to)]);
-        };
+        const refreshSaved = () => Promise.all([loadTodaySales(), fetchMonthSummaries(monthRef.current)]);
         const saved = refreshSaved();
         // Recent changes stay fresh while the expensive history repair is throttled
         // independently (30 minutes vs six hours across hook instances).
@@ -193,7 +195,7 @@ export function PosScreen({ active = true }: { active?: boolean }) {
     } catch {
       if (valid()) setStatusError('매출 정보를 확인하지 못했어요. 잠시 후 다시 시도해 주세요.');
     } finally { if (valid()) setLoadingStatus(false); }
-  }, [store, accessScope, connectionConfig, connectionIdentity, closingTime, loadTodaySales, fetchSummariesByRange, autoSyncRecent]);
+  }, [store, accessScope, connectionConfig, connectionIdentity, closingTime, loadTodaySales, fetchMonthSummaries, autoSyncRecent]);
 
   useEffect(() => { if (active) void loadStoreStatus(); }, [active, loadStoreStatus]);
   // Pager activation is handled above. A stack settings screen can blur/focus
@@ -204,18 +206,16 @@ export function PosScreen({ active = true }: { active?: boolean }) {
   useEffect(() => {
     if (!active || status !== 'connected' || shownBusinessDay.current === businessDay) return;
     shownBusinessDay.current = businessDay;
-    const { from, to } = monthRange(monthRef.current, closingTime);
-    void fetchSummariesByRange(from, to);
-  }, [active, status, businessDay, closingTime, fetchSummariesByRange]);
+    void fetchMonthSummaries(monthRef.current);
+  }, [active, status, businessDay, fetchMonthSummaries]);
 
   async function handleManualSync() {
     if (syncing) return;
     setSyncing(true);
     try {
       const target = monthRef.current;
-      const { from, to } = monthRange(target, closingTime);
       if (canManageStore) await syncByMonth(Number(target.slice(0, 4)), Number(target.slice(5, 7)));
-      await Promise.all([loadTodaySales(true), fetchSummariesByRange(from, to, true)]);
+      await Promise.all([loadTodaySales(true), fetchMonthSummaries(target, true)]);
     } catch (e: unknown) {
       Alert.alert('매출을 받지 못했어요', getErrorMessage(e));
     } finally {
@@ -245,7 +245,7 @@ export function PosScreen({ active = true }: { active?: boolean }) {
             </View>
           : status === 'connected'
             ? <PosSalesView month={month} today={today} tab={tab} sort={sort} onToggleSort={() => setSort(v => (v === 'new' ? 'old' : 'new'))}
-                summaries={summaries} loading={loadingSummaries} syncing={autoSyncing || syncing}
+                summaries={summaries} loading={loadingSummaries || posAnswered !== `${connectionIdentity}|${month}`} syncing={autoSyncing || syncing}
                 failed={!!(summariesError || syncError)} lastSyncAt={lastSyncAt ?? null} onSync={() => { void handleManualSync(); }} />
             : <ManualSalesView storeId={store?.id ?? ''} month={month} today={today} firstDate={firstDate} tab={tab} sort={sort}
                 onToggleSort={() => setSort(v => (v === 'new' ? 'old' : 'new'))} canEdit={canEditSales}

@@ -26,9 +26,10 @@ function data(overrides: Partial<ManualSalesData> = {}): ManualSalesData {
 function renderView(options: { canEdit: boolean; current?: ManualSalesData }) {
   const onToast = jest.fn();
   const current = options.current ?? data();
-  render(<ManualSalesView storeId="store" month="2026-11" today="2026-11-20" firstDate={null} tab="calendar" sort="new"
-    onToggleSort={jest.fn()} canEdit={options.canEdit} current={current} previous={data({ sales: [] })} onToast={onToast} />);
-  return { onToast, current };
+  const view = (next: ManualSalesData) => <ManualSalesView storeId="store" month="2026-11" today="2026-11-20" firstDate={null} tab="calendar" sort="new"
+    onToggleSort={jest.fn()} canEdit={options.canEdit} current={next} previous={data({ sales: [] })} onToast={onToast} />;
+  const utils = render(view(current));
+  return { onToast, current, rerender: (next: ManualSalesData) => utils.rerender(view(next)) };
 }
 
 beforeEach(() => { jest.clearAllMocks(); });
@@ -104,10 +105,61 @@ describe('매출 하루 시트', () => {
     alert.mockRestore();
   });
 
-  it('다시 받는 중이거나 삭제 결과를 모르면 삭제를 막는다', () => {
+  it('다시 받는 중이면 삭제를 막는다', () => {
     renderView({ canEdit: true, current: data({ refreshing: true }) });
     fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
     expect(screen.getByRole('button', { name: '이 날 매출 삭제하기' })).toBeDisabled();
+  });
+
+  it('삭제 결과를 모르면 시트를 닫고, 다시 불러오기 전까지 삭제를 막는다', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const remove = jest.fn().mockResolvedValue('uncertain');
+    const { rerender } = renderView({ canEdit: true, current: data({ remove }) });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.press(screen.getByText('이 날 매출 삭제하기'));
+    const buttons = alert.mock.calls[0][2] as { onPress?: () => void }[];
+    await act(async () => { buttons[1].onPress?.(); });
+    expect(screen.queryByTestId('day-sheet')).toBeNull();
+    rerender(data({ remove, actionError: '삭제 여부를 확인하지 못했어요. 다시 불러와 실제 내역을 확인해 주세요.' }));
+    expect(screen.getByText('삭제 결과를 확인하지 못했어요')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    expect(screen.getByRole('button', { name: '이 날 매출 삭제하기' })).toBeDisabled();
+    alert.mockRestore();
+  });
+
+  it('시트를 연 동안 다른 곳에서 값이 바뀌면 알리고, 불러오기 전까지 저장·삭제를 막으며 기준은 처음 본 값이다', async () => {
+    const { rerender } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '2200');
+    rerender(data({ sales: [row('2026-11-05', 2500, 1000, 500)] }));
+    expect(screen.getByText('다른 곳에서 이 날 매출이 바뀌었어요(합계 3,500원). 바뀐 값을 불러온 뒤 고쳐 주세요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '이 날 매출 삭제하기' })).toBeDisabled();
+    expect(screen.getByLabelText('카드 금액, 원').props.value).toBe('2,200');
+    fireEvent.press(screen.getByText('바뀐 값 불러오기'));
+    expect(screen.getByLabelText('카드 금액, 원').props.value).toBe('2,500');
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '2600');
+    mockSave.mockResolvedValue(row('2026-11-05', 2600, 1000, 500));
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '저장하기' })); });
+    expect(mockSave).toHaveBeenCalledWith(expect.objectContaining({ cardAmount: 2600, expected: row('2026-11-05', 2500, 1000, 500) }));
+  });
+
+  it('빈 날을 쓰는 동안 다른 곳에서 먼저 입력하면 덮어쓰지 않고 알린다', () => {
+    const { rerender } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
+    fireEvent.changeText(screen.getByLabelText('현금 금액, 원'), '5000');
+    rerender(data({ sales: [row('2026-11-05', 2000, 1000, 500), row('2026-11-06', 0, 7000)] }));
+    expect(screen.getByText(/다른 곳에서 이 날 매출이 바뀌었어요/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '매출 입력하기' })).toBeDisabled();
+  });
+
+  it('카드·현금을 모두 지우면 왜 저장이 안 되는지 보인다', () => {
+    renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '');
+    fireEvent.changeText(screen.getByLabelText('현금 금액, 원'), '');
+    expect(screen.getByText('카드나 현금 금액을 입력해 주세요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
   });
 
   it('이번 달 카드에 합계·카드·현금·할인과 비율 칩을 보인다', () => {

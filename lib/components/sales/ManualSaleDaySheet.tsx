@@ -2,7 +2,8 @@
  * 직접 입력 매장의 하루 시트(S25 B안). 날짜를 누르면 열려 보고 바로 고친다.
  * - 사장·점장·정규직: 카드·현금·할인·메모 입력, 처음 '매출 입력하기' / 고칠 때 '저장하기', 맨 아래 회색 '이 날 매출 삭제하기'.
  * - 파트타이머: 읽기 전용, 빈 날은 '아직 입력 전이에요' + 닫기.
- * 저장은 시트를 열 때 본 값 그대로일 때만 고친다(조건부 update). 충돌·실패 때는 작성 내용을 남긴다.
+ * 저장은 시트를 열 때 본 값(base) 그대로일 때만 고친다(조건부 update). 시트를 연 동안 목록을 다시 받아 그 날 값이 바뀌어도
+ * 기준은 base로 두고, 바뀐 걸 알린 뒤 사용자가 불러올 때만 base를 바꾼다(남의 수정을 모르고 덮어쓰지 않게). 충돌·실패 때는 작성 내용을 남긴다.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -50,6 +51,12 @@ function draftFrom(row: ManualSale | null): Draft {
 
 const toNumber = (digits: string) => (digits ? Number(digits) : 0);
 
+function sameSale(a: ManualSale | null, b: ManualSale | null): boolean {
+  if (!a || !b) return a === b;
+  return a.id === b.id && Number(a.card_amount) === Number(b.card_amount) && Number(a.cash_amount) === Number(b.cash_amount)
+    && Number(a.discount_amount) === Number(b.discount_amount) && (a.memo ?? '') === (b.memo ?? '');
+}
+
 function isDirty(draft: Draft, row: ManualSale | null): boolean {
   const base = draftFrom(row);
   return toNumber(draft.card) !== toNumber(base.card) || toNumber(draft.cash) !== toNumber(base.cash)
@@ -94,8 +101,10 @@ function SaleViewOnly({ row, onClose }: { row: ManualSale | null; onClose: () =>
 
 type EditorProps = ManualSaleDaySheetProps & { date: string; onDirtyChange: (dirty: boolean) => void };
 
-function SaleEditor({ storeId, date, today, row, saving, deleting, deleteLocked, onSave, onDelete, onReload, onDirtyChange }: EditorProps) {
-  const [draft, setDraft] = useState<Draft>(() => draftFrom(row));
+function SaleEditor({ storeId, date, today, row: latest, saving, deleting, deleteLocked, onSave, onDelete, onReload, onDirtyChange }: EditorProps) {
+  /** 시트를 열 때(또는 사용자가 불러올 때) 본 행. 저장 조건과 삭제 대상은 이 값이다. */
+  const [row, setRow] = useState<ManualSale | null>(() => latest);
+  const [draft, setDraft] = useState<Draft>(() => draftFrom(latest));
   const [error, setError] = useState<string | null>(null);
   const card = toNumber(draft.card);
   const cash = toNumber(draft.cash);
@@ -104,19 +113,21 @@ function SaleEditor({ storeId, date, today, row, saving, deleting, deleteLocked,
   const dirty = useMemo(() => isDirty(draft, row), [draft, row]);
   const invalid = validateManualDraft(card, cash, discount);
   const busy = saving || deleting;
+  const changed = !sameSale(row, latest);
+  const blocked = busy || !!invalid || (!!row && !dirty) || changed;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
   useConfirmLeave(dirty || busy, { blockLeave: busy });
   const update = (key: keyof Draft) => (value: string) => { setDraft(previous => ({ ...previous, [key]: value })); setError(null); };
 
   async function submit() {
-    if (busy || invalid || (row && !dirty)) return;
+    if (blocked) return;
     setError(null);
     const result = await onSave({ storeId, date, cardAmount: card, cashAmount: cash, discountAmount: discount, memo: draft.memo.trim() || null, expected: row });
     if (result.kind === 'error') { setError(result.message); onReload(); }
   }
 
   function confirmDelete() {
-    if (!row || busy || deleteLocked) return;
+    if (!row || busy || deleteLocked || changed) return;
     const month = Number(date.slice(5, 7));
     const day = Number(date.slice(8, 10));
     Alert.alert(`${month}월 ${day}일 매출을 삭제할까요?`,
@@ -124,7 +135,9 @@ function SaleEditor({ storeId, date, today, row, saving, deleting, deleteLocked,
       [{ text: '닫기', style: 'cancel' }, { text: '삭제하기', style: 'destructive', onPress: () => onDelete(row) }]);
   }
 
-  const showReload = !!error && dirty;
+  const loadLatest = () => { setRow(latest); setDraft(draftFrom(latest)); setError(null); };
+  const showReload = !changed && !!error && dirty;
+  const deleteOff = busy || deleteLocked || changed;
   return <View style={s.body}>
     {!row && <Text style={[s.muted, s.lead]}>{date === today ? '오늘 매출을 입력해요.' : '이 날 매출이 비어 있어요.'}</Text>}
     <AmountField label="카드" value={draft.card} onChange={update('card')} editable={!busy} />
@@ -142,20 +155,28 @@ function SaleEditor({ storeId, date, today, row, saving, deleting, deleteLocked,
       <NumericText style={s.totalValue}>{total > 0 ? formatWon(total) : '—'}</NumericText>
     </View>
     <Text style={s.hint}>카드·현금은 할인하고 받은 금액으로 적어요. 할인이 없으면 비워 두세요.</Text>
-    {error && <Text style={s.error} accessibilityLiveRegion="assertive">{error}</Text>}
+    {!changed && !error && dirty && invalid ? <Text style={s.error}>{invalid}</Text> : null}
+    {changed ? <View style={s.changed} accessibilityLiveRegion="polite">
+      <Text style={s.changedText}>{latest
+        ? `다른 곳에서 이 날 매출이 바뀌었어요(합계 ${formatWon(manualSaleTotal(latest))}). 바뀐 값을 불러온 뒤 고쳐 주세요.`
+        : '다른 곳에서 이 날 매출이 지워졌어요. 불러온 뒤 다시 입력해 주세요.'}</Text>
+      <Pressable onPress={loadLatest} disabled={busy} accessibilityRole="button" style={s.textButton}>
+        <Text style={s.link}>바뀐 값 불러오기</Text>
+      </Pressable>
+    </View> : error && <Text style={s.error} accessibilityLiveRegion="assertive">{error}</Text>}
     {showReload && <Pressable onPress={() => { setDraft(draftFrom(row)); setError(null); }} accessibilityRole="button" style={s.textButton}>
       <Text style={s.link}>저장된 값 불러오기</Text>
     </Pressable>}
-    <Pressable onPress={submit} disabled={busy || !!invalid || (!!row && !dirty)} accessibilityRole="button"
-      accessibilityState={{ disabled: busy || !!invalid || (!!row && !dirty), busy: saving }}
-      style={[s.button, s.primary, (busy || invalid || (row && !dirty)) && s.primaryOff]}>
+    <Pressable onPress={submit} disabled={blocked} accessibilityRole="button"
+      accessibilityState={{ disabled: blocked, busy: saving }}
+      style={[s.button, s.primary, blocked && s.primaryOff]}>
       {saving ? <ActivityIndicator color={Colors.white} />
-        : <Text style={[s.primaryText, (busy || invalid || (row && !dirty)) && s.primaryTextOff]}>{row ? '저장하기' : '매출 입력하기'}</Text>}
+        : <Text style={[s.primaryText, blocked && s.primaryTextOff]}>{row ? '저장하기' : '매출 입력하기'}</Text>}
     </Pressable>
     {row && <View style={s.deleteLine}>
-      <Pressable onPress={confirmDelete} disabled={busy || deleteLocked} accessibilityRole="button"
-        accessibilityState={{ disabled: busy || deleteLocked, busy: deleting }} style={s.deleteButton}>
-        {deleting ? <ActivityIndicator color={Colors.gray500} /> : <Text style={[s.deleteText, deleteLocked && s.deleteOff]}>이 날 매출 삭제하기</Text>}
+      <Pressable onPress={confirmDelete} disabled={deleteOff} accessibilityRole="button"
+        accessibilityState={{ disabled: deleteOff, busy: deleting }} style={s.deleteButton}>
+        {deleting ? <ActivityIndicator color={Colors.gray500} /> : <Text style={[s.deleteText, deleteOff && s.deleteOff]}>이 날 매출 삭제하기</Text>}
       </Pressable>
     </View>}
   </View>;
@@ -175,6 +196,8 @@ const s = StyleSheet.create({
   muted: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 20, color: Colors.gray500 },
   emptyTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: 17, color: Colors.gray700, marginTop: 6, marginBottom: 4 },
   error: { fontFamily: Fonts.wantedMedium, fontSize: 13, lineHeight: 20, color: Colors.negative, marginTop: 10 },
+  changed: { marginTop: 10, borderRadius: 12, backgroundColor: Colors.gray50, paddingHorizontal: 12, paddingTop: 10 },
+  changedText: { fontFamily: Fonts.wantedMedium, fontSize: 13, lineHeight: 20, color: Colors.gray700 },
   textButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   link: { fontFamily: Fonts.wantedSemiBold, fontSize: 14, color: Colors.action },
   button: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginTop: 14 },
