@@ -21,7 +21,7 @@ const mockManualEnabled = jest.fn();
 const manualEnabled = () => mockManualEnabled.mock.calls.at(-1)?.[0];
 jest.mock('../../lib/hooks/useManualSales', () => ({ useManualSales: (_month: string, enabled: boolean) => { mockManualEnabled(enabled); return { sales: [], refetch: mockManualRefetch, total: 0 }; } }));
 jest.mock('../../lib/services/stores', () => ({ getStoreDetails: jest.fn() }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: unknown }) => children }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: { children: unknown }) => children, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 
 const getDetails = () => require('../../lib/services/stores').getStoreDetails as jest.Mock;
 

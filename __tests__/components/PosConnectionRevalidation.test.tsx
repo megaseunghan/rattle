@@ -15,7 +15,7 @@ jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ lastSync
 jest.mock('../../lib/hooks/usePosAnalytics', () => ({ usePosAnalytics: () => ({ summaries: [{ date: '2026-10-01', totalAmount: 500, orderCount: 1 }], loadingSummaries: mockLoading, fetchSummariesByRange: mockFetch }) }));
 jest.mock('../../lib/hooks/useManualSales', () => ({ useManualSales: () => ({ sales: [], refetch: mockToday, total: 0 }) }));
 jest.mock('../../lib/services/stores', () => ({ getStoreDetails: jest.fn().mockResolvedValue({ toss_merchant_id: 'merchant', closing_time: '23:00' }) }));
-jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: any) => children }));
+jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: any) => children, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 beforeEach(() => { queryClient.clear(); jest.clearAllMocks(); mockLoading = true; mockRole = 'admin'; });
 
 it('마감 설정 변경 후에는 새 마감으로 월을 조회해야 한다', async () => {
@@ -35,7 +35,7 @@ it('연동 완료 직후 재마운트는 이전 미연동 캐시를 검증해야
  queryClient.setQueryData(queryKeys.store(scope.result.current, 'store', 'pos', 'connection'), { toss_merchant_id: null, closing_time: '23:00' });
  render(<PosScreen />);
  await act(async () => {});
- expect(screen.queryByText('오늘 매출')).not.toBeNull();
+ expect(screen.queryByTestId('pos-sales')).not.toBeNull();
 });
 it('현재 설정의 미연동 캐시도 진입 시 재검증하고 설정 화면 복귀를 반영한다', async () => {
  const getDetails = require('../../lib/services/stores').getStoreDetails;
@@ -49,7 +49,7 @@ it('현재 설정의 미연동 캐시도 진입 시 재검증하고 설정 화�
  act(() => focus());
  getDetails.mockResolvedValue({ toss_merchant_id: 'merchant', closing_time: '23:00' });
  await act(async () => { focus(); });
- expect(screen.queryByText('오늘 매출')).not.toBeNull();
+ expect(screen.queryByTestId('pos-sales')).not.toBeNull();
  expect(getDetails).toHaveBeenCalledTimes(2);
 });
 // 2026-11-24 재진입 캐시: 연결된 매장의 연결 정보만 30분 재사용한다. 해제는 서버 웹훅이 기록하므로 설정 화면 복귀 때는 다시 확인한다.
@@ -66,5 +66,5 @@ it('연결된 캐시는 탭 진입 때 재사용하고, 설정 화면 복귀 때
   getDetails.mockResolvedValue({ toss_merchant_id: null, closing_time: '23:00' });
   await act(async () => { focus(); });
   expect(getDetails).toHaveBeenCalledTimes(1);
-  expect(screen.queryByText('오늘 매출')).toBeNull();
+  expect(screen.queryByTestId('pos-sales')).toBeNull();
 });

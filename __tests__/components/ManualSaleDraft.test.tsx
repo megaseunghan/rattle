@@ -4,10 +4,12 @@ import ManualSaleNewScreen from '../../app/pos/new';
 const mockRead=jest.fn(), mockSave=jest.fn(), mockBypass=jest.fn();
 let mockStore={id:'store'};
 let mockPreview='self';
+let mockCanManage=true;
+let mockRole:string|null='owner';
 let mockDateChange: (_: unknown,date: Date) => void;
-jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({store:mockStore,devPreviewMode:mockPreview})}));
+jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({store:mockStore,devPreviewMode:mockPreview,canManageStore:mockCanManage,storeRole:mockRole,permissionsReady:true})}));
 jest.mock('../../lib/services/manualSales',()=>({getManualSaleByDate:(...args:unknown[])=>mockRead(...args),saveManualSale:(...args:unknown[])=>mockSave(...args)}));
-jest.mock('expo-router',()=>({router:{back:jest.fn()}}));
+jest.mock('expo-router',()=>({router:{back:jest.fn()},Redirect:({href}:{href:string})=>{const {Text}=require('react-native');return <Text>{`이동:${href}`}</Text>;}}));
 jest.mock('../../lib/hooks/useConfirmLeave',()=>({useConfirmLeave:()=>mockBypass}));
 jest.mock('../../lib/icons/AppIcon',()=>({AppIcon:()=>null}));
 jest.mock('@react-native-community/datetimepicker',()=>({__esModule:true,default:(props:any)=>{mockDateChange=props.onChange;return null;}}));
@@ -24,7 +26,7 @@ function deferred<T>() {let resolve!:(value:T)=>void;const promise=new Promise<T
 const latestAlert=()=> (Alert.alert as jest.Mock).mock.calls.at(-1);
 async function loadExisting(){render(<ManualSaleNewScreen/>);await waitFor(()=>expect(screen.getByLabelText('현금 매출, 원').props.value).toBe('100'));}
 beforeEach(()=>{
- jest.clearAllMocks();mockPreview='self';mockStore={id:'store'};
+ jest.clearAllMocks();mockPreview='self';mockStore={id:'store'};mockCanManage=true;mockRole='owner';
  mockRead.mockReset().mockResolvedValue(old);mockSave.mockReset().mockResolvedValue({...old,card_amount:250});
  jest.spyOn(Alert,'alert').mockImplementation(()=>{});
 });
@@ -92,4 +94,13 @@ it('저장 확인창을 연 뒤 미리보기로 바꾸면 이전 확인 버튼�
  const buttons=latestAlert()[2];mockPreview='part_time';view.rerender(<ManualSaleNewScreen/>);
  await act(async()=>{await buttons.find((b:any)=>b.text==='저장').onPress();});
  expect(mockSave).not.toHaveBeenCalled();
+});
+
+it('입력 권한이 없는 파트타이머가 예전 주소로 들어오면 매출 화면으로 돌려보낸다',()=>{
+ mockCanManage=false;mockRole='part_timer';render(<ManualSaleNewScreen/>);
+ expect(screen.getByText('이동:/pos')).toBeTruthy();expect(mockRead).not.toHaveBeenCalled();
+});
+it('정규직 직원은 예전 주소에서도 입력 화면을 연다',async()=>{
+ mockCanManage=false;mockRole='employee';await loadExisting();
+ expect(screen.queryByText('이동:/pos')).toBeNull();
 });

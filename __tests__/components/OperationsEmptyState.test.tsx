@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react-nativ
 import CleaningScreen from '../../app/cleaning';
 import RequestScreen from '../../app/mypage/requests';
 import { PosScreen } from '../../app/pos';
+import { kstDate } from '../../lib/work/dates';
 let mockCleaning:any, mockRequests:any, mockSales:any;
 const mockRead=jest.fn(), mockReview=jest.fn();
 jest.mock('expo-router',()=>({router:{push:jest.fn(),back:jest.fn()},useFocusEffect:jest.fn(),useLocalSearchParams:()=>({})}));
@@ -15,6 +16,7 @@ jest.mock('../../lib/hooks/usePosAnalytics',()=>({usePosAnalytics:()=>({summarie
 jest.mock('../../lib/services/posAnalytics',()=>({getDailySummariesByRange:jest.fn(),getBusinessDayRange:(date:string)=>({from:`${date}T14:00:00Z`,to:`${date}T15:00:00Z`}),getAutoSyncRange:()=>({from:'2026-11-17T14:00:00Z',to:'2026-11-18T14:00:00Z'})}));
 jest.mock('../../lib/services/stores',()=>({getStoreDetails:async()=>({toss_merchant_id:null})}));
 jest.mock('../../lib/components/GlassBackdrop',()=>({GlassBackdrop:()=>null}));
+jest.mock('react-native-safe-area-context',()=>({SafeAreaView:({children}:any)=>children,useSafeAreaInsets:()=>({top:0,bottom:0,left:0,right:0})}));
 jest.mock('../../lib/icons/AppIcon',()=>({AppIcon:()=>null}));
 jest.mock('../../lib/components/ui',()=>{const {Text}=require('react-native');return {Badge:({label}:any)=><Text>{label}</Text>,AppBar:({title}:any)=><Text>{title}</Text>,EmptyState:({title}:any)=><Text>{title}</Text>};});
 beforeEach(()=>{
@@ -41,12 +43,16 @@ it('스케줄 변경 요청은 요청함에서 바로 승인하지 않고 근무
  expect(screen.getByText('QA')).toBeTruthy();expect(screen.queryByRole('button',{name:'스케줄 변경 요청 승인'})).toBeNull();
  fireEvent.press(screen.getByText('근무표 편집에서 확인하기'));expect(router.push).toHaveBeenCalledWith('/schedule-edit?requests=1');
 });
-it('수기 매출 조회 실패는 매출 없음으로 표시하지 않는다',async()=>{
+it('직접 입력 매출 조회 실패는 매출 없음·0원으로 표시하지 않는다',async()=>{
  mockSales={...mockSales,error:'매출 조회 실패',ready:false,total:null};render(<PosScreen/>);
- await waitFor(()=>expect(screen.getByText('매출 조회 실패')).toBeTruthy());expect(screen.queryByText('이번 달 등록된 매출이 없어요')).toBeNull();
+ await waitFor(()=>expect(screen.getByText('매출을 불러오지 못했어요')).toBeTruthy());
+ expect(screen.queryByText(/입력한 매출이 없어요/)).toBeNull();expect(screen.queryByText('0원')).toBeNull();
+ expect(screen.queryByTestId('sales-calendar')).toBeNull();
 });
-it('수기 매출 재조회 실패 때 이전 내역과 오류를 함께 표시하고 삭제를 잠근다',async()=>{
- mockSales={...mockSales,error:'매출 조회 실패',ready:false,total:null,sales:[{id:'sale',date:'2026-10-01',cash_amount:100,card_amount:0}]};render(<PosScreen/>);
- await waitFor(()=>expect(screen.getByText('매출 조회 실패')).toBeTruthy());expect(screen.getByText('100원')).toBeTruthy();
- expect(screen.getByRole('button',{name:'2026-10-01 수기 매출 삭제',disabled:true})).toBeTruthy();
+it('직접 입력 매출 재조회 실패 때 이전 내역은 달력에 남기고 합계는 미확정으로 둔다',async()=>{
+ const day=`${kstDate().slice(0,7)}-01`;
+ mockSales={...mockSales,error:'매출 조회 실패',ready:false,total:null,sales:[{id:'sale',date:day,cash_amount:100,card_amount:0,discount_amount:0,memo:null}]};render(<PosScreen/>);
+ await waitFor(()=>expect(screen.getByText('마지막으로 받은 내역이에요. 다시 불러와 확인해 주세요.')).toBeTruthy());
+ expect(screen.getByText('매출을 불러오지 못했어요')).toBeTruthy();
+ expect(screen.getByRole('button',{name:new RegExp(`${Number(day.slice(5,7))}월 1일.*매출 100원`)})).toBeTruthy();
 });
