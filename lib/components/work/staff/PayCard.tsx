@@ -46,8 +46,9 @@ export function PayCard({ employee, month, estimate, loading, unavailable, onRet
         <NumericText style={s.amount}>{estimate.toDateGross.toLocaleString('ko-KR')}</NumericText>
         <Text style={s.unit}>원</Text>
       </View>
-      {estimate.kind === 'part_time' ? <Text style={s.detail}>
-        근무 {durationText(estimate.toDateMinutes)}{estimate.hourlyWage != null ? ` × 시급 ${won(estimate.hourlyWage)}` : ''}
+      {estimate.kind === 'part_time' ? <Text style={s.detail} lineBreakStrategyIOS="hangul-word">
+        {estimate.toDateMinutes > 0 ? `근무 ${durationText(estimate.toDateMinutes)}${estimate.hourlyWage != null ? ` × 시급 ${won(estimate.hourlyWage)}` : ''}`
+          : `아직 이번 달 근무가 없어요${estimate.hourlyWage != null ? ` · 시급 ${won(estimate.hourlyWage)}` : ''}`}
         {estimate.monthEndGross != null ? <> · 남은 근무까지 하면 약 <Text style={s.strong}>{won(estimate.monthEndGross)}</Text></> : ' · 월말 예상은 시급이 등록되면 보여요'}
       </Text> : <>
         <View style={s.track} accessibilityLabel={`${estimate.totalDays}일 중 ${estimate.elapsedDays}일`}>

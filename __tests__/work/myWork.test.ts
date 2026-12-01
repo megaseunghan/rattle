@@ -215,7 +215,7 @@ describe('사장·점장 근무표', () => {
     expect(board.map(row => row.person.employeeId)).toEqual(['kim', 'seo', 'kang', 'night']);
     const kim = board[0];
     expect(kim.cells.map(cell => cell.state)).toEqual(['done', 'missed', 'missed', 'working', 'planned', 'off', 'off']);
-    expect(kim.totalMinutes).toBe(540 * 5);
+    expect(kim.totalMinutes).toBe(540 * 3); // 빠진 이틀은 빼고
     const seo = board[1];
     expect(seo.cells[1].state).toBe('missed');
     expect(seo.cells[3].state).toBe('planned');

@@ -43,7 +43,7 @@ export function TodayCard({ today, roleLabel, loading, error, start, end, schedu
       <Skeleton width="40%" height={16} />
     </SkeletonGroup> : <>
       {planned === null ? <Text style={s.muted}>근무표를 불러오지 못했어요</Text>
-        : <NumericText style={[s.planned, !schedule && s.plannedNone]} numberOfLines={1} adjustsFontSizeToFit>{planned}</NumericText>}
+        : <NumericText style={[s.planned, !schedule && s.plannedNone]} numberOfLines={1}>{planned}</NumericText>}
       {error ? <View style={s.statusRow}>
         <Text style={s.muted}>오늘 기록을 불러오지 못했어요</Text>
         <Pressable accessibilityRole="button" onPress={onRetry} style={s.retry}><Text style={s.link}>다시 불러오기</Text></Pressable>

@@ -66,7 +66,8 @@ export function buildBoard(people: readonly Person[], dates: readonly string[], 
     const todayRecord = records.get(recordKey(person.employeeId, today));
     const worksToday = !!todayPlan || !!todayRecord?.clockIn || !!todayRecord?.clockOut;
     const todayStart = todayPlan ? clockMinutes(todayPlan.start) : todayRecord?.clockIn ? clockMinutes(kstTime(todayRecord.clockIn.punched_at)) : null;
-    return { person, cells, worksToday, todayStart, totalMinutes: cells.reduce((sum, cell) => sum + (cell.minutes ?? 0), 0) };
+    return { person, cells, worksToday, todayStart, // 빠진 날은 일하지 않았으므로 주 합계에 넣지 않는다.
+    totalMinutes: cells.reduce((sum, cell) => sum + (cell.state === 'missed' ? 0 : cell.minutes ?? 0), 0) };
   });
   return rows.sort((a, b) => Number(b.worksToday) - Number(a.worksToday)
     || (a.todayStart ?? 0) - (b.todayStart ?? 0)
