@@ -181,16 +181,25 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
   useEffect(() => {
     if (dirtyRef.current || editingRef.current !== null) return;
     setDays(toEditableDays(schedule));
-    if (ready && !error && !waiting && requestedDay !== null && !openedRequestedDay.current) {
+    if (ready && !error && requestedDay !== null && !openedRequestedDay.current) {
+      // 대기 중이라 열지 못한 경우도 처리한 것으로 본다(나중에 대기가 풀려도 갑자기 열리지 않게).
       openedRequestedDay.current = true;
-      setEditing(requestedDay);
+      if (!waiting) setEditing(requestedDay);
     }
   }, [schedule, editing, ready, error, requestedDay, waiting]);
+  // 작성 중에 다른 대기 요청이 확인되면 보낼 수 없으니 작성안을 접고 확정 근무표로 되돌린다.
+  useEffect(() => {
+    if (!waiting || (!dirtyRef.current && editingRef.current === null)) return;
+    dirtyRef.current = false; setDirty(false); setEditing(null); setDays(toEditableDays(schedule));
+    // 대기 상태로 바뀔 때만 실행한다(근무표는 그 렌더의 값을 쓴다).
+  }, [waiting]);
   // 화면에 다시 들어오거나 앱이 앞으로 오면 승인·반려 결과를 다시 받는다(작성·편집·전송 중이면 건너뛴다).
+  const readyRef = useRef(false);
+  readyRef.current = ready;
   const quietRefresh = useCallback(() => {
-    if (!ready || dirtyRef.current || editingRef.current !== null || saving.current) return;
+    if (!readyRef.current || dirtyRef.current || editingRef.current !== null || saving.current) return;
     void refetch().catch(() => undefined);
-  }, [ready, refetch]);
+  }, [refetch]);
   const focused = useRef(false);
   useFocusEffect(useCallback(() => {
     if (focused.current) quietRefresh();
@@ -206,7 +215,7 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
     catch (reason) { if (alive.current) setError(getErrorMessage(reason, '일정을 불러오지 못했어요')); }
   }
   async function save() {
-    if (previewing || waiting || saving.current || submitting || !ready || error || editing !== null || !dirty) return;
+    if (previewing || waiting || loading || saving.current || submitting || !ready || error || editing !== null || !dirty) return;
     saving.current = true;
     try {
       await submit(days);
@@ -244,7 +253,7 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
                   <AppIcon name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={open ? Colors.action : Colors.gray500} />
                 </TouchableOpacity>
                 {open && <DayEditor key={i} day={day} onCancel={() => setEditing(null)} onApply={(updated, others) => {
-                  if (saving.current) return;
+                  if (saving.current || waiting) return;
                   const targets = new Set([i, ...others]);
                   setDays(values => values.map(value => targets.has(value.day_of_week) ? { ...updated, day_of_week: value.day_of_week } : value));
                   dirtyRef.current = true; setDirty(true); setEditing(null);
@@ -254,7 +263,7 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
           </View>
           <Text style={styles.note}>변경한 일정은 사장님 승인 후 확정돼요.</Text>
           {(dirty || previewing) && !waiting && <Button label={previewing ? '미리보기 중 (제출 불가)' : submitting ? '요청 중...' : '변경 요청하기'}
-            variant="primary" onPress={save} loading={submitting} disabled={previewing || editing !== null || submitting} />}
+            variant="primary" onPress={save} loading={submitting} disabled={previewing || loading || editing !== null || submitting} />}
         </>}
   </ScrollView>;
 }

@@ -259,3 +259,16 @@ it('앱이 앞으로 오면 작성 중이 아닐 때만 승인·반려 결과를
   await act(async () => { listeners.forEach(cb => cb('active')); });
   expect(mockRefetch).not.toHaveBeenCalled();
 });
+it('화면에 처음 들어올 때 근무표를 한 번만 조회한다', async () => {
+  await mount();
+  await act(async () => {});
+  expect(mockRefetch).toHaveBeenCalledTimes(1);
+});
+it('작성 중에 다른 대기 요청이 확인되면 작성안을 접고 확정 근무표로 돌아간다', async () => {
+  const view = await mount(); open(); setStart();
+  fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+  expect(screen.getByText('작성 중인 변경안')).toBeTruthy();
+  mockPending = { id: 'other' }; view.rerender(<ScheduleSettingsScreen />);
+  expect(screen.getByText('승인 대기 중')).toBeTruthy();
+  expect(screen.getByLabelText(/^수요일 오전 10:00부터/)).toBeTruthy();
+});
