@@ -142,3 +142,11 @@ export async function reviewScheduleRequest(
   }
 
 }
+
+/** 사장·점장 내 근무 근무표: 매장 재직 직원의 근무 요일(저장 시각 포함). 관리 권한 RLS로만 읽힌다. */
+export async function getStoreScheduleRows(storeId: string): Promise<EmployeeSchedule[]> {
+  const { data, error } = await supabase.from('employee_schedules').select('*')
+    .eq('store_id', storeId).eq('is_working', true).order('start_time', { ascending: true });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as EmployeeSchedule[];
+}

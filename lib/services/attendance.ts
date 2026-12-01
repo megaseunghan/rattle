@@ -140,3 +140,19 @@ export function getAttendancePunch(storeId: string, employeeId: string, punchId:
     .select(`${PUNCH_COLUMNS},${EMPLOYEE_COLUMNS}`).eq('store_id', storeId).eq('employee_id', employeeId).eq('id', punchId).maybeSingle(), { signal },
   data => data === null || !!data && typeof data === 'object' && typeof (data as AttendancePunchWithEmployee).id === 'string');
 }
+
+const ALL_PUNCHES_PAGE = 200;
+const ALL_PUNCHES_MAX_PAGES = 20;
+/** 기간 전체 기록(내 근무 달력·매장 근무표). 실패를 빈 목록으로 바꾸지 않고 null을 돌려준다. */
+export async function getAllAttendancePunches(input: Omit<AttendancePeriodQuery, 'offset' | 'pageSize'>): Promise<AttendancePunchWithEmployee[] | null> {
+  const rows: AttendancePunchWithEmployee[] = [];
+  let offset: number | null = 0;
+  for (let page = 0; offset !== null; page++) {
+    if (page >= ALL_PUNCHES_MAX_PAGES) return null;
+    const result = await getAttendancePunches({ ...input, offset, pageSize: ALL_PUNCHES_PAGE });
+    if (result.status !== 'success') return null;
+    rows.push(...result.data.rows);
+    offset = result.data.nextOffset;
+  }
+  return rows;
+}

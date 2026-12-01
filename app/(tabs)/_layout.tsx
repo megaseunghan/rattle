@@ -220,7 +220,7 @@ function TabPage({ tab, active }: { tab: TabName; active: boolean }) {
   const { homeMode } = useTabPager();
   switch (tab) {
     case 'home': return homeMode === 'dashboard' ? <AdminDashboardScreen embedded /> : <HomeScreen active={active} />;
-    case 'work': return <MyWorkPanel />;
+    case 'work': return <MyWorkPanel active={active} />;
     case 'more': return <MoreTab active={active} />;
   }
 }

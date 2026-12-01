@@ -7,7 +7,7 @@ jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { i
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: [{ id: 'e', store_id: mockStoreId, user_id: 'u', is_active: true, employment_type: mockEmployment, non_taxable: mockNonTaxable }], refetch: mockRefetch, loading: false, error: mockEmployeeError }) }));
 jest.mock('../../lib/services/payroll', () => ({ getMyPayroll: (...args: unknown[]) => mockRead(...args) }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('expo-router', () => ({ router: { back: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { back: jest.fn() }, useLocalSearchParams: () => ({}) }));
 jest.mock('../../lib/components/ui', () => ({ AppBar: () => null }));
 function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { resolve, promise }; }
 const payroll = { id: 'p', gross: 1000000, taxable_base: 800000, net_pay: 950000, national_pension: 10000, health_insurance: 5000, long_term_care: 1000, employment_insurance: 1000, income_tax: 0, local_income_tax: 0, withholding_tax: 33000 };
