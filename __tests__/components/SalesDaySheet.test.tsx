@@ -1,0 +1,122 @@
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { Alert } from 'react-native';
+import { ManualSalesView, type ManualSalesData } from '../../lib/components/sales/ManualSalesView';
+import { UserFacingError } from '../../lib/utils/error';
+import type { ManualSale } from '../../types';
+
+const mockSave = jest.fn();
+jest.mock('../../lib/services/manualSales', () => ({ saveManualSale: (...args: unknown[]) => mockSave(...args) }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useNavigation: () => ({ addListener: () => () => {}, dispatch: jest.fn() }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ devPreviewMode: 'self' }) }));
+jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
+jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, children }: any) => {
+  const { Text, View } = require('react-native');
+  return visible ? <View testID="day-sheet"><Text>{title}</Text>{children}</View> : null;
+} }));
+
+const row = (date: string, card: number, cash: number, discount = 0): ManualSale => ({
+  id: `id-${date}`, store_id: 'store', date, card_amount: card, cash_amount: cash, discount_amount: discount, memo: null, created_by: null, created_at: '',
+});
+
+function data(overrides: Partial<ManualSalesData> = {}): ManualSalesData {
+  return { sales: [row('2026-11-05', 2000, 1000, 500)], loading: false, ready: true, refreshing: false, error: null, actionError: null,
+    removingId: null, refetch: jest.fn().mockResolvedValue(undefined), remove: jest.fn().mockResolvedValue('deleted'), ...overrides };
+}
+
+function renderView(options: { canEdit: boolean; current?: ManualSalesData }) {
+  const onToast = jest.fn();
+  const current = options.current ?? data();
+  render(<ManualSalesView storeId="store" month="2026-11" today="2026-11-20" firstDate={null} tab="calendar" sort="new"
+    onToggleSort={jest.fn()} canEdit={options.canEdit} current={current} previous={data({ sales: [] })} onToast={onToast} />);
+  return { onToast, current };
+}
+
+beforeEach(() => { jest.clearAllMocks(); });
+
+describe('매출 하루 시트', () => {
+  it('파트타이머는 금액·세부를 읽기만 하고 입력·삭제 버튼이 없다', () => {
+    renderView({ canEdit: false });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    expect(screen.getByText('11월 5일(목)')).toBeTruthy();
+    expect(screen.getByText('입력·수정은 사장님·점장님·정규직 직원이 해요.')).toBeTruthy();
+    expect(screen.queryByText('저장하기')).toBeNull();
+    expect(screen.queryByText('이 날 매출 삭제하기')).toBeNull();
+    expect(screen.queryByLabelText('카드 금액, 원')).toBeNull();
+  });
+
+  it('파트타이머가 빈 날을 누르면 아직 입력 전이라고 보이고 닫기만 있다', () => {
+    renderView({ canEdit: false });
+    fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
+    expect(screen.getByText('아직 입력 전이에요')).toBeTruthy();
+    expect(screen.getByText('닫기')).toBeTruthy();
+    expect(screen.queryByText('매출 입력하기')).toBeNull();
+  });
+
+  it('빈 날은 금액을 넣어야 매출 입력하기가 켜지고, 새로 넣기로 저장한다', async () => {
+    mockSave.mockResolvedValue({ ...row('2026-11-06', 12000, 0) });
+    const { onToast } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
+    expect(screen.getByText('이 날 매출이 비어 있어요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '매출 입력하기' })).toBeDisabled();
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '12,000');
+    expect(screen.getByText('12,000원')).toBeTruthy();
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '매출 입력하기' })); });
+    expect(mockSave).toHaveBeenCalledWith({ storeId: 'store', date: '2026-11-06', cardAmount: 12000, cashAmount: 0, discountAmount: 0, memo: null, expected: null });
+    expect(onToast).toHaveBeenCalledWith('11월 6일 매출을 저장했어요');
+    expect(screen.queryByTestId('day-sheet')).toBeNull();
+  });
+
+  it('입력한 날은 바꿔야 저장하기가 켜지고, 본 값 그대로일 때만 고친다(조건부 저장)', async () => {
+    mockSave.mockResolvedValue(row('2026-11-05', 2500, 1000, 500));
+    renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '2500');
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '저장하기' })); });
+    expect(mockSave).toHaveBeenCalledWith(expect.objectContaining({ cardAmount: 2500, cashAmount: 1000, discountAmount: 500, expected: row('2026-11-05', 2000, 1000, 500) }));
+  });
+
+  it('충돌하면 안내를 보이고 작성 내용은 남긴 채 목록을 다시 받는다', async () => {
+    mockSave.mockRejectedValue(new UserFacingError('다른 곳에서 매출이 등록되거나 변경됐어요.'));
+    const { current } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.changeText(screen.getByLabelText('현금 금액, 원'), '4000');
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '저장하기' })); });
+    expect(screen.getByText('다른 곳에서 매출이 등록되거나 변경됐어요.')).toBeTruthy();
+    expect(screen.getByLabelText('현금 금액, 원').props.value).toBe('4,000');
+    expect(current.refetch).toHaveBeenCalled();
+    expect(screen.getByText('저장된 값 불러오기')).toBeTruthy();
+  });
+
+  it('삭제는 날짜·금액을 말하는 확인창 뒤에 지우고 시트를 닫는다', async () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    const { onToast, current } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.press(screen.getByText('이 날 매출 삭제하기'));
+    const [title, message, buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]];
+    expect(title).toBe('11월 5일 매출을 삭제할까요?');
+    expect(message).toBe('카드 2,000원 · 현금 1,000원, 합계 3,000원이 지워지고 손익에서도 빠져요. 되돌릴 수 없어요.');
+    expect(buttons.map(b => b.text)).toEqual(['닫기', '삭제하기']);
+    await act(async () => { buttons[1].onPress?.(); });
+    expect(current.remove).toHaveBeenCalledWith('id-2026-11-05');
+    expect(onToast).toHaveBeenCalledWith('11월 5일 매출을 삭제했어요');
+    expect(screen.queryByTestId('day-sheet')).toBeNull();
+    alert.mockRestore();
+  });
+
+  it('다시 받는 중이거나 삭제 결과를 모르면 삭제를 막는다', () => {
+    renderView({ canEdit: true, current: data({ refreshing: true }) });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    expect(screen.getByRole('button', { name: '이 날 매출 삭제하기' })).toBeDisabled();
+  });
+
+  it('이번 달 카드에 합계·카드·현금·할인과 비율 칩을 보인다', () => {
+    renderView({ canEdit: true });
+    expect(screen.getByText('11월 매출')).toBeTruthy();
+    expect(screen.getByText('3,000원')).toBeTruthy();
+    expect(screen.getByText('67%')).toBeTruthy();
+    expect(screen.getByText('33%')).toBeTruthy();
+    expect(screen.getByText('500원')).toBeTruthy();
+    expect(screen.getByText('점선은 매출이 비어 있는 날이에요')).toBeTruthy();
+  });
+});
