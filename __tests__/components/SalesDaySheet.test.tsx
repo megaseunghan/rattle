@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import { ManualSalesView, type ManualSalesData } from '../../lib/components/sales/ManualSalesView';
 import { UserFacingError } from '../../lib/utils/error';
@@ -175,12 +175,34 @@ describe('매출 하루 시트', () => {
     expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
   });
 
-  it('이 달 최고 매출인 날을 짙은 파랑으로 표시하고 화면 읽기에도 알린다', () => {
+  it('이 달 최고 매출인 날을 짙은 파랑 칸·흰 글자로 표시하고 화면 읽기에도 알린다', () => {
     renderView({ canEdit: true, current: data({ sales: [row('2026-11-05', 2000, 1000), row('2026-11-06', 5000, 0)] }) });
     const top = screen.getByRole('button', { name: '11월 6일 매출 5,000원, 이 달 최고 매출' });
     expect(top).toHaveStyle({ backgroundColor: '#173B70' });
+    expect(within(top).getByText('6')).toHaveStyle({ color: '#FFFFFF' });
+    expect(within(top).queryByTestId('today-dot')).toBeNull();
     expect(screen.getByRole('button', { name: '11월 5일 매출 3,000원' })).not.toHaveStyle({ backgroundColor: '#173B70' });
     expect(screen.getByText('짙은 파랑은 이 달 매출이 가장 높은 날이에요')).toBeTruthy();
+  });
+
+  it('매출 있는 날이 하루뿐이거나, 불러오는 중이거나, 다시 받기에 실패했으면 최고 날을 표시하지 않는다', () => {
+    const { rerender } = renderView({ canEdit: true });
+    expect(screen.queryByText('짙은 파랑은 이 달 매출이 가장 높은 날이에요')).toBeNull();
+    const two = [row('2026-11-05', 2000, 1000), row('2026-11-06', 5000, 0)];
+    rerender(data({ sales: two, ready: false, loading: true }));
+    expect(screen.queryByText('짙은 파랑은 이 달 매출이 가장 높은 날이에요')).toBeNull();
+    rerender(data({ sales: two, error: '매출 조회 실패' }));
+    expect(screen.getByText('마지막으로 받은 내역이에요. 다시 불러와 확인해 주세요.')).toBeTruthy();
+    expect(screen.queryByText('짙은 파랑은 이 달 매출이 가장 높은 날이에요')).toBeNull();
+    expect(screen.queryByRole('button', { name: /이 달 최고 매출/ })).toBeNull();
+  });
+
+  it('오늘이 최고 날이면 흰 점으로 오늘을 알린다', () => {
+    const onToast = jest.fn();
+    render(<ManualSalesView storeId="store" month="2026-11" today="2026-11-06" firstDate={null} tab="calendar" sort="new" onToggleSort={jest.fn()}
+      canEdit current={data({ sales: [row('2026-11-05', 2000, 1000), row('2026-11-06', 5000, 0)] })} previous={data({ sales: [] })} onToast={onToast} />);
+    const top = screen.getByRole('button', { name: '11월 6일 오늘 매출 5,000원, 이 달 최고 매출' });
+    expect(within(top).getByTestId('today-dot')).toBeTruthy();
   });
 
   it('이번 달 카드에 합계·카드·현금·할인과 비율 칩을 보인다', () => {

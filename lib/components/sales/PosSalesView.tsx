@@ -50,7 +50,9 @@ export function PosSalesView(props: PosSalesViewProps) {
   const currentRows = useMemo(() => summaries.filter(row => row.date.startsWith(month)), [summaries, month]);
   const byDate = useMemo(() => new Map(currentRows.map(row => [row.date, row])), [currentRows]);
   const amounts = useMemo(() => new Map(currentRows.map(row => [row.date, formatCompactWon(row.totalAmount)])), [currentRows]);
-  const best = useMemo(() => bestSalesDates(currentRows.map(row => ({ date: row.date, amount: row.totalAmount }))), [currentRows]);
+  // 최신 받기에 실패해 이전에 받은 매출만 보일 때는 최고 날을 단정하지 않는다.
+  const best = useMemo(() => (failed ? EMPTY_SET : bestSalesDates(currentRows.map(row => ({ date: row.date, amount: row.totalAmount })))),
+    [currentRows, failed]);
   const waiting = loading && currentRows.length === 0;
 
   const summary = useMemo<LedgerSummaryState>(() => {

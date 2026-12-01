@@ -33,7 +33,6 @@ jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visibl
 
 const today = kstDate();
 const month = today.slice(0, 7);
-const pastDay = Number(today.slice(8, 10)) > 1 ? `${month}-01` : null;
 
 beforeEach(() => {
   queryClient.clear(); jest.clearAllMocks();
@@ -107,12 +106,30 @@ describe('POS 매장', () => {
     expect(to.toISOString()).toBe(`${month}-01T00:00:00.000Z`);
   });
 
-  it('POS 매장 하루 시트는 합계·주문 수와 품목별로 보기를 보인다', async () => {
-    if (!pastDay) return; // 1일에는 지난 날이 없다
-    mockSummaries = [{ date: pastDay, dateFrom: 'f', dateTo: 't', totalAmount: 120000, orderCount: 7 }];
+  // 오늘 날짜와 상관없이 돌도록 지난달 자료로 본다(1일에는 이번 달에 지난 날이 없다).
+  async function openPreviousMonth() {
     render(<PosScreen />);
-    await waitFor(() => expect(screen.getByText('주문 7건')).toBeTruthy());
-    fireEvent.press(screen.getByRole('button', { name: new RegExp(`${Number(month.slice(5, 7))}월 1일 매출 120,000원`) }));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '이전 달' })); });
+  }
+  const previous = shiftMonth(month, -1);
+  const previousLabel = `${Number(previous.slice(5, 7))}월`;
+
+  it('POS 매장도 이 달 최고 매출인 날을 짙은 파랑으로 표시한다', async () => {
+    mockSummaries = [{ date: `${previous}-01`, dateFrom: 'f', dateTo: 't', totalAmount: 120000, orderCount: 7 },
+      { date: `${previous}-02`, dateFrom: 'f', dateTo: 't', totalAmount: 90000, orderCount: 3 }];
+    await openPreviousMonth();
+    const top = await screen.findByRole('button', { name: `${previousLabel} 1일 매출 120,000원, 주문 7건, 이 달 최고 매출` });
+    expect(top).toHaveStyle({ backgroundColor: '#173B70' });
+    expect(screen.getByRole('button', { name: `${previousLabel} 2일 매출 90,000원, 주문 3건` })).not.toHaveStyle({ backgroundColor: '#173B70' });
+    expect(screen.getByText('짙은 파랑은 이 달 매출이 가장 높은 날이에요')).toBeTruthy();
+  });
+
+  it('POS 매장 하루 시트는 합계·주문 수와 품목별로 보기를 보인다', async () => {
+    mockSummaries = [{ date: `${previous}-01`, dateFrom: 'f', dateTo: 't', totalAmount: 120000, orderCount: 7 }];
+    await openPreviousMonth();
+    expect(await screen.findByText('주문 7건')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: `${previousLabel} 1일 매출 120,000원, 주문 7건` }));
     expect(screen.getByText('품목별로 보기')).toBeTruthy();
   });
 });

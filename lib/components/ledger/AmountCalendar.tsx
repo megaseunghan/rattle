@@ -51,6 +51,7 @@ const Cell = memo(function Cell({ day, amount, dashed, best, loading, label, onS
       : hint ? (amount
         ? <NumericText style={[s.amount, day.isToday && s.todayText, best && s.bestText]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>{amount}</NumericText>
         : <Text style={[s.hint, day.isToday && s.todayText]}>{hint}</Text>) : null}
+    {best && day.isToday && !loading ? <View style={s.todayDot} testID="today-dot" /> : null}
   </Pressable>;
 });
 
@@ -95,6 +96,8 @@ const s = StyleSheet.create({
   best: { backgroundColor: Colors.totalBg },
   bestPressed: { backgroundColor: Colors.black },
   bestText: { color: Colors.white, fontWeight: '700' },
+  // 오늘이 최고 날이면 파란 글자 대신 흰 점으로 오늘을 알린다.
+  todayDot: { position: 'absolute', bottom: 4, width: 4, height: 4, borderRadius: 2, backgroundColor: Colors.white },
   amount: { fontSize: 11, fontWeight: '600', color: Colors.gray600, maxWidth: '100%', letterSpacing: -0.2 },
   hint: { fontFamily: Fonts.wantedMedium, fontSize: 11, color: Colors.gray400 },
   legends: { marginTop: 10, gap: 6, paddingHorizontal: 4 },

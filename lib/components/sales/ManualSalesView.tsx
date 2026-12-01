@@ -47,6 +47,8 @@ export interface ManualSalesViewProps {
   onToast: (message: string) => void;
 }
 
+const NO_DATES: ReadonlySet<string> = new Set();
+
 export function ManualSalesView(props: ManualSalesViewProps) {
   const { storeId, month, today, current, canEdit, onToast } = props;
   const [openDate, setOpenDate] = useState<string | null>(null);
@@ -57,7 +59,9 @@ export function ManualSalesView(props: ManualSalesViewProps) {
   const gaps = useMemo(() => showContent ? emptyPastDates(month, new Set(byDate.keys()), today, props.firstDate) : [],
     [showContent, month, byDate, today, props.firstDate]);
   const amounts = useMemo(() => new Map([...byDate].map(([date, row]) => [date, formatCompactWon(manualSaleTotal(row))])), [byDate]);
-  const best = useMemo(() => bestSalesDates([...byDate].map(([date, row]) => ({ date, amount: manualSaleTotal(row) }))), [byDate]);
+  // 다시 받기에 실패해 마지막으로 받은 내역만 보일 때는 최고 날을 단정하지 않는다.
+  const best = useMemo(() => (current.error ? NO_DATES : bestSalesDates([...byDate].map(([date, row]) => ({ date, amount: manualSaleTotal(row) })))),
+    [byDate, current.error]);
   const deleteLocked = !!current.refreshing || !!current.error || !!current.actionError || !!current.removingId || !current.ready;
   const reload = useCallback(() => { void current.refetch(); }, [current.refetch]);
   const openToday = useCallback(() => setOpenDate(today), [today]);

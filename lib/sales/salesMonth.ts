@@ -83,11 +83,11 @@ export function emptyPastDates(month: string, filled: ReadonlySet<string>, today
   return result;
 }
 
+export const BEST_LEGEND = '짙은 파랑은 이 달 매출이 가장 높은 날이에요';
+
 /**
  * 이 달 최고 매출인 날(같은 금액이면 모두). 매출이 있는 날이 이틀 이상일 때만 고른다(하루뿐이면 비교할 게 없다).
  */
-export const BEST_LEGEND = '짙은 파랑은 이 달 매출이 가장 높은 날이에요';
-
 export function bestSalesDates(rows: readonly { date: string; amount: number }[]): Set<string> {
   const positive = rows.filter(row => row.amount > 0);
   if (positive.length < 2) return new Set();
