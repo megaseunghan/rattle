@@ -169,27 +169,33 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
       .catch(reason => { if (current) { setError(getErrorMessage(reason, '일정을 불러오지 못했어요')); setReady(true); } });
     return () => { current = false; };
   }, [refetch]);
+  // 승인 대기 중인 요청이 있으면 처리될 때까지 새 요청을 만들지 않는다(같은 요청이 여러 건 쌓이지 않게).
+  const waiting = !!pendingRequest;
+  const scheduleDays = () => defaultDays().map(base => {
+    const row = schedule.find(item => item.day_of_week === base.day_of_week);
+    return row ? { day_of_week: row.day_of_week, is_working: row.is_working, start_time: row.start_time, end_time: row.end_time } : base;
+  });
   useEffect(() => {
     if (dirtyRef.current || editingRef.current !== null) return;
-    setDays(defaultDays().map(base => {
-      const row = schedule.find(item => item.day_of_week === base.day_of_week);
-      return row ? { day_of_week: row.day_of_week, is_working: row.is_working, start_time: row.start_time, end_time: row.end_time } : base;
-    }));
-    if (ready && !error && requestedDay !== null && !openedRequestedDay.current) {
+    setDays(scheduleDays());
+    if (ready && !error && !waiting && requestedDay !== null && !openedRequestedDay.current) {
       openedRequestedDay.current = true;
       setEditing(requestedDay);
     }
-  }, [schedule, editing, ready, error, requestedDay]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schedule, editing, ready, error, requestedDay, waiting]);
   async function retry() {
     if (loading) return;
     try { await refetch(); if (alive.current) setError(null); }
     catch (reason) { if (alive.current) setError(getErrorMessage(reason, '일정을 불러오지 못했어요')); }
   }
   async function save() {
-    if (previewing || saving.current || submitting || !ready || error || editing !== null || !dirty) return;
+    if (previewing || waiting || saving.current || submitting || !ready || error || editing !== null || !dirty) return;
     saving.current = true;
     try {
       await submit(days);
+      // 보낸 요청은 대기 중으로 남는다. 작성 중 상태를 풀고 지금 확정된 근무표를 다시 보인다(같은 요청을 또 보내지 않게).
+      if (alive.current) { dirtyRef.current = false; setDirty(false); setDays(scheduleDays()); }
       if (alive.current) Alert.alert('요청 완료', '변경한 스케줄은 사장님 승인 후 확정돼요.');
     } catch (reason) {
       if (alive.current) Alert.alert('요청 실패', getErrorMessage(reason, '잠시 후 다시 시도해주세요.'));
@@ -201,21 +207,21 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
       <Text style={styles.title}>{headline}</Text>
     </View>
     {previewing && <Text style={styles.banner}>{employeeName}님 화면 미리보기 중이에요. 실제 제출은 본인 계정으로 로그인해야 반영돼요.</Text>}
-    {pendingRequest && <Text style={styles.banner}>변경 요청 승인 대기 중이에요.</Text>}
+    {pendingRequest && <Text style={styles.banner} testID="schedule-pending-banner">변경 요청 승인 대기 중이에요. 처리되면 다시 바꿀 수 있어요.</Text>}
     {rejectNote && <View style={styles.rejected} testID="schedule-reject-note"><Text style={styles.rejectedTitle}>지난 변경 요청이 반려됐어요</Text><Text style={styles.rejectedBody}>{rejectNote}</Text></View>}
     {!ready ? <ScheduleSkeleton label="스케줄 불러오는 중" />
       : error ? <View style={styles.empty}><Text style={styles.note}>{error}</Text><Button label="다시 불러오기" variant="secondary" onPress={() => { void retry(); }} /></View>
         : <>
           {schedule.length === 0 && !dirty && <Text style={styles.note}>등록된 일정이 없어요. 요일을 눌러 설정해주세요.</Text>}
-          <View style={styles.heading}><Text style={styles.note}>요일별 근무</Text><Text style={styles.note}>{dirty ? '작성 중인 변경안' : '시간을 눌러 변경'}</Text></View>
+          <View style={styles.heading}><Text style={styles.note}>요일별 근무</Text><Text style={styles.note}>{waiting ? '승인 대기 중' : dirty ? '작성 중인 변경안' : '시간을 눌러 변경'}</Text></View>
           <View style={styles.list}>
             {DISPLAY_DAYS.map(i => {
               const day = days[i];
               const open = editing === i;
               return <View key={i} testID={`schedule-day-${i}`}>
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${WEEKDAYS[i]}요일 ${day.is_working ? `${day.start_time ? summary(day.start_time) : '시작 시간 미확인'}부터 ${day.end_time ? `${isOvernight(day.start_time, day.end_time) ? '다음 날 ' : ''}${summary(day.end_time)}` : '종료 시간 미확인'}까지 근무` : '휴무'}, 일정 수정`}
-                  accessibilityState={{ expanded: open, disabled: submitting }} disabled={submitting}
-                  onPress={() => { if (!saving.current) setEditing(open ? null : i); }} style={[styles.row, open && styles.rowOpen]}>
+                  accessibilityState={{ expanded: open, disabled: submitting || waiting }} disabled={submitting || waiting}
+                  onPress={() => { if (!saving.current && !waiting) setEditing(open ? null : i); }} style={[styles.row, open && styles.rowOpen]}>
                   <Text style={[styles.day, open && styles.selectedText]}>{WEEKDAYS[i]}</Text>
                   {day.is_working ? <NumericText style={styles.rowTime}>{day.start_time && day.end_time ? shiftRangeText(day.start_time, day.end_time, ' — ') : `${day.start_time?.slice(0, 5) ?? '--:--'} — ${day.end_time?.slice(0, 5) ?? '--:--'}`}</NumericText>
                     : <Text style={styles.off}>휴무</Text>}
@@ -231,7 +237,7 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
             })}
           </View>
           <Text style={styles.note}>변경한 일정은 사장님 승인 후 확정돼요.</Text>
-          {(dirty || previewing) && <Button label={previewing ? '미리보기 중 (제출 불가)' : submitting ? '요청 중...' : '변경 요청하기'}
+          {(dirty || previewing) && !waiting && <Button label={previewing ? '미리보기 중 (제출 불가)' : submitting ? '요청 중...' : '변경 요청하기'}
             variant="primary" onPress={save} loading={submitting} disabled={previewing || editing !== null || submitting} />}
         </>}
   </ScrollView>;

@@ -123,7 +123,7 @@ it('요청 연타를 막고 실패 후 작성안을 유지한다', async () => {
   open(); expect(screen.getByLabelText('시작 시간 오전 11:30')).toBeTruthy();
 });
 it('승인 대기 안내를 유지하며 계정에 연결된 직원이 없으면 편집을 표시하지 않는다', async () => {
-  mockPending = { id: 'pending' }; const view = await mount(); expect(screen.getByText('변경 요청 승인 대기 중이에요.')).toBeTruthy();
+  mockPending = { id: 'pending' }; const view = await mount(); expect(screen.getByText('변경 요청 승인 대기 중이에요. 처리되면 다시 바꿀 수 있어요.')).toBeTruthy();
   mockUser = 'unlinked'; view.rerender(<ScheduleSettingsScreen />);
   expect(screen.getByText('연결된 직원 정보가 없어요')).toBeTruthy();
   expect(screen.queryByLabelText(/^수요일 .*일정 수정$/)).toBeNull();
@@ -207,4 +207,21 @@ describe('익일 근무 편집', () => {
     fireEvent.press(screen.getByLabelText('요일 변경 적용'));
     expect(screen.queryByTestId('schedule-editor-3')).toBeNull();
   });
+});
+
+it('승인 대기 중인 요청이 있으면 요일을 고치거나 새 요청을 보낼 수 없다', async () => {
+  mockPending = { id: 'pending' }; await mount();
+  expect(screen.getByText('승인 대기 중')).toBeTruthy();
+  open();
+  expect(screen.queryByTestId('schedule-editor-3')).toBeNull();
+  expect(screen.queryByLabelText('변경 요청하기')).toBeNull();
+});
+it('요청을 보내면 작성 중 상태를 풀어 같은 요청을 다시 보낼 수 없다', async () => {
+  await mount(); open(); setStart();
+  fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+  await act(async () => { fireEvent.press(screen.getByLabelText('변경 요청하기')); });
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  expect(Alert.alert).toHaveBeenCalledWith('요청 완료', '변경한 스케줄은 사장님 승인 후 확정돼요.');
+  expect(screen.queryByLabelText('변경 요청하기')).toBeNull();
+  expect(screen.getByText('시간을 눌러 변경')).toBeTruthy();
 });
