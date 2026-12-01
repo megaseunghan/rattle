@@ -221,6 +221,15 @@ check((await db.query(`SELECT count(*)::int AS n FROM pg_indexes WHERE indexname
   'no index created when stopped');
 check((await db.query(`SELECT count(*)::int AS n FROM public.schedule_requests`)).rows[0].n, 2, 'duplicate rows left untouched');
 await db.query(`DELETE FROM public.schedule_requests WHERE id = $1`, [pendB]);
+const orphan = '00000000-0000-4000-8000-00000000f003';
+await db.query(`INSERT INTO public.schedule_requests(id, store_id, employee_id, days) VALUES ($1, $2, $3, '[]'::jsonb)`, [orphan, otherStore, emp.regular]);
+await rejects(db.exec(await migration(ONE_PENDING_FILE)), 'SCHEDULE_PENDING_ORPHANS', 'migration stops on store-mismatched pending');
+await db.exec('ROLLBACK').catch(() => undefined);
+await db.query(`DELETE FROM public.schedule_requests WHERE id = $1`, [orphan]);
+await db.exec('CREATE INDEX schedule_requests_one_pending ON public.schedule_requests(employee_id)');
+await rejects(db.exec(await migration(ONE_PENDING_FILE)), 'SCHEDULE_PENDING_INDEX_MISMATCH', 'migration stops on same-name different index');
+await db.exec('ROLLBACK').catch(() => undefined);
+await db.exec('DROP INDEX public.schedule_requests_one_pending');
 await db.exec(await migration(ONE_PENDING_FILE));
 await rejects(insertPending(pendB, emp.part), 'schedule_requests_one_pending', 'second pending for same employee rejected');
 await db.query(`UPDATE public.schedule_requests SET status = 'rejected' WHERE id = $1`, [pendA]);
