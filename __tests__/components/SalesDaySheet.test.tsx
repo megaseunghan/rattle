@@ -7,11 +7,14 @@ import type { ManualSale } from '../../types';
 const mockSave = jest.fn();
 jest.mock('../../lib/services/manualSales', () => ({ saveManualSale: (...args: unknown[]) => mockSave(...args) }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useNavigation: () => ({ addListener: () => () => {}, dispatch: jest.fn() }) }));
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ devPreviewMode: 'self' }) }));
+let mockPreview = 'self';
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ devPreviewMode: mockPreview }) }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, children }: any) => {
+jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, onClose, children }: any) => {
   const { Text, View } = require('react-native');
-  return visible ? <View testID="day-sheet"><Text>{title}</Text>{children}</View> : null;
+  const { Pressable } = require('react-native');
+  return visible ? <View testID="day-sheet"><Text>{title}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="시트 닫기" onPress={onClose} />{children}</View> : null;
 } }));
 
 const row = (date: string, card: number, cash: number, discount = 0): ManualSale => ({
@@ -32,7 +35,7 @@ function renderView(options: { canEdit: boolean; current?: ManualSalesData }) {
   return { onToast, current, rerender: (next: ManualSalesData) => utils.rerender(view(next)) };
 }
 
-beforeEach(() => { jest.clearAllMocks(); });
+beforeEach(() => { jest.clearAllMocks(); mockPreview = 'self'; });
 
 describe('매출 하루 시트', () => {
   it('파트타이머는 금액·세부를 읽기만 하고 입력·삭제 버튼이 없다', () => {
@@ -164,6 +167,53 @@ describe('매출 하루 시트', () => {
     expect(screen.queryByText(/처음 연 값과 달라졌어요/)).toBeNull();
     expect(screen.getByText('이 값으로 저장돼 있어요.')).toBeTruthy();
     expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
+  });
+
+  it('화면 미리보기 중에는 저장하지 않고 안내만 보인다', async () => {
+    mockPreview = 'regular';
+    renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '1000');
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '매출 입력하기' })); });
+    expect(mockSave).not.toHaveBeenCalled();
+    expect(screen.getByTestId('day-sheet')).toBeTruthy();
+  });
+
+  it('시트를 연 뒤 미리보기로 바꿔도 저장하지 않는다', async () => {
+    const { rerender, current } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '1000');
+    mockPreview = 'part_time';
+    rerender({ ...current });
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '매출 입력하기' })); });
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it('저장을 연달아 눌러도 한 번만 보낸다', async () => {
+    let finish!: (value: ManualSale) => void;
+    mockSave.mockImplementation(() => new Promise<ManualSale>(resolve => { finish = resolve; }));
+    renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '1000');
+    const button = screen.getByRole('button', { name: '매출 입력하기' });
+    await act(async () => { fireEvent.press(button); fireEvent.press(button); });
+    expect(mockSave).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(row('2026-11-06', 1000, 0)); });
+  });
+
+  it('작성 중에 닫으면 확인하고, 계속 작성을 고르면 입력값이 남는다', () => {
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.changeText(screen.getByLabelText('현금 금액, 원'), '4000');
+    fireEvent.press(screen.getByRole('button', { name: '시트 닫기' }));
+    const [title, , buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]];
+    expect(title).toBe('작성 내용을 버릴까요?');
+    expect(buttons.map(b => b.text)).toEqual(['계속 작성', '버리기']);
+    buttons[0].onPress?.();
+    expect(screen.getByTestId('day-sheet')).toBeTruthy();
+    expect(screen.getByLabelText('현금 금액, 원').props.value).toBe('4,000');
+    alert.mockRestore();
   });
 
   it('카드·현금을 모두 지우면 왜 저장이 안 되는지 보인다', () => {
