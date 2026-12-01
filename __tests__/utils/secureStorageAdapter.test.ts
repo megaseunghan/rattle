@@ -145,4 +145,26 @@ describe('업데이트 전 형식(예전 설치본)', () => {
     await storage.removeItem(KEY);
     expect([...mockStore.keys()]).toEqual([]);
   });
+
+  it('롤백 뒤 다시 올라와 첫 토큰 갱신 전에 로그아웃하다 끊겨도 롤백 전 세션이 되살아나지 않는다', async () => {
+    await everyCrashPoint(async () => { await storage.setItem(KEY, big('a-old')); await legacyWrite(big('r-new')); },
+      async () => { await storage.getItem(KEY); await storage.removeItem(KEY); }, async () => {
+        expect([big('r-new'), null]).toContain(await storage.getItem(KEY));
+      });
+  });
+
+  it('예전 구현이 남긴 중간이 빈 조각(_1·_3만 남음)도 로그아웃하면 지운다', async () => {
+    mockStore.set(`${KEY}_1`, 'x'); mockStore.set(`${KEY}_3`, 'y'); mockStore.set(`${KEY}_40`, 'z');
+    await storage.setItem(KEY, 'new');
+    await storage.removeItem(KEY);
+    expect([...mockStore.keys()]).toEqual([]);
+  });
+
+  it('예전 형식 지우기가 키체인 오류로 한 번 실패하면 다시 시도해, 저장 뒤 새 값이 읽힌다', async () => {
+    await legacyWrite(big('old'));
+    const SecureStore = jest.requireMock('expo-secure-store');
+    SecureStore.deleteItemAsync.mockImplementationOnce(async () => { throw new Error('keychain busy'); });
+    await storage.setItem(KEY, 'new');
+    await expect(storage.getItem(KEY)).resolves.toBe('new');
+  });
 });
