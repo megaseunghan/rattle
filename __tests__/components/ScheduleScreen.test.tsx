@@ -7,7 +7,7 @@ let mockRouteDay: string | string[] | undefined;
 let mockUser = 'u', mockStore = 's', mockPreview = 'self', mockEmployeeId: string | null = null;
 let mockLoading = false, mockSubmitting = false, mockSchedule: any[], mockPending: any = null;
 const employees = [{ id: 'e', name: '홍길동', user_id: 'u' }, { id: 'other', name: '다른 직원', user_id: 'other-user' }];
-jest.mock('expo-router', () => ({ router: { back: jest.fn() }, useLocalSearchParams: () => ({ day: mockRouteDay }) }));
+jest.mock('expo-router', () => ({ router: { back: jest.fn() }, useLocalSearchParams: () => ({ day: mockRouteDay }), useFocusEffect: (cb: () => void) => require('react').useEffect(cb, [cb]) }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: mockUser }, store: { id: mockStore, name: '래틀' }, realRole: 'admin', devPreviewMode: mockPreview, devPreviewEmployeeId: mockEmployeeId }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees, loading: false, error: null, refetch: mockEmployeesRefetch }) }));
@@ -224,4 +224,38 @@ it('요청을 보내면 작성 중 상태를 풀어 같은 요청을 다시 보�
   expect(Alert.alert).toHaveBeenCalledWith('요청 완료', '변경한 스케줄은 사장님 승인 후 확정돼요.');
   expect(screen.queryByLabelText('변경 요청하기')).toBeNull();
   expect(screen.getByText('시간을 눌러 변경')).toBeTruthy();
+});
+
+it('승인 대기 중이면 ?day= 로 들어와도 편집 창을 열지 않는다', async () => {
+  mockPending = { id: 'pending' }; mockRouteDay = '3'; await mount();
+  expect(screen.queryByTestId('schedule-editor-3')).toBeNull();
+  expect(screen.queryByLabelText('요일 변경 적용')).toBeNull();
+});
+it('일정이 없고 승인 대기 중이면 요일을 눌러 설정하라는 안내를 보이지 않는다', async () => {
+  mockSchedule = []; mockPending = { id: 'pending' };
+  render(<ScheduleSettingsScreen />);
+  await waitFor(() => expect(screen.getByText('승인 대기 중')).toBeTruthy());
+  expect(screen.queryByText('등록된 일정이 없어요. 요일을 눌러 설정해주세요.')).toBeNull();
+});
+it('요청을 보내 대기 상태가 되면 편집이 잠기고, 처리 결과를 다시 받으면 풀린다', async () => {
+  const view = await mount(); open(); setStart();
+  fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+  mockSubmit.mockImplementation(async () => { mockPending = { id: 'new' }; });
+  await act(async () => { fireEvent.press(screen.getByLabelText('변경 요청하기')); });
+  view.rerender(<ScheduleSettingsScreen />);
+  expect(screen.getByText('승인 대기 중')).toBeTruthy();
+  open(); expect(screen.queryByLabelText('요일 변경 적용')).toBeNull();
+  mockPending = null; view.rerender(<ScheduleSettingsScreen />);
+  open(); expect(screen.getByLabelText('요일 변경 적용')).toBeTruthy();
+});
+it('앱이 앞으로 오면 작성 중이 아닐 때만 승인·반려 결과를 다시 받는다', async () => {
+  const { AppState } = require('react-native');
+  const listeners: ((s: string) => void)[] = [];
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_e: any, cb: any) => { listeners.push(cb); return { remove: () => {} }; });
+  await mount(); mockRefetch.mockClear();
+  await act(async () => { listeners.forEach(cb => cb('active')); });
+  expect(mockRefetch).toHaveBeenCalled();
+  open(); setStart(); fireEvent.press(screen.getByLabelText('요일 변경 적용')); mockRefetch.mockClear();
+  await act(async () => { listeners.forEach(cb => cb('active')); });
+  expect(mockRefetch).not.toHaveBeenCalled();
 });
