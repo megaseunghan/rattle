@@ -7,6 +7,11 @@ import { CrewSchedule, EmployeeSchedule, ScheduleChangeInput, ScheduleDayInput, 
 function isSameTimeRejection(error: { code?: string; message?: string }): boolean {
   return error.code === '23514' && !!error.message?.includes('start_end_differ_check');
 }
+/** 직원당 대기 신청 한 건 제약(20261201140000) 위반. */
+function isPendingDuplicate(error: { code?: string; message?: string }): boolean {
+  return error.code === '23505' && !!error.message?.includes('schedule_requests_one_pending');
+}
+const PENDING_DUPLICATE_MESSAGE = '이미 승인 대기 중인 요청이 있어요. 처리된 뒤 다시 보내주세요.';
 const SAME_TIME_REQUEST_MESSAGE = '시작과 종료 시간이 같은 요일이 있어요. 종료 시간을 바꿔 다시 요청해주세요.';
 const SAME_TIME_REVIEW_MESSAGE = '시작과 종료 시간이 같은 요일이 있어 승인할 수 없어요. 거절한 뒤 다시 요청받아 주세요.';
 
@@ -80,7 +85,11 @@ export async function submitScheduleRequest(
     .insert({ store_id: storeId, employee_id: employeeId, days })
     .select()
     .single();
-  if (error) throw isSameTimeRejection(error) ? new UserFacingError(SAME_TIME_REQUEST_MESSAGE) : new Error(error.message);
+  if (error) {
+    if (isSameTimeRejection(error)) throw new UserFacingError(SAME_TIME_REQUEST_MESSAGE);
+    if (isPendingDuplicate(error)) throw new UserFacingError(PENDING_DUPLICATE_MESSAGE);
+    throw new Error(error.message);
+  }
   await invalidateCachedStore(storeId, ['schedule', 'notifications']);
   return data as ScheduleRequest;
 }

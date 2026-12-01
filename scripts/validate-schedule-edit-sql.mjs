@@ -208,8 +208,29 @@ check((await db.query(`SELECT p.proname, has_function_privilege('anon', p.oid, '
   ['review_schedule_request', 'save_store_schedules'].map(proname => ({ proname, anon: false, auth: true, definer: true,
     config: ['search_path=pg_catalog, public, private, pg_temp'] })), 'grants and fixed search_path');
 
+// ── 직원당 대기 신청 한 건(20261201140000) ──
+await db.exec('DELETE FROM public.schedule_requests');
+const insertPending = (id, employee) => db.query(`INSERT INTO public.schedule_requests(id, store_id, employee_id, days)
+  VALUES ($1, $2, $3, '[]'::jsonb)`, [id, store, employee]);
+const ONE_PENDING_FILE = '20261201140000_schedule_requests_one_pending.sql';
+const pendA = '00000000-0000-4000-8000-00000000f001', pendB = '00000000-0000-4000-8000-00000000f002';
+await insertPending(pendA, emp.part); await insertPending(pendB, emp.part);
+await rejects(db.exec(await migration(ONE_PENDING_FILE)), 'SCHEDULE_PENDING_DUPLICATES', 'migration stops when duplicates exist');
+await db.exec('ROLLBACK').catch(() => undefined);
+check((await db.query(`SELECT count(*)::int AS n FROM pg_indexes WHERE indexname = 'schedule_requests_one_pending'`)).rows[0].n, 0,
+  'no index created when stopped');
+check((await db.query(`SELECT count(*)::int AS n FROM public.schedule_requests`)).rows[0].n, 2, 'duplicate rows left untouched');
+await db.query(`DELETE FROM public.schedule_requests WHERE id = $1`, [pendB]);
+await db.exec(await migration(ONE_PENDING_FILE));
+await rejects(insertPending(pendB, emp.part), 'schedule_requests_one_pending', 'second pending for same employee rejected');
+await db.query(`UPDATE public.schedule_requests SET status = 'rejected' WHERE id = $1`, [pendA]);
+await insertPending(pendB, emp.part);
+check((await db.query(`SELECT count(*)::int AS n FROM public.schedule_requests WHERE employee_id = $1`, [emp.part])).rows[0].n, 2,
+  'new pending allowed after previous one handled');
+await db.exec('DELETE FROM public.schedule_requests');
+
 // ── 재실행 ──
-for (const file of ['20261201130000_schedule_request_review_note.sql', '20261201131000_review_schedule_request_rpc.sql', '20261201132000_save_store_schedules_rpc.sql']) {
+for (const file of ['20261201130000_schedule_request_review_note.sql', '20261201131000_review_schedule_request_rpc.sql', '20261201132000_save_store_schedules_rpc.sql', ONE_PENDING_FILE]) {
   await db.exec(await migration(file));
 }
 check(await save(users.owner, [{ employee_id: emp.part, day_of_week: 1, is_working: false }]), 1, 'rerun keeps working');
