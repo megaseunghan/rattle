@@ -43,7 +43,7 @@ export function PersonSheet({ person, initialMode, base, draft, request, review,
   // 신청을 처리해 목록에서 빠지면 고치기로 돌아오고 결과 문구만 남긴다.
   useEffect(() => {
     if (!request && mode !== 'edit') { setMode('edit'); }
-    if (request && review?.id === request.id && (review.kind === 'approved' || review.kind === 'rejected')) setHandled({ id: request.id, name: request.employee_name });
+    if (request && review?.id === request.id && review.kind !== 'saving') setHandled({ id: request.id, name: request.employee_name });
   }, [request, mode, review]);
   if (!person) return <WorkSheet visible={false} title="" onClose={onClose}><View /></WorkSheet>;
   const title = `${person.name} · ${person.roleLabel}`;
@@ -70,7 +70,7 @@ export function PersonSheet({ person, initialMode, base, draft, request, review,
     <RequestReview request={request} base={base} draft={draft} review={review} locked={locked} showName={false}
       onReview={(approve, note) => onReview(request, approve, note)} />
     <Pressable accessibilityRole="button" onPress={() => setMode('edit')} style={s.textButton}>
-      <Text style={s.textButtonText}>신청과 다르게 직접 고치기</Text>
+      <Text style={s.quietButtonText}>신청과 다르게 직접 고치기</Text>
     </Pressable>
   </WorkSheet>;
 
@@ -144,5 +144,6 @@ const s = StyleSheet.create({
   primaryText: { fontFamily: Fonts.wantedSemiBold, fontSize: 16, color: Colors.white },
   textButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   textButtonText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.base, color: Colors.action },
+  quietButtonText: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, color: Colors.gray500 },
   result: { fontFamily: Fonts.wantedMedium, fontSize: Type.sm, color: Colors.action, marginBottom: 4 },
 });

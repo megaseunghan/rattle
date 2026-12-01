@@ -146,9 +146,28 @@ export function conflictingDays(base: Week, draft: Week, days: readonly Schedule
 }
 
 /** 승인 뒤 그 사람의 고치던 내용: 신청한 요일은 승인된 값(새 원본)으로 맞추고, 나머지 고친 요일은 그대로 둔다. */
-export function draftAfterApproval(draft: Week, approvedBase: Week, days: readonly ScheduleDayInput[]): Week {
-  const requested = new Set(days.map(day => day.day_of_week));
-  return draft.map((shift, day) => requested.has(day) ? approvedBase[day] : shift);
+/** 고친 요일만: 직원 → 요일(0~6) → 근무. 서버 근무표 위에 요일 단위로 덮는다. */
+export type OverrideMap = Readonly<Record<string, Readonly<Partial<Record<number, DayShift>>>>>;
+
+/** 고친 한 주에서 서버 값과 다른 요일만 남긴다. */
+export function overridesFor(base: Week | undefined, week: Week): Partial<Record<number, DayShift>> {
+  const from = base ?? EMPTY_WEEK;
+  return Object.fromEntries(week.flatMap((shift, day) => sameShift(shift, from[day]) ? [] : [[day, shift]]));
+}
+
+export function applyOverrides(base: WeekMap, overrides: OverrideMap): WeekMap {
+  return Object.fromEntries(Object.entries(base).map(([id, week]) => {
+    const days = overrides[id];
+    return [id, days ? week.map((shift, day) => day in days ? days[day] ?? null : shift) : week];
+  }));
+}
+
+/** 그 직원의 해당 요일 고친 값을 버린다(승인으로 신청 값이 원본이 됐을 때). */
+export function dropDays(overrides: OverrideMap, employeeId: string, days: readonly number[]): OverrideMap {
+  const current = overrides[employeeId];
+  if (!current) return overrides;
+  const drop = new Set(days.map(String));
+  return { ...overrides, [employeeId]: Object.fromEntries(Object.entries(current).filter(([day]) => !drop.has(day))) };
 }
 
 /** '12:00–18:00', 익일이면 '22:00–익일 02:00', 쉬는 날은 '쉬는 날'. */
@@ -158,9 +177,9 @@ export function shiftText(shift: DayShift): string {
   return `${shift.start}–${from != null && to != null && to < from ? '익일 ' : ''}${shift.end}`;
 }
 
-/** 'HH:MM' ↔ 시·분 */
+/** 'HH:MM' ↔ 시·분. 휠에 24시가 없으니 끝 24:00은 23:59로 보인다(00시로 바뀌어 근무가 짧아지지 않게). */
 export function splitTime(time: string): { hour: number; minute: number } {
-  const minutes = clockMinutes(time) ?? 0;
+  const minutes = Math.min(clockMinutes(time) ?? 0, 24 * 60 - 1);
   return { hour: Math.floor(minutes / 60) % 24, minute: minutes % 60 };
 }
 export function joinTime(hour: number, minute: number): string {

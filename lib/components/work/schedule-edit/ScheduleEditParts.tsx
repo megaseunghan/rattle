@@ -87,9 +87,18 @@ export function failText(save: SaveState): string {
   return (code && FAIL_TEXT[code]) || '고친 내용은 그대로 있어요. 다시 저장해 주세요.';
 }
 
-export function SaveBar({ count, invalid, save, bottomInset, onUndo, onSave }: {
-  count: number; invalid: number; save: SaveState; bottomInset: number; onUndo: () => void; onSave: () => void;
+export function SaveBar({ count, invalid, save, bottomInset, onUndo, onSave, onRefresh }: {
+  count: number; invalid: number; save: SaveState; bottomInset: number; onUndo: () => void; onSave: () => void; onRefresh: () => void;
 }) {
+  if (save.kind === 'needsRefresh') return <View style={[s.saveBar, { paddingBottom: Math.max(bottomInset, 12) + 8 }]} testID="schedule-save-bar">
+    <View style={[s.notice, s.saveNotice]} accessibilityLiveRegion="polite">
+      <AppIcon name="information-circle-outline" size={20} color={Colors.gray500} />
+      <View style={s.flex}><Text style={s.noticeTitle}>저장했어요</Text><Text style={s.noticeBody}>바뀐 근무표를 불러오지 못했어요. 다시 불러와 주세요.</Text></View>
+    </View>
+    <Pressable accessibilityRole="button" onPress={onRefresh} style={s.saveButton} testID="schedule-refresh">
+      <Text style={s.saveText}>다시 불러오기</Text>
+    </Pressable>
+  </View>;
   const saving = save.kind === 'saving';
   const failed = save.kind === 'failed';
   const disabled = !count || invalid > 0 || saving;

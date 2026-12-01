@@ -71,7 +71,8 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [review?.id, review?.kind]);
 
-  useConfirmLeave(changes.length > 0 || model.saving, {
+  // 저장은 됐고 다시 받지만 못한 상태면 나가도 사라지는 게 없다.
+  useConfirmLeave((changes.length > 0 && save.kind !== 'needsRefresh') || model.saving, {
     title: '저장하지 않고 나갈까요?', message: `고친 근무 ${changes.length}곳이 사라져요.`,
     discardLabel: '나가기', keepLabel: '계속 고치기', blockLeave: model.saving,
   });
@@ -109,12 +110,12 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
       </View>
     </ScrollView>
     <SaveBar count={changes.length} invalid={invalid} save={save} bottomInset={insets.bottom}
-      onUndo={model.undoAll} onSave={() => { void model.saveAll(); }} />
+      onUndo={model.undoAll} onSave={() => { void model.saveAll(); }} onRefresh={() => { void model.refreshSaved(); }} />
     <InlineToast message={toast.message} bottom={SAVE_BAR_SPACE + insets.bottom - 20} />
     <RequestsSheet visible={sheet?.kind === 'requests'} requests={pending} people={people} base={base} draft={draft}
       review={review} locked={model.saving || review?.kind === 'saving'} onReview={(request, approve, note) => { void model.reviewRequest(request, approve, note); }}
       onClose={() => setSheet(null)} />
-    <PersonSheet person={personSheet} initialMode={sheet?.kind === 'person' ? sheet.mode : 'edit'}
+    <PersonSheet key={personSheet?.employeeId ?? 'none'} person={personSheet} initialMode={sheet?.kind === 'person' ? sheet.mode : 'edit'}
       base={personSheet ? base[personSheet.employeeId] ?? EMPTY_WEEK : EMPTY_WEEK}
       draft={personSheet ? draft[personSheet.employeeId] ?? EMPTY_WEEK : EMPTY_WEEK}
       request={personSheet ? requestByEmployee.get(personSheet.employeeId) ?? null : null}

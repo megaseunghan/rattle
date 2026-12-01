@@ -3,7 +3,7 @@
  * 화면 분기와 별개로 서버 RPC가 권한을 검사한다(점장 본인 행·본인 신청은 서버가 거절).
  * 근무표·신청 쿼리 키는 '내 근무'·요청함과 같아 저장 뒤 무효화가 함께 반영된다.
  */
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../contexts/AuthContext';
 import { queryClient, queryKeys, useQueryScope } from '../query';
@@ -15,8 +15,8 @@ import {
 import { useEmployees } from './useEmployees';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
 import {
-  applyRequest, changedDays, draftAfterApproval, EMPTY_WEEK, invalidCount, toSaveChanges, toWeekMap,
-  type Week, type WeekMap,
+  applyOverrides, changedDays, dropDays, invalidCount, overridesFor, toSaveChanges, toWeekMap,
+  type OverrideMap, type Week,
 } from '../work/scheduleEdit';
 import type { ScheduleRequest } from '../../types';
 
@@ -29,7 +29,8 @@ export interface EditPerson {
   isSelfLocked: boolean;
 }
 export type PendingRequest = ScheduleRequest & { employee_name: string };
-export type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'failed'; result: ScheduleWriteResult };
+/** needsRefresh: 저장은 됐지만 근무표를 다시 받지 못함 — 다시 저장이 아니라 다시 불러오기를 안내한다. */
+export type SaveState = { kind: 'idle' } | { kind: 'saving' } | { kind: 'saved' } | { kind: 'needsRefresh' } | { kind: 'failed'; result: ScheduleWriteResult };
 export type ReviewState = { id: string; kind: 'saving' | 'approved' | 'rejected' | 'unknown' | 'failed'; result?: ScheduleWriteResult } | null;
 
 const EMPTY_REQUESTS: PendingRequest[] = [];
@@ -65,20 +66,25 @@ export function useScheduleEdit(active = true) {
   const pending = useMemo(() => (requests.data ?? EMPTY_REQUESTS)
     .filter(row => isOwner || !selfEmployeeId || row.employee_id !== selfEmployeeId), [requests.data, isOwner, selfEmployeeId]);
 
-  // 고친 내용: 손댄 사람만 한 주 전체를 따로 둔다. 손대지 않은 사람은 서버 근무표를 그대로 본다.
-  const [overrides, setOverrides] = useState<WeekMap>({});
-  const draft = useMemo<WeekMap>(() => ({ ...base, ...overrides }), [base, overrides]);
+  // 고친 내용: 손댄 요일만 따로 둔다. 서버 근무표가 새로 와도 손대지 않은 요일은 새 값을 그대로 본다.
+  const [overrides, setOverrides] = useState<OverrideMap>({});
+  const draft = useMemo(() => applyOverrides(base, overrides), [base, overrides]);
   const changes = useMemo(() => changedDays(base, draft, editableIds), [base, draft, editableIds]);
   const invalid = useMemo(() => invalidCount(draft, changes), [draft, changes]);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
   const [review, setReview] = useState<ReviewState>(null);
   const busy = useRef(false);
 
+  // 계정·권한·매장이 바뀌면 고치던 내용과 진행 상태를 버린다(다른 범위로 이어지지 않게).
+  useEffect(() => {
+    setOverrides({}); setSave({ kind: 'idle' }); setReview(null);
+  }, [scope, storeId]);
+
   const editWeek = useCallback((employeeId: string, week: Week) => {
     if (busy.current) return;
-    setOverrides(previous => ({ ...previous, [employeeId]: week }));
+    setOverrides(previous => ({ ...previous, [employeeId]: overridesFor(base[employeeId], week) }));
     setSave(previous => previous.kind === 'saved' ? { kind: 'idle' } : previous);
-  }, []);
+  }, [base]);
   const undoAll = useCallback(() => { if (!busy.current) { setOverrides({}); setSave({ kind: 'idle' }); } }, []);
   const undoPerson = useCallback((employeeId: string) => {
     if (busy.current) return;
@@ -91,10 +97,13 @@ export function useScheduleEdit(active = true) {
     setSave({ kind: 'saving' });
     try {
       const result = await saveStoreSchedules(store.id, toSaveChanges(draft, changes));
-      if (!canWrite()) return false;
+      // 범위가 바뀌었으면 새 범위 쿼리가 다시 받는다. 잠금만 푼다.
+      if (!canWrite()) { setSave({ kind: 'idle' }); return false; }
       if (result.status !== 'success') { setSave({ kind: 'failed', result }); return false; }
-      // 서버 근무표를 새로 받은 뒤 고친 내용을 비운다(원래 값이 잠깐 보이지 않게).
-      await schedules.refetch().catch(() => undefined);
+      // 서버 근무표를 새로 받은 뒤 고친 내용을 비운다(원래 값이 잠깐 보이지 않게). 못 받으면 고친 값을 그대로 보인다.
+      const fresh = await schedules.refetch();
+      if (!canWrite()) { setSave({ kind: 'idle' }); return false; }
+      if (fresh.isError) { setSave({ kind: 'needsRefresh' }); return true; }
       setOverrides({});
       setSave({ kind: 'saved' });
       return true;
@@ -109,15 +118,10 @@ export function useScheduleEdit(active = true) {
     setReview({ id: request.id, kind: 'saving' });
     try {
       const result = await reviewScheduleRequestAtomic(request, approve, note);
-      if (!canWrite()) return;
+      if (!canWrite()) { setReview(null); return; }
       if (result.status === 'success') {
-        if (approve) {
-          // 승인한 요일은 신청한 시간이 새 원본이 된다. 그 사람의 다른 고친 요일은 그대로 둔다.
-          const approved = applyRequest(base[request.employee_id] ?? EMPTY_WEEK, request.days);
-          setOverrides(previous => previous[request.employee_id]
-            ? { ...previous, [request.employee_id]: draftAfterApproval(previous[request.employee_id], approved, request.days) }
-            : previous);
-        }
+        // 승인한 요일은 신청한 시간이 새 원본이 된다. 그 사람의 다른 고친 요일은 그대로 둔다.
+        if (approve) setOverrides(previous => dropDays(previous, request.employee_id, request.days.map(day => day.day_of_week)));
         setReview({ id: request.id, kind: approve ? 'approved' : 'rejected' });
       } else {
         setReview({ id: request.id, kind: result.status === 'unknown' ? 'unknown' : 'failed', result });
@@ -127,18 +131,27 @@ export function useScheduleEdit(active = true) {
     } finally {
       busy.current = false;
     }
-  }, [canWrite, base, requests.refetch, schedules.refetch]);
+  }, [canWrite, requests.refetch, schedules.refetch]);
 
   const loading = employees.loading || schedules.isPending;
   const failed = !!employees.error || schedules.isError;
   const retry = useCallback(() => { void employees.refetch(true); void schedules.refetch(); void requests.refetch(); },
     [employees.refetch, schedules.refetch, requests.refetch]);
+  // 저장은 됐는데 다시 받지 못했을 때: 다시 받으면 고친 내용을 비우고 저장 완료로 본다.
+  const refreshSaved = useCallback(async () => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      const fresh = await schedules.refetch();
+      if (!fresh.isError && canWrite()) { setOverrides({}); setSave({ kind: 'saved' }); }
+    } finally { busy.current = false; }
+  }, [schedules.refetch, canWrite]);
 
   return {
     people, base, draft, changes, invalid, pending,
     requestsFailed: requests.isError, requestsLoading: requests.isPending && enabled,
     loading, failed, retry, save, review, saving: save.kind === 'saving',
-    editWeek, undoAll, undoPerson, saveAll, reviewRequest,
+    editWeek, undoAll, undoPerson, saveAll, reviewRequest, refreshSaved,
     resetReview: () => setReview(null), clearSaved: () => setSave(previous => previous.kind === 'saved' ? { kind: 'idle' } : previous),
   };
 }

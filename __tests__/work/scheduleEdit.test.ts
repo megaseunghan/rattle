@@ -1,6 +1,6 @@
 import {
-  applyRequest, changedDays, conflictingDays, defaultShift, draftAfterApproval, EMPTY_WEEK, headcount, invalidCount,
-  lowestHeadcount, requestDiff, sameShift, setDay, shiftText, toSaveChanges, toWeek, toWeekMap, weekMinutes, weekTotalText,
+  applyOverrides, applyRequest, changedDays, conflictingDays, defaultShift, dropDays, EMPTY_WEEK, headcount, invalidCount,
+  lowestHeadcount, overridesFor, requestDiff, sameShift, setDay, shiftText, splitTime, toSaveChanges, toWeek, toWeekMap, weekMinutes, weekTotalText,
 } from '../../lib/work/scheduleEdit';
 
 const row = (employee_id: string, day_of_week: number, start: string | null, end: string | null, is_working = true) =>
@@ -82,8 +82,9 @@ describe('신청 비교', () => {
   it('신청 요일을 고치고 있었으면 그 요일을 알려 주고, 승인 뒤 그 요일만 신청 값으로 맞춘다', () => {
     const draft = setDay(setDay(base, 3, { start: '10:00', end: '17:00' }), 2, { start: '09:00', end: '13:00' });
     expect(conflictingDays(base, draft, days)).toEqual([3]);
-    const approved = applyRequest(base, days);
-    const next = draftAfterApproval(draft, approved, days);
+    const approvedBase = applyRequest(base, days);
+    const kept = dropDays({ b: overridesFor(base, draft) }, 'b', days.map(day => day.day_of_week));
+    const next = applyOverrides({ b: approvedBase }, kept).b;
     expect(next[3]).toBeNull();
     expect(next[2]).toEqual({ start: '09:00', end: '13:00' });
     expect(next[5]).toEqual({ start: '11:00', end: '17:00' });
@@ -100,4 +101,26 @@ describe('표시', () => {
     expect(defaultShift(setDay(EMPTY_WEEK, 4, { start: '17:00', end: '22:00' }))).toEqual({ start: '17:00', end: '22:00' });
     expect(defaultShift(EMPTY_WEEK)).toEqual({ start: '09:00', end: '18:00' });
   });
+});
+
+describe('고친 값은 요일 단위', () => {
+  it('손댄 요일만 남기고, 서버 근무표가 바뀌어도 손대지 않은 요일은 새 값을 본다', () => {
+    const before = setDay(setDay(EMPTY_WEEK, 1, { start: '09:00', end: '18:00' }), 2, { start: '09:00', end: '18:00' });
+    const overrides = { a: overridesFor(before, setDay(before, 1, null)) };
+    expect(overrides.a).toEqual({ 1: null });
+    const serverChanged = setDay(before, 2, { start: '13:00', end: '20:00' });
+    const draft = applyOverrides({ a: serverChanged }, overrides).a;
+    expect(draft[1]).toBeNull();
+    expect(draft[2]).toEqual({ start: '13:00', end: '20:00' });
+    expect(changedDays({ a: serverChanged }, { a: draft }, ['a'])).toEqual([{ employeeId: 'a', day: 1 }]);
+  });
+  it('원래 값으로 되돌린 요일은 고친 값에서 빠진다', () => {
+    const before = setDay(EMPTY_WEEK, 1, { start: '09:00', end: '18:00' });
+    expect(overridesFor(before, before)).toEqual({});
+  });
+});
+
+it('끝 24:00은 휠에서 23:59로 보인다(00시로 바뀌지 않게)', () => {
+  expect(splitTime('24:00')).toEqual({ hour: 23, minute: 59 });
+  expect(splitTime('02:30')).toEqual({ hour: 2, minute: 30 });
 });

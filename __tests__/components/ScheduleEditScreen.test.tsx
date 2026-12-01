@@ -33,7 +33,8 @@ jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ loadin
   { id: 'b', name: '윤채원', employment_type: 'part_time', is_active: true },
   { id: 'gone', name: '퇴사자', employment_type: 'part_time', is_active: false },
 ] }) }));
-jest.mock('../../lib/hooks/useScopedWriteGuard', () => ({ useScopedWriteGuard: () => () => true }));
+let mockCanWrite = true;
+jest.mock('../../lib/hooks/useScopedWriteGuard', () => ({ useScopedWriteGuard: () => () => mockCanWrite }));
 jest.mock('../../lib/services/schedule', () => ({
   getStoreScheduleRows: (...a: unknown[]) => mockRows(...a),
   getPendingScheduleRequests: (...a: unknown[]) => mockRequests(...a),
@@ -54,7 +55,7 @@ beforeAll(() => notifyManager.setNotifyFunction(callback => { act(() => callback
 afterAll(() => notifyManager.setNotifyFunction(callback => callback()));
 beforeEach(async () => {
   await act(async () => { await clearQueryData(); });
-  jest.clearAllMocks(); mockListeners.length = 0; mockOwner = true;
+  jest.clearAllMocks(); mockListeners.length = 0; mockOwner = true; mockCanWrite = true;
   mockRows.mockResolvedValue(rows); mockRequests.mockResolvedValue([requestB, requestMgr]);
   mockSave.mockResolvedValue({ status: 'success' }); mockReview.mockResolvedValue({ status: 'success' });
 });
@@ -173,4 +174,33 @@ it('저장하지 않고 나가려 하면 고친 곳 수와 함께 확인한다',
   expect(event.preventDefault).toHaveBeenCalled();
   expect(alert).toHaveBeenCalledWith('저장하지 않고 나갈까요?', '고친 근무 1곳이 사라져요.', expect.arrayContaining([expect.objectContaining({ text: '계속 고치기' })]));
   alert.mockRestore();
+});
+
+it('저장은 됐는데 근무표를 다시 받지 못하면 다시 저장 대신 다시 불러오기를 안내한다', async () => {
+  await mount();
+  fireEvent.press(screen.getByTestId('schedule-person-a'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-2'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-2')).getByText('쉬는 날'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+  mockRows.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  await waitFor(() => expect(screen.getByText('저장했어요')).toBeTruthy());
+  expect(screen.queryByText('다시 저장하기')).toBeNull();
+  expect(mockSave).toHaveBeenCalledTimes(1);
+  mockRows.mockResolvedValue(rows.filter(r => !(r.employee_id === 'a' && r.day_of_week === 2)));
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-refresh')); });
+  await waitFor(() => expect(screen.getByText('근무표를 저장했어요')).toBeTruthy());
+  expect(within(screen.getByTestId('schedule-person-a')).queryByText('1곳 고침')).toBeNull();
+});
+
+it('저장 중에 계정·매장이 바뀌면 잠금을 풀어 화면에 갇히지 않는다', async () => {
+  await mount();
+  fireEvent.press(screen.getByTestId('schedule-person-a'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-2'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-2')).getByText('쉬는 날'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+  mockSave.mockImplementationOnce(async () => { mockCanWrite = false; return { status: 'success' }; });
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  expect(screen.queryByText('저장하는 중이에요')).toBeNull();
+  expect(screen.queryByText('근무표를 저장했어요')).toBeNull();
 });
