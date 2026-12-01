@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react-native';
 import RequestApprovalsScreen from '../../app/mypage/requests';
 
-jest.mock('expo-router', () => ({ router: { back: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn() }, useFocusEffect: (effect: () => void) => { require('react').useEffect(effect, [effect]); } }));
 jest.mock('../../lib/hooks/useRequestApprovals', () => ({
   useRequestApprovals: () => ({
     scheduleRequests: [{ id: 'r', employee_name: '이도윤', days: [

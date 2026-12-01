@@ -1,7 +1,7 @@
 import { UserFacingError } from '../utils/error';
 import { invalidateCachedStore } from './cacheInvalidation';
 import { supabase } from '../supabase';
-import { CrewSchedule, EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
+import { CrewSchedule, EmployeeSchedule, ScheduleChangeInput, ScheduleDayInput, ScheduleRequest } from '../../types';
 
 /** 서버가 시작 = 끝 근무를 거절했는지(20261130120000_schedule_same_time_check.sql). */
 function isSameTimeRejection(error: { code?: string; message?: string }): boolean {
@@ -91,14 +91,20 @@ export async function getPendingScheduleRequests(
 ): Promise<(ScheduleRequest & { employee_name: string })[]> {
   const { data, error } = await supabase
     .from('schedule_requests')
-    .select('*, employees(name)')
+    // 직원이 같은 매장 소속인 신청만(예전 자료 중 매장이 엇갈린 행은 누구도 처리할 수 없어 목록에서 뺀다).
+    .select('*, employees!inner(name, store_id)')
     .eq('store_id', storeId)
+    .eq('employees.store_id', storeId)
     .eq('status', 'pending')
     .order('requested_at', { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []).map((r: any) => ({ ...r, employee_name: r.employees?.name ?? '' }));
 }
 
+/**
+ * @deprecated 근무표 반영과 신청 상태를 따로 저장한다(중간 실패 가능). 앱 화면 호출처 없음 — 다시 연결하지 말고
+ * reviewScheduleRequestAtomic을 쓴다. 기존 테스트와 함께 삭제 예정.
+ */
 export async function reviewScheduleRequest(
   request: ScheduleRequest,
   approve: boolean,
@@ -149,4 +155,81 @@ export async function getStoreScheduleRows(storeId: string): Promise<EmployeeSch
     .eq('store_id', storeId).eq('is_working', true).order('start_time', { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []) as EmployeeSchedule[];
+}
+
+// ─── 근무표 편집(SCHED) — 20261201131000·20261201132000 RPC ───────────────
+
+/** 서버 고정 코드. 원문 메시지는 화면에 보이지 않는다. */
+export type ScheduleWriteErrorCode =
+  | 'SCHEDULE_ADMIN_REQUIRED' | 'SCHEDULE_REVIEW_FORBIDDEN' | 'SCHEDULE_OWNER_REQUIRED'
+  | 'SCHEDULE_EMPLOYEE_NOT_FOUND' | 'SCHEDULE_EMPLOYEE_INACTIVE' | 'SCHEDULE_REQUEST_ALREADY_REVIEWED'
+  | 'SCHEDULE_REJECT_NOTE_REQUIRED' | 'SCHEDULE_INVALID_DAYS' | 'SCHEDULE_INVALID_CHANGES'
+  /** 서버에 함수가 아직 없다(마이그레이션 미적용) */
+  | 'SCHEDULE_NOT_READY'
+  /** 고정 코드가 아닌 서버 거절 */
+  | 'SCHEDULE_SERVER_REJECTED';
+
+/** success: 반영됨 / rejected: 서버가 거절해 아무것도 바뀌지 않음 / unknown: 응답을 받지 못해 반영 여부를 모름 */
+export type ScheduleWriteResult =
+  | { status: 'success' }
+  | { status: 'rejected'; code: ScheduleWriteErrorCode }
+  | { status: 'unknown' };
+
+const SCHEDULE_CODES: readonly ScheduleWriteErrorCode[] = [
+  'SCHEDULE_ADMIN_REQUIRED', 'SCHEDULE_REVIEW_FORBIDDEN', 'SCHEDULE_OWNER_REQUIRED', 'SCHEDULE_EMPLOYEE_NOT_FOUND',
+  'SCHEDULE_EMPLOYEE_INACTIVE', 'SCHEDULE_REQUEST_ALREADY_REVIEWED', 'SCHEDULE_REJECT_NOTE_REQUIRED',
+  'SCHEDULE_INVALID_DAYS', 'SCHEDULE_INVALID_CHANGES',
+];
+
+/** PostgREST 오류를 고정 코드로. code가 없으면(네트워크·시간 초과) 반영 여부를 모르는 것으로 본다. */
+export function classifyScheduleWriteError(error: { code?: string; message?: string } | null | undefined): ScheduleWriteResult {
+  const message = error?.message ?? '';
+  const known = SCHEDULE_CODES.find(code => message.includes(code));
+  if (known) return { status: 'rejected', code: known };
+  if (error?.code === 'PGRST202' || error?.code === '42883') return { status: 'rejected', code: 'SCHEDULE_NOT_READY' };
+  if (error?.code === '23514') return { status: 'rejected', code: 'SCHEDULE_INVALID_CHANGES' };
+  if (error?.code && /^(\d{5}|PGRST\d+)$/.test(error.code) && !error.code.startsWith('08') && error.code !== '57014') {
+    return { status: 'rejected', code: 'SCHEDULE_SERVER_REJECTED' };
+  }
+  return { status: 'unknown' };
+}
+
+async function callScheduleRpc(name: string, args: Record<string, unknown>, storeId: string): Promise<ScheduleWriteResult> {
+  let result: ScheduleWriteResult;
+  try {
+    const { error } = await supabase.rpc(name, args);
+    result = error ? classifyScheduleWriteError(error) : { status: 'success' };
+  } catch {
+    result = { status: 'unknown' };
+  }
+  // 반영됐거나 반영 여부를 모르면 근무표·신청·알림 캐시를 다시 받게 한다.
+  if (result.status !== 'rejected') await invalidateCachedStore(storeId, ['schedule', 'notifications']).catch(() => undefined);
+  return result;
+}
+
+/** 신청 승인(근무표 반영 + 상태)·반려(사유 필수 + 상태)를 서버에서 한 번에. */
+export function reviewScheduleRequestAtomic(request: Pick<ScheduleRequest, 'id' | 'store_id'>, approve: boolean, note: string): Promise<ScheduleWriteResult> {
+  return callScheduleRpc('review_schedule_request', { p_request_id: request.id, p_approve: approve, p_note: approve ? null : note.trim() }, request.store_id);
+}
+
+/**
+ * 관리자 근무표 일괄 저장(일부만 저장되지 않는다). 같은 값을 다시 써도 결과가 같아서,
+ * 반영 여부를 모를 때 '다시 저장하기'로 같은 내용을 다시 보내도 안전하다.
+ */
+export function saveStoreSchedules(storeId: string, changes: readonly ScheduleChangeInput[]): Promise<ScheduleWriteResult> {
+  return callScheduleRpc('save_store_schedules', { p_store_id: storeId, p_changes: changes }, storeId);
+}
+
+/** 직원 본인: 가장 최근에 처리된 스케줄 변경 신청 1건(반려 사유 표시용). */
+export async function getMyLastReviewedScheduleRequest(employeeId: string): Promise<ScheduleRequest | null> {
+  const { data, error } = await supabase
+    .from('schedule_requests')
+    .select('*')
+    .eq('employee_id', employeeId)
+    .neq('status', 'pending')
+    .order('reviewed_at', { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as ScheduleRequest | null;
 }

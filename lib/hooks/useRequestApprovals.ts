@@ -34,6 +34,7 @@ export function useRequestApprovals() {
       }
     } finally { reads.current.set(scope, Math.max(0, (reads.current.get(scope) ?? 1) - 1)); }
   }, [canManageStore, storeId, scope, query.refetch]);
+  /** @deprecated 화면 호출처 없음(요청함은 근무표 편집으로 보낸다). 비원자 경로라 다시 연결하지 않는다 — 삭제 예정. */
   const reviewSchedule = useCallback(async (request: ScheduleRequest, approve: boolean) => {
     if (!canManageStore || (!access.is_owner && (!access.employee_id || request.employee_id === access.employee_id)) || !storeId || active.current !== scope || request.store_id !== storeId || lock.current || uncertain.current.has(scope) || (reads.current.get(scope) ?? 0) > 0 || !query.isSuccess || query.isFetching || actionError || !scheduleRequests.some(row => row.id === request.id)) return;
     lock.current = scope; setAction({ scope, id: request.id, error: null });

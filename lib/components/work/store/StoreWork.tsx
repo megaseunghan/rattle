@@ -1,7 +1,7 @@
 /**
  * 사장·점장 '내 근무'(시안 WORK E안 · '오늘 | 이번 주' 글자 탭).
  * 점장만 맨 위 한 줄 '내 출퇴근 · 근무표 · 상태' + 작은 출근/퇴근하기(44pt 이상). 사장은 QR 줄 없음.
- * 정정 요청이 있으면 회색 안내 카드 → 정정 요청 시트. 맨 아래 회색 '근무표 편집'(관리 권한만, 지금은 요청함으로 연결).
+ * 정정 요청이 있으면 회색 안내 카드 → 정정 요청 시트. 맨 아래 회색 '근무표 편집'(관리 권한만) → 근무표 편집 화면(SCHED).
  */
 import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -124,7 +124,7 @@ export function StoreWork({ active }: { active: boolean }) {
       </SkeletonGroup> : tab === 'today'
         ? <TodayList rows={crew} onSelect={row => setPersonDay({ person: row.person, date: row.carry ? addDays(today, -1) : today, planned: row.planned, record: row.record, minutes: row.planned?.minutes ?? null })} />
         : <WeekBoard dates={dates} today={today} rows={board} onSelect={(row, cell) => setPersonDay({ person: row.person, date: cell.date, planned: cell.planned, record: cell.record, minutes: cell.minutes })} />}
-      {tab === 'week' && canManageStore && <Pressable accessibilityRole="button" accessibilityHint="직원 스케줄 변경 요청을 확인해요" onPress={() => router.push('/mypage/requests')} style={s.edit}>
+      {tab === 'week' && canManageStore && <Pressable accessibilityRole="button" accessibilityHint="직원 근무표를 고치고 스케줄 변경 신청을 확인해요" onPress={() => router.push('/schedule-edit')} style={s.edit}>
         <Text style={s.editText}>근무표 편집</Text>
       </Pressable>}
     </View>

@@ -718,5 +718,18 @@
     "verification": "static_source_only_no_design_simulator_not_run",
     "review_result": "added_as_S54_2026_11_27 · 임시 화면(사용자 결정 2026-11-27): 기능 확인용, 디자인은 A 작업에서 시안부터 다시 정함 · S53은 삭제된 OCR 화면 ID라 재사용하지 않음",
     "status": "temporary"
+  },
+  {
+    "id": "S55",
+    "source": "app/schedule-edit.tsx",
+    "name": "근무표 편집 (SCHED A안)",
+    "access": "관리자(소유자·점장) 전용; ApplicationRoot 경로 차단(/schedule-edit) + save_store_schedules·review_schedule_request RPC(is_store_admin·can_manage_employee_attendance). 점장 본인 줄은 /mypage/schedule(S21 변경 요청)로 보내고 본인 신청은 목록에서 뺌",
+    "input": "사람 시트에서 요일별 근무/쉬는 날·시작/끝(1분 단위 휠, 끝<시작은 다음 날), 신청 비교에서 승인·반려(반려 사유 필수, 500자)",
+    "behavior": "요일별 인원 한 줄(가장 적은 요일 회색·고친 요일 파랑) → 신청 안내 → 사람 목록(요일 글자·한 주 합계·신청 있음); 신청 있는 사람은 먼저 확인 유도; 신청 비교는 바뀌는 요일만 + 한 주 합계 전후; 시작=끝만 막고 저장 꺼짐; 저장 중 입력 잠금·실패 시 입력 보존 + 다시 저장하기·성공 토스트; 미저장 이탈 확인(useConfirmLeave); 진입: 내 근무 › 이번 주 '근무표 편집', 요청함 '근무표 편집에서 확인하기', 홈 알림 '스케줄 변경 신청 n건' (?requests=1이면 신청 시트)",
+    "effect": "save_store_schedules RPC(employee_schedules 일괄 upsert, 일부만 저장 안 됨), review_schedule_request RPC(승인=근무표 반영+상태, 반려=review_note+상태, 한 트랜잭션); 저장 후 직원 개별 알림 없음(Q3); 지난 출퇴근·급여 스냅샷 변경 없음",
+    "family": "ATTENDANCE_QR",
+    "verification": "jest_mock_contract_and_pglite_sql; simulator_release_check_reported_separately; remote_sql_not_applied",
+    "review_result": "added_as_S55_2026_12_01 · 의도 docs/intent/근무표-편집-화면.md · 새 화면이라 새 ID(S43은 내 출퇴근 QR)",
+    "status": "current"
   }
 ]

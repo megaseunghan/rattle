@@ -132,7 +132,8 @@ function ScheduleSkeleton({ label, withIntro = false }: { label: string; withInt
 function ScheduleContent({ employeeId, employeeName, storeName, previewing, requestedDay }: {
   employeeId: string; employeeName: string; storeName: string; previewing: boolean; requestedDay: number | null;
 }) {
-  const { schedule, pendingRequest, loading, submitting, refetch, submit } = useSchedule(employeeId);
+  const { schedule, pendingRequest, lastReviewed, loading, submitting, refetch, submit } = useSchedule(employeeId);
+  const rejectNote = !pendingRequest && lastReviewed?.status === 'rejected' ? lastReviewed.review_note?.trim() || null : null;
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const update = () => setNow(previous => {
@@ -201,6 +202,7 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
     </View>
     {previewing && <Text style={styles.banner}>{employeeName}님 화면 미리보기 중이에요. 실제 제출은 본인 계정으로 로그인해야 반영돼요.</Text>}
     {pendingRequest && <Text style={styles.banner}>변경 요청 승인 대기 중이에요.</Text>}
+    {rejectNote && <View style={styles.rejected} testID="schedule-reject-note"><Text style={styles.rejectedTitle}>지난 변경 요청이 반려됐어요</Text><Text style={styles.rejectedBody}>{rejectNote}</Text></View>}
     {!ready ? <ScheduleSkeleton label="스케줄 불러오는 중" />
       : error ? <View style={styles.empty}><Text style={styles.note}>{error}</Text><Button label="다시 불러오기" variant="secondary" onPress={() => { void retry(); }} /></View>
         : <>
@@ -249,6 +251,9 @@ const styles = StyleSheet.create({
   day: { width: 40, fontSize: 14, fontWeight: '500', color: Colors.black },
   rowTime: { flex: 1, fontSize: 15, fontWeight: '500', color: Colors.black },
   off: { flex: 1, fontSize: 14, color: Colors.gray500 },
+  rejected: { backgroundColor: Colors.gray100, padding: 14, borderRadius: 12, gap: 4 },
+  rejectedTitle: { fontSize: 13, fontWeight: '600', color: Colors.black },
+  rejectedBody: { fontSize: 13, lineHeight: 19, color: Colors.gray600 },
   banner: { backgroundColor: Colors.bg, color: Colors.action, padding: 14, borderRadius: 12, fontSize: 12, lineHeight: 19 },
   empty: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', gap: 12 },
   editor: { paddingVertical: 16, paddingHorizontal: 8, gap: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: Colors.gray200 },

@@ -7,9 +7,12 @@ const ROW = 44;
 const HEIGHT = 180;
 
 /** A bounded, whole-hour wheel; fading rows never cover the shared backdrop. */
-export function ClosingTimeWheel({ label, options, index, disabled, onChange, onMoving }: {
+export function ClosingTimeWheel({ label, options, index, disabled, onChange, onMoving, numeric = false, testID }: {
   label: string; options: readonly string[]; index: number; disabled: boolean;
   onChange: (index: number) => void; onMoving: (moving: boolean) => void;
+  /** 숫자 서체(Geist)로 보인다. 지정하지 않으면 기존처럼 '시간' 열만 숫자 서체. */
+  numeric?: boolean;
+  testID?: string;
 }) {
   const scroll = useRef<ScrollView>(null);
   const position = useRef(new Animated.Value(index * ROW)).current;
@@ -42,7 +45,7 @@ export function ClosingTimeWheel({ label, options, index, disabled, onChange, on
     accessibilityValue={{ text: options[index], min: 0, max: options.length - 1, now: index }}
     accessibilityState={{ disabled }} accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
     onAccessibilityAction={event => choose(index + (event.nativeEvent.actionName === 'increment' ? 1 : -1))}>
-    <Animated.ScrollView ref={scroll} testID={`closing-wheel-${label}`} style={styles.scroll}
+    <Animated.ScrollView ref={scroll} testID={testID ?? `closing-wheel-${label}`} style={styles.scroll}
       contentContainerStyle={styles.content} contentOffset={initialOffset}
       scrollEnabled={!disabled} snapToInterval={ROW} decelerationRate="fast" bounces={false}
       showsVerticalScrollIndicator={false} scrollEventThrottle={16} nestedScrollEnabled
@@ -62,7 +65,7 @@ export function ClosingTimeWheel({ label, options, index, disabled, onChange, on
         outputRange: [0, 0.4, 1, 0.4, 0], extrapolate: 'clamp',
       }) }}>
         <Pressable style={styles.option} disabled={disabled} accessible={false} onPress={() => choose(i)}>
-          <Text style={[styles.text, label === '시간' && styles.number, index === i && styles.selected]}>{option}</Text>
+          <Text style={[styles.text, (numeric || label === '시간') && styles.number, index === i && styles.selected]}>{option}</Text>
         </Pressable>
       </Animated.View>)}
     </Animated.ScrollView>

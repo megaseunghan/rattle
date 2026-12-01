@@ -7,7 +7,7 @@ import { useNavigation } from 'expo-router';
  * shouldWarn이 true인 동안 화면을 벗어나려 하면 확인 알림을 띄우고,
  * 저장 성공 등으로 의도적으로 나갈 때는 반환된 bypass()를 네비게이션 직전에 호출한다.
  */
-export function useConfirmLeave(shouldWarn: boolean, opts?: { title?: string; message?: string; discardLabel?: string; blockLeave?: boolean }) {
+export function useConfirmLeave(shouldWarn: boolean, opts?: { title?: string; message?: string; discardLabel?: string; keepLabel?: string; blockLeave?: boolean }) {
   const navigation = useNavigation();
   const bypassRef = useRef(false);
 
@@ -20,13 +20,13 @@ export function useConfirmLeave(shouldWarn: boolean, opts?: { title?: string; me
         opts?.title ?? '저장하지 않고 나가시겠어요?',
         opts?.message ?? '지금 나가면 입력한 내용이 저장되지 않아요.',
         [
-          { text: '계속 작성', style: 'cancel' },
+          { text: opts?.keepLabel ?? '계속 작성', style: 'cancel' },
           { text: opts?.discardLabel ?? '나가기', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
         ]
       );
     });
     return unsubscribe;
-  }, [navigation, shouldWarn, opts?.title, opts?.message, opts?.discardLabel, opts?.blockLeave]);
+  }, [navigation, shouldWarn, opts?.title, opts?.message, opts?.discardLabel, opts?.keepLabel, opts?.blockLeave]);
 
   return () => { bypassRef.current = true; };
 }
