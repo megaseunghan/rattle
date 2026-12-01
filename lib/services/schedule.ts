@@ -1,7 +1,7 @@
 import { UserFacingError } from '../utils/error';
 import { invalidateCachedStore } from './cacheInvalidation';
 import { supabase } from '../supabase';
-import { EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
+import { CrewSchedule, EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
 
 /** 서버가 시작 = 끝 근무를 거절했는지(20261130120000_schedule_same_time_check.sql). */
 function isSameTimeRejection(error: { code?: string; message?: string }): boolean {
@@ -44,6 +44,16 @@ export async function getStoreWeeklySchedule(storeId: string): Promise<(Employee
   return (data ?? []).map((row: EmployeeSchedule & { employees: { name: string } | null }) => ({
     ...row, employee_name: row.employees?.name ?? '',
   }));
+}
+
+/**
+ * 홈 근무표: 같은 매장 동료의 고정 근무(이름·구분·요일·시간). 직원·파트타이머도 받는다(사용자 결정 2026-12-01).
+ * 표를 직접 읽으면 본인 근무만 오므로 급여·연락처를 빼고 돌려주는 서버 함수를 쓴다(20261201120000_store_crew_schedule_read.sql).
+ */
+export async function getStoreCrewSchedule(storeId: string): Promise<CrewSchedule[]> {
+  const { data, error } = await supabase.rpc('get_store_crew_schedule', { p_store_id: storeId });
+  if (error) throw new Error(error.message);
+  return (data ?? []) as CrewSchedule[];
 }
 
 /** 아직 처리되지 않은(pending) 내 스케줄 변경 요청 1건 */

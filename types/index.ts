@@ -623,6 +623,16 @@ export interface EmployeeSchedule {
   updated_at: string;
 }
 
+/** 홈 근무표용 동료 근무(get_store_crew_schedule). 매장 구성원 누구나 받고 급여·연락처는 없다. 근무하는 요일·재직 중인 직원만. */
+export interface CrewSchedule {
+  employee_id: string;
+  employee_name: string;
+  employment_type: EmploymentType;
+  day_of_week: number;       // 0=일요일 ~ 6=토요일
+  start_time: string | null; // 'HH:mm:ss'
+  end_time: string | null;
+}
+
 export interface ScheduleDayInput {
   day_of_week: number;
   is_working: boolean;
