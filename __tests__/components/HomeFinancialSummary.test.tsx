@@ -60,7 +60,6 @@ jest.mock('../../lib/hooks/useHomeFinancialCard', () => ({ useHomeFinancialCard:
 jest.mock('../../lib/components/home/profit/HomeProfitSection', () => ({ HomeProfitSection: () => require('react').createElement(require('react-native').View, { testID: 'home-profit-card' }) }));
 jest.mock('../../lib/components/home/alerts/HomeAlertStack', () => ({ HomeAlertStack: () => null }));
 jest.mock('../../lib/components/home/schedule/HomeWeekSchedule', () => ({ HomeWeekSchedule: () => null }));
-jest.mock('../../lib/components/home/HomeMyWork', () => ({ HomeMyWork: () => require('react').createElement(require('react-native').Text, null, '내 근무 칸') }));
 jest.mock('../../lib/components/home/HomeFillPrompt', () => ({ HomeFillPromptSheet: () => null, fillAlertCards: () => [] }));
 jest.mock('../../lib/hooks/useStoreFillPrompt', () => ({ useStoreFillPrompt: () => ({}) }));
 
@@ -101,10 +100,9 @@ it("차트 조작 중 홈 세로 스크롤을 잠그고 종료 후 복원한다"
  expect(view.UNSAFE_getByType(ScrollView).props.scrollEnabled).toBe(true);
 });
 
-it('매장 근무가 없는 사장님에게는 내 근무 칸을 숨기고 근무하는 사람에게는 보인다', () => {
+it('내 근무 바로가기는 하단 내 근무 탭에 두고 홈에는 두지 않는다', () => {
   mockRole = 'admin';
-  const view = render(<HomeScreen />);
-  expect(screen.getByText('내 근무 칸')).toBeTruthy();
-  mockEmployeeId = null; view.rerender(<HomeScreen />);
-  expect(screen.queryByText('내 근무 칸')).toBeNull();
+  render(<HomeScreen />);
+  for (const label of ['내 근무', '내 급여']) expect(screen.queryByText(label)).toBeNull();
+  expect(screen.queryByLabelText(/^내 스케줄/)).toBeNull();
 });

@@ -1,5 +1,6 @@
 import { scheduleIdleTask } from '../../lib/utils/scheduleIdleTask';
-/* S04 매장 홈 · 2026-11-27 확정 시안: 알림 → 출퇴근 → 근무표 → 오늘 할 일 → 손익 → 내 근무 */
+/* S04 매장 홈 · 2026-11-27 확정 시안: 알림 → 출퇴근 → 근무표 → 오늘 할 일 → 손익.
+ * 맨 아래 '내 근무' 바로가기는 하단 '내 근무' 탭이 생겨 뺐다(사용자 결정 2026-12-01, 기능 후보 F8). */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Text, StyleSheet, ScrollView, RefreshControl, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent,
@@ -19,7 +20,6 @@ import { HomeAttendanceCard } from '../../lib/components/HomeAttendanceCard';
 import { HomeAlertStack } from '../../lib/components/home/alerts/HomeAlertStack';
 import { HomeWeekSchedule } from '../../lib/components/home/schedule/HomeWeekSchedule';
 import { HomeProfitSection } from '../../lib/components/home/profit/HomeProfitSection';
-import { HomeMyWork } from '../../lib/components/home/HomeMyWork';
 import { HomeGreeting } from '../../lib/components/home/HomeGreeting';
 import { HomeFillPromptSheet, fillAlertCards } from '../../lib/components/home/HomeFillPrompt';
 import { useRefreshOnReturn } from '../../lib/query/useRefreshOnReturn';
@@ -128,7 +128,6 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
           canUseFinancialTabs={canReadFinancials && storeRoleAllowsFinancialTabs(canManageStore, storeRole)} />
         {canReadFinancials && <HomeProfitSection key={`${store?.id}-${user?.id}-${canManageStore}`} active={active} refreshKey={refreshKey}
           onOpenPayroll={() => openSection('payroll')} />}
-        {!!myEmployeeId && <HomeMyWork />}
         <Text style={styles.footerCaption}>{store?.name ?? ''} · {monthLabel}</Text>
       </ScrollView>
       <HomeFillPromptSheet prompt={fillPrompt} />
