@@ -8,6 +8,7 @@ import { formatCompactWon, formatDayLabel, formatWon, type CalendarDay } from '.
 import type { ManualSaleRemoveResult } from '../../hooks/useManualSales';
 import { useManualSaleSave, type ManualSaleSaveInput, type ManualSaleSaveResult } from '../../hooks/useManualSaleSave';
 import {
+  BEST_LEGEND, bestSalesDates,
   compareMonths, emptyPastDates, manualSaleTotal, paymentShareChips, rowsUpToSameDay, summarizeManualSales,
 } from '../../sales/salesMonth';
 import { getErrorMessage } from '../../utils/error';
@@ -56,6 +57,7 @@ export function ManualSalesView(props: ManualSalesViewProps) {
   const gaps = useMemo(() => showContent ? emptyPastDates(month, new Set(byDate.keys()), today, props.firstDate) : [],
     [showContent, month, byDate, today, props.firstDate]);
   const amounts = useMemo(() => new Map([...byDate].map(([date, row]) => [date, formatCompactWon(manualSaleTotal(row))])), [byDate]);
+  const best = useMemo(() => bestSalesDates([...byDate].map(([date, row]) => ({ date, amount: manualSaleTotal(row) }))), [byDate]);
   const deleteLocked = !!current.refreshing || !!current.error || !!current.actionError || !!current.removingId || !current.ready;
   const reload = useCallback(() => { void current.refetch(); }, [current.refetch]);
   const openToday = useCallback(() => setOpenDate(today), [today]);
@@ -83,9 +85,9 @@ export function ManualSalesView(props: ManualSalesViewProps) {
   const describe = useCallback((day: CalendarDay) => {
     const row = byDate.get(day.date);
     const head = `${Number(day.date.slice(5, 7))}월 ${day.day}일${day.isToday ? ' 오늘' : ''}`;
-    if (row) return `${head} 매출 ${formatWon(manualSaleTotal(row))}`;
+    if (row) return `${head} 매출 ${formatWon(manualSaleTotal(row))}${best.has(day.date) ? ', 이 달 최고 매출' : ''}`;
     return gaps.includes(day.date) ? `${head} 매출 비어 있음` : head;
-  }, [byDate, gaps]);
+  }, [byDate, gaps, best]);
 
   const listItems = useMemo<LedgerDayItem[]>(() => {
     const dates = [...new Set([...byDate.keys(), ...gaps])].sort();
@@ -109,8 +111,8 @@ export function ManualSalesView(props: ManualSalesViewProps) {
     {current.actionError && <LedgerNote text={current.actionError} actionLabel="다시 불러오기" onAction={reload} busy={current.refreshing} />}
     {hasStaleRows && <LedgerNote text="마지막으로 받은 내역이에요. 다시 불러와 확인해 주세요." actionLabel="다시 불러오기" onAction={reload} busy={current.refreshing} />}
     {props.tab === 'calendar'
-      ? (current.error && !hasStaleRows ? null : <AmountCalendar month={month} today={today} amounts={amounts} dashed={new Set(gaps)}
-        loading={!showContent} legend={gaps.length ? '점선은 매출이 비어 있는 날이에요' : undefined} describe={describe} onSelect={setOpenDate} testID="sales-calendar" />)
+      ? (current.error && !hasStaleRows ? null : <AmountCalendar month={month} today={today} amounts={amounts} dashed={new Set(gaps)} best={best}
+        loading={!showContent} legend={gaps.length ? '점선은 매출이 비어 있는 날이에요' : undefined} bestLegend={BEST_LEGEND} describe={describe} onSelect={setOpenDate} testID="sales-calendar" />)
       : (!showContent ? (current.error ? null : <LedgerDayList items={[]} sort={props.sort} onToggleSort={props.onToggleSort} loading />)
         : byDate.size > 0 && <LedgerDayList items={listItems} sort={props.sort} onToggleSort={props.onToggleSort} loading={false} />)}
     <ManualSaleDaySheet storeId={storeId} date={openDate} today={today} row={openDate ? byDate.get(openDate) ?? null : null}

@@ -1,6 +1,6 @@
 import { buildMondayGrid, canGoNextMonth, formatCompactWon, formatDayLabel, formatMonthLabel } from '../../lib/calendar/monthGrid';
 import {
-  compareMonths, emptyPastDates, paymentShareChips, rowsUpToSameDay, summarizeManualSales, summarizePosDays, validateManualDraft,
+  bestSalesDates, compareMonths, emptyPastDates, paymentShareChips, rowsUpToSameDay, summarizeManualSales, summarizePosDays, validateManualDraft,
 } from '../../lib/sales/salesMonth';
 import type { ManualSale } from '../../types';
 
@@ -67,6 +67,12 @@ describe('매출 달력 계산', () => {
     expect(emptyPastDates('2026-11', filled, '2026-11-05', null)).toEqual(['2026-11-01', '2026-11-03', '2026-11-04']);
     expect(emptyPastDates('2026-11', filled, '2026-11-05', '2026-11-03')).toEqual(['2026-11-03', '2026-11-04']);
     expect(emptyPastDates('2026-12', new Set(), '2026-11-05', null)).toEqual([]);
+  });
+
+  it('최고 매출인 날은 이틀 이상 매출이 있을 때만 고르고 같은 금액이면 모두 고른다', () => {
+    expect([...bestSalesDates([{ date: 'a', amount: 100 }, { date: 'b', amount: 300 }, { date: 'c', amount: 300 }])]).toEqual(['b', 'c']);
+    expect(bestSalesDates([{ date: 'a', amount: 100 }]).size).toBe(0);
+    expect(bestSalesDates([{ date: 'a', amount: 100 }, { date: 'b', amount: 0 }]).size).toBe(0);
   });
 
   it('카드·현금 비율 칩은 큰 쪽만 강조하고 합계 0이면 두지 않는다', () => {

@@ -175,6 +175,14 @@ describe('매출 하루 시트', () => {
     expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
   });
 
+  it('이 달 최고 매출인 날을 짙은 파랑으로 표시하고 화면 읽기에도 알린다', () => {
+    renderView({ canEdit: true, current: data({ sales: [row('2026-11-05', 2000, 1000), row('2026-11-06', 5000, 0)] }) });
+    const top = screen.getByRole('button', { name: '11월 6일 매출 5,000원, 이 달 최고 매출' });
+    expect(top).toHaveStyle({ backgroundColor: '#173B70' });
+    expect(screen.getByRole('button', { name: '11월 5일 매출 3,000원' })).not.toHaveStyle({ backgroundColor: '#173B70' });
+    expect(screen.getByText('짙은 파랑은 이 달 매출이 가장 높은 날이에요')).toBeTruthy();
+  });
+
   it('이번 달 카드에 합계·카드·현금·할인과 비율 칩을 보인다', () => {
     renderView({ canEdit: true });
     expect(screen.getByText('11월 매출')).toBeTruthy();

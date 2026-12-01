@@ -7,7 +7,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { router } from 'expo-router';
 import { formatCompactWon, formatDayLabel, formatWon, shiftMonth, type CalendarDay } from '../../calendar/monthGrid';
-import { compareMonths, rowsUpToSameDay, summarizePosDays } from '../../sales/salesMonth';
+import { BEST_LEGEND, bestSalesDates, compareMonths, rowsUpToSameDay, summarizePosDays } from '../../sales/salesMonth';
 import type { DailySummary } from '../../../types';
 import { AmountCalendar } from '../ledger/AmountCalendar';
 import { LedgerDayList, type LedgerDayItem, type LedgerSort } from '../ledger/LedgerDayList';
@@ -50,6 +50,7 @@ export function PosSalesView(props: PosSalesViewProps) {
   const currentRows = useMemo(() => summaries.filter(row => row.date.startsWith(month)), [summaries, month]);
   const byDate = useMemo(() => new Map(currentRows.map(row => [row.date, row])), [currentRows]);
   const amounts = useMemo(() => new Map(currentRows.map(row => [row.date, formatCompactWon(row.totalAmount)])), [currentRows]);
+  const best = useMemo(() => bestSalesDates(currentRows.map(row => ({ date: row.date, amount: row.totalAmount }))), [currentRows]);
   const waiting = loading && currentRows.length === 0;
 
   const summary = useMemo<LedgerSummaryState>(() => {
@@ -71,8 +72,8 @@ export function PosSalesView(props: PosSalesViewProps) {
   const describe = useCallback((day: CalendarDay) => {
     const row = byDate.get(day.date);
     const head = `${Number(day.date.slice(5, 7))}월 ${day.day}일${day.isToday ? ' 오늘' : ''}`;
-    return row ? `${head} 매출 ${formatWon(row.totalAmount)}, 주문 ${row.orderCount}건` : head;
-  }, [byDate]);
+    return row ? `${head} 매출 ${formatWon(row.totalAmount)}, 주문 ${row.orderCount}건${best.has(day.date) ? ', 이 달 최고 매출' : ''}` : head;
+  }, [byDate, best]);
 
   const listItems = useMemo<LedgerDayItem[]>(() => {
     const rows = [...currentRows].sort((a, b) => a.date.localeCompare(b.date));
@@ -87,8 +88,8 @@ export function PosSalesView(props: PosSalesViewProps) {
     <LedgerSummaryCard title={`${Number(month.slice(5, 7))}월 매출`} state={summary} />
     {note}
     {props.tab === 'calendar'
-      ? (failed && currentRows.length === 0 ? null : <AmountCalendar month={month} today={today} amounts={amounts} dashed={EMPTY_SET}
-        loading={waiting} describe={describe} onSelect={setOpenDate} testID="sales-calendar" />)
+      ? (failed && currentRows.length === 0 ? null : <AmountCalendar month={month} today={today} amounts={amounts} dashed={EMPTY_SET} best={best}
+        loading={waiting} bestLegend={BEST_LEGEND} describe={describe} onSelect={setOpenDate} testID="sales-calendar" />)
       : waiting ? <LedgerDayList items={[]} sort={props.sort} onToggleSort={props.onToggleSort} loading />
       : currentRows.length > 0 && <LedgerDayList items={listItems} sort={props.sort} onToggleSort={props.onToggleSort} loading={false} />}
     <PosDaySheet date={openDate} today={today} summary={openDate ? byDate.get(openDate) ?? null : null}
