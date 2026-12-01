@@ -2,7 +2,7 @@ jest.mock('../../lib/supabase', () => ({ supabase: { rpc: jest.fn(), from: jest.
 jest.mock('../../lib/services/cacheInvalidation', () => ({ invalidateCachedStore: jest.fn() }));
 import { supabase } from '../../lib/supabase';
 import { invalidateCachedStore } from '../../lib/services/cacheInvalidation';
-import { classifyScheduleWriteError, reviewScheduleRequestAtomic, saveStoreSchedules } from '../../lib/services/schedule';
+import { classifyScheduleWriteError, getPendingScheduleRequests, reviewScheduleRequestAtomic, saveStoreSchedules } from '../../lib/services/schedule';
 
 const rpc = supabase.rpc as jest.Mock;
 beforeEach(() => { jest.clearAllMocks(); (invalidateCachedStore as jest.Mock).mockResolvedValue(undefined); });
@@ -55,4 +55,15 @@ describe('신청 승인·반려', () => {
     rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'SCHEDULE_OWNER_REQUIRED' } });
     await expect(reviewScheduleRequestAtomic({ id: 'r', store_id: 's' }, true, '')).resolves.toEqual({ status: 'rejected', code: 'SCHEDULE_OWNER_REQUIRED' });
   });
+});
+
+it('처리 전 신청은 같은 매장 소속 직원의 것만 받는다(매장이 엇갈린 예전 행 제외)', async () => {
+  const chain: any = {};
+  for (const name of ['select', 'eq', 'order']) chain[name] = jest.fn(() => chain);
+  chain.order = jest.fn().mockResolvedValue({ data: [{ id: 'r', employees: { name: '윤채원', store_id: 's' } }], error: null });
+  (supabase.from as jest.Mock).mockReturnValue(chain);
+  const rows = await getPendingScheduleRequests('s');
+  expect(chain.select).toHaveBeenCalledWith('*, employees!inner(name, store_id)');
+  expect(chain.eq).toHaveBeenCalledWith('employees.store_id', 's');
+  expect(rows[0].employee_name).toBe('윤채원');
 });

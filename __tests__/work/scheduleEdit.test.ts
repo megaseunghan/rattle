@@ -1,5 +1,5 @@
 import {
-  applyOverrides, applyRequest, changedDays, conflictingDays, defaultShift, dropDays, EMPTY_WEEK, headcount, invalidCount,
+  applyOverrides, applyRequest, changedDays, changesApplied, mergeSavedRows, pruneOverrides, conflictingDays, defaultShift, dropDays, EMPTY_WEEK, headcount, invalidCount,
   lowestHeadcount, overridesFor, requestDiff, sameShift, setDay, shiftText, splitTime, toSaveChanges, toWeek, toWeekMap, weekMinutes, weekTotalText,
 } from '../../lib/work/scheduleEdit';
 
@@ -123,4 +123,33 @@ describe('고친 값은 요일 단위', () => {
 it('끝 24:00은 휠에서 23:59로 보인다(00시로 바뀌지 않게)', () => {
   expect(splitTime('24:00')).toEqual({ hour: 23, minute: 59 });
   expect(splitTime('02:30')).toEqual({ hour: 2, minute: 30 });
+});
+
+describe('서버 값과 같아진 고친 요일 정리', () => {
+  const base = { a: setDay(EMPTY_WEEK, 1, { start: '09:00', end: '18:00' }) };
+  it('버릴 게 없으면 같은 객체를 돌려준다(상태 갱신 반복 방지)', () => {
+    const overrides = { a: { 2: { start: '10:00', end: '14:00' } } };
+    expect(pruneOverrides(base, overrides)).toBe(overrides);
+  });
+  it('서버 값과 같아진 요일만 버린다', () => {
+    const overrides = { a: { 1: { start: '09:00', end: '18:00' }, 2: { start: '10:00', end: '14:00' } } };
+    expect(pruneOverrides(base, overrides)).toEqual({ a: { 2: { start: '10:00', end: '14:00' } } });
+  });
+});
+
+describe('보낸 저장 내용', () => {
+  const sent = [
+    { employee_id: 'a', day_of_week: 1, is_working: false, start_time: null, end_time: null },
+    { employee_id: 'a', day_of_week: 5, is_working: true, start_time: '22:00:00', end_time: '02:00:00' },
+  ];
+  it('보낸 칸이 모두 서버 값과 같을 때만 반영된 것으로 본다', () => {
+    expect(changesApplied({ a: setDay(EMPTY_WEEK, 5, { start: '22:00', end: '02:00' }) }, sent)).toBe(true);
+    expect(changesApplied({ a: setDay(setDay(EMPTY_WEEK, 1, { start: '09:00', end: '18:00' }), 5, { start: '22:00', end: '02:00' }) }, sent)).toBe(false);
+    expect(changesApplied({ a: EMPTY_WEEK }, [])).toBe(false);
+  });
+  it('받아 둔 행에 합치면 쉬는 날은 빠지고 근무는 새 값으로 바뀐다', () => {
+    const rows = [row('a', 1, '09:00:00', '18:00:00'), row('b', 1, '09:00:00', '18:00:00')].map(r => ({ ...r, id: r.employee_id + r.day_of_week, store_id: 's', updated_at: 'x' }));
+    const merged = mergeSavedRows(rows, sent, 's', 'now');
+    expect(toWeekMap(['a', 'b'], merged)).toEqual({ a: setDay(EMPTY_WEEK, 5, { start: '22:00', end: '02:00' }), b: setDay(EMPTY_WEEK, 1, { start: '09:00', end: '18:00' }) });
+  });
 });

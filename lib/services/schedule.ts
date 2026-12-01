@@ -91,8 +91,10 @@ export async function getPendingScheduleRequests(
 ): Promise<(ScheduleRequest & { employee_name: string })[]> {
   const { data, error } = await supabase
     .from('schedule_requests')
-    .select('*, employees(name)')
+    // 직원이 같은 매장 소속인 신청만(예전 자료 중 매장이 엇갈린 행은 누구도 처리할 수 없어 목록에서 뺀다).
+    .select('*, employees!inner(name, store_id)')
     .eq('store_id', storeId)
+    .eq('employees.store_id', storeId)
     .eq('status', 'pending')
     .order('requested_at', { ascending: true });
   if (error) throw new Error(error.message);

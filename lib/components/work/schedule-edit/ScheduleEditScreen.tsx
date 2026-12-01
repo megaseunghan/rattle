@@ -88,6 +88,10 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
     <AppBar title="근무표 편집" onBack={goBack} />
     <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: SAVE_BAR_SPACE + insets.bottom }]} showsVerticalScrollIndicator={false}>
       <View style={[s.body, model.saving && s.busy]} pointerEvents={model.saving ? 'none' : 'auto'}>
+        {ready && model.schedulesStale && <View style={s.inline}>
+          <Text style={s.muted}>근무표를 새로 받지 못했어요</Text>
+          <Pressable accessibilityRole="button" onPress={model.retry} style={s.retry}><Text style={s.link}>다시 불러오기</Text></Pressable>
+        </View>}
         {ready && model.requestsFailed && <View style={s.inline}>
           <Text style={s.muted}>스케줄 변경 신청을 불러오지 못했어요</Text>
           <Pressable accessibilityRole="button" onPress={model.retry} style={s.retry}><Text style={s.link}>다시 불러오기</Text></Pressable>
@@ -113,13 +117,13 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
       onUndo={model.undoAll} onSave={() => { void model.saveAll(); }} onRefresh={() => { void model.refreshSaved(); }} />
     <InlineToast message={toast.message} bottom={SAVE_BAR_SPACE + insets.bottom - 20} />
     <RequestsSheet visible={sheet?.kind === 'requests'} requests={pending} people={people} base={base} draft={draft}
-      review={review} locked={model.saving || review?.kind === 'saving'} onReview={(request, approve, note) => { void model.reviewRequest(request, approve, note); }}
+      review={review} locked={model.saving || model.working || review?.kind === 'saving'} onReview={(request, approve, note) => { void model.reviewRequest(request, approve, note); }}
       onClose={() => setSheet(null)} />
     <PersonSheet key={personSheet?.employeeId ?? 'none'} person={personSheet} initialMode={sheet?.kind === 'person' ? sheet.mode : 'edit'}
       base={personSheet ? base[personSheet.employeeId] ?? EMPTY_WEEK : EMPTY_WEEK}
       draft={personSheet ? draft[personSheet.employeeId] ?? EMPTY_WEEK : EMPTY_WEEK}
       request={personSheet ? requestByEmployee.get(personSheet.employeeId) ?? null : null}
-      review={review} locked={model.saving || review?.kind === 'saving'}
+      review={review} locked={model.saving || model.working || review?.kind === 'saving'}
       onChange={week => { if (personSheet) model.editWeek(personSheet.employeeId, week); }}
       onReview={(request, approve, note) => { void model.reviewRequest(request, approve, note); }}
       onClose={() => setSheet(null)} />

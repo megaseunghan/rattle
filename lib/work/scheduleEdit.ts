@@ -5,7 +5,7 @@
  */
 import { clockMinutes, shiftMinutes } from '../utils/overnightShift';
 import { durationText } from './payEstimate';
-import type { ScheduleChangeInput, ScheduleDayInput } from '../../types';
+import type { EmployeeSchedule, ScheduleChangeInput, ScheduleDayInput } from '../../types';
 
 /** 화면에 보이는 요일 순서(월~일). */
 export const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
@@ -172,6 +172,27 @@ export function pruneOverrides(base: WeekMap, overrides: OverrideMap): OverrideM
     return [id, kept];
   }));
   return dropped ? next : overrides;
+}
+
+/** 보낸 변경이 모두 서버 근무표에 들어 있는지(결과를 모르던 저장이 반영됐는지 판단). */
+export function changesApplied(base: WeekMap, sent: readonly ScheduleChangeInput[]): boolean {
+  return sent.length > 0 && sent.every(change => {
+    const shift: DayShift = change.is_working && change.start_time && change.end_time
+      ? { start: change.start_time.slice(0, 5), end: change.end_time.slice(0, 5) } : null;
+    return sameShift(shift, (base[change.employee_id] ?? EMPTY_WEEK)[change.day_of_week]);
+  });
+}
+
+/** 저장에 성공했지만 다시 받지 못했을 때, 보낸 변경을 받아 둔 근무표 행에 합친다(근무하는 행만 보관하는 조회와 같은 모양). */
+export function mergeSavedRows(rows: readonly EmployeeSchedule[], sent: readonly ScheduleChangeInput[], storeId: string, now: string): EmployeeSchedule[] {
+  const key = (employeeId: string, day: number) => `${employeeId}:${day}`;
+  const sentKeys = new Set(sent.map(change => key(change.employee_id, change.day_of_week)));
+  const kept = rows.filter(row => !sentKeys.has(key(row.employee_id, row.day_of_week)));
+  const added = sent.filter(change => change.is_working).map(change => ({
+    id: `saved:${key(change.employee_id, change.day_of_week)}`, store_id: storeId, employee_id: change.employee_id,
+    day_of_week: change.day_of_week, is_working: true, start_time: change.start_time, end_time: change.end_time, updated_at: now,
+  }));
+  return [...kept, ...added];
 }
 
 /** 그 직원의 해당 요일 고친 값을 버린다(승인으로 신청 값이 원본이 됐을 때). */

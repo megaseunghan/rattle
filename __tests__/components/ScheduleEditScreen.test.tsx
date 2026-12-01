@@ -278,3 +278,42 @@ it('다른 매장으로 바뀌면 고치던 내용을 버린다', async () => {
   expect(within(screen.getByTestId('schedule-person-a')).queryByText('1곳 고침')).toBeNull();
   expect(mockRows).toHaveBeenLastCalledWith('s2');
 });
+
+it('결과를 모르던 저장 뒤 직접 되돌려도 저장했다고 안내하지 않는다', async () => {
+  mockSave.mockResolvedValueOnce({ status: 'unknown' });
+  await mount();
+  restA(2);
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  fireEvent.press(screen.getByTestId('schedule-person-a'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-2'));
+  // '근무'를 고르면 다른 요일 시간(09:00–18:30)이 들어온다 → 끝 분을 00으로 맞춰 원래 09:00–18:00으로 되돌린다.
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-2')).getByText('근무'));
+  fireEvent.press(screen.getByTestId('schedule-edit-field-end'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-wheel-end-minute')).getByText('00'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+  expect(within(screen.getByTestId('schedule-person-a')).queryByText('1곳 고침')).toBeNull();
+  expect(screen.queryByText('근무표를 저장했어요')).toBeNull();
+});
+
+it('저장 뒤 다시 받지 못해도 저장한 값을 원래 값으로 보고, 되돌리면 고친 곳으로 센다', async () => {
+  await mount();
+  restA(2);
+  mockRows.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  await waitFor(() => expect(screen.getByTestId('schedule-refresh')).toBeTruthy());
+  expect(within(screen.getByTestId('schedule-person-a')).queryByText('1곳 고침')).toBeNull();
+  expect(within(screen.getByTestId('schedule-person-a')).getByText('9시간 30분')).toBeTruthy();
+  fireEvent.press(screen.getByTestId('schedule-person-a'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-2'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-2')).getByText('근무'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+  expect(within(screen.getByTestId('schedule-person-a')).getByText('1곳 고침')).toBeTruthy();
+});
+
+it('받아 둔 근무표를 새로 받지 못하면 그 사실을 알리고 다시 불러올 수 있다', async () => {
+  await mount();
+  mockRows.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { await queryClient.refetchQueries(); });
+  await waitFor(() => expect(screen.getByText('근무표를 새로 받지 못했어요')).toBeTruthy());
+  expect(screen.getByTestId('schedule-person-a')).toBeTruthy();
+});
