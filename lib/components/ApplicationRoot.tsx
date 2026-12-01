@@ -49,7 +49,7 @@ function RootNavigator() {
 
   useEffect(() => {
     if (!loading && !permissionsPending && user && store && ((!canReadFinancials && isFinancialRoute(pathname)) ||
-      (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill'))))) router.replace('/(tabs)');
+      (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) router.replace('/(tabs)');
   }, [loading, user?.id, store?.id, canReadFinancials, currentRole, pathname, permissionsPending]);
 
   // 브라우저 OAuth 콜백 딥링크 처리 (카카오·Google)
@@ -70,7 +70,7 @@ function RootNavigator() {
   }, []);
 
   if (!loading && user && store && ((!canReadFinancials && isFinancialRoute(pathname)) ||
-    (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill'))))) return null;
+    (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) return null;
 
   return (
     <>
@@ -95,6 +95,7 @@ function RootNavigator() {
       <Stack.Screen name="mypage/index" options={{ headerShown: false }} />
       <Stack.Screen name="mypage/requests" options={{ headerShown: false }} />
       <Stack.Screen name="mypage/schedule" options={{ headerShown: false }} />
+      <Stack.Screen name="schedule-edit" options={{ headerShown: false }} />
       <Stack.Screen name="mypage/payslip" options={{ headerShown: false }} />
       <Stack.Screen name="payroll/settlement" options={{ headerShown: false }} />
       <Stack.Screen name="notifications/index" options={{ headerShown: false }} />

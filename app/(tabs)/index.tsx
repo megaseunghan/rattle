@@ -1,5 +1,6 @@
 import { scheduleIdleTask } from '../../lib/utils/scheduleIdleTask';
 /* S04 매장 홈 · 2026-11-27 확정 시안: 알림 → 출퇴근 → 근무표 → 오늘 할 일 → 손익.
+ * 사장·점장 알림에는 처리 전 스케줄 변경 신청 카드가 맨 위에 온다(근무표 편집 SCHED, 2026-12-01 Q4).
  * 맨 아래 '내 근무' 바로가기는 하단 '내 근무' 탭이 생겨 뺐다(사용자 결정 2026-12-01, 기능 후보 F8). */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -22,6 +23,8 @@ import { HomeWeekSchedule } from '../../lib/components/home/schedule/HomeWeekSch
 import { HomeProfitSection } from '../../lib/components/home/profit/HomeProfitSection';
 import { HomeGreeting } from '../../lib/components/home/HomeGreeting';
 import { HomeFillPromptSheet, fillAlertCards } from '../../lib/components/home/HomeFillPrompt';
+import { scheduleRequestCards } from '../../lib/components/home/alerts/scheduleRequestCard';
+import { usePendingScheduleRequestCount } from '../../lib/hooks/usePendingScheduleRequestCount';
 import { useRefreshOnReturn } from '../../lib/query/useRefreshOnReturn';
 
 /** 홈이 보여주는 자료. 스택 화면에서 돌아오면 이 중 오래된 활성 쿼리만 다시 받는다. */
@@ -62,6 +65,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
   const { refetch: refetchNotifications } = useNotifications();
   const { employees, refetch: refetchEmp } = useEmployees();
   const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
+  const scheduleRequests = usePendingScheduleRequestCount(active);
 
   const today = new Date();
   const { todaySales, loadTodaySales, autoSyncOnForeground } = useTossSync();
@@ -79,6 +83,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
       // 직원 목록은 useEmployees(useQuery, 30분)가 자동으로 받는다. 당겨서 새로고침에서만 강제로 다시 받는다.
       ...(force ? [refetchEmp(true)] : []),
       ...(force ? [refetchNotifications()] : []),
+      ...(force && canManageStore ? [scheduleRequests.refetch().catch(() => undefined)] : []),
       ...(canManageStore ? [loadTodaySales(force)] : []),
     ]);
   }
@@ -119,7 +124,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         {/* 매장 근무가 없으면(연결된 직원 기록 없음) 출퇴근 칸 대신 알림 위 인사말(S04 확정 시안). */}
         {!myEmployeeId && <HomeGreeting />}
         <HomeAlertStack active={active} refreshKey={refreshKey} todaySales={todaySales} financial={canManageStore}
-          expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={fillAlertCards(fillPrompt)} onLayout={fold.onAlertLayout} />
+          expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={[...scheduleRequestCards(scheduleRequests.count), ...fillAlertCards(fillPrompt)]} onLayout={fold.onAlertLayout} />
         {!!myEmployeeId && <HomeAttendanceCard employeeId={myEmployeeId} employee={myEmployee} active={active} refreshKey={refreshKey} />}
         <HomeWeekSchedule active={active} refreshKey={refreshKey} />
         <DailyOperationsHome active={active} refreshKey={refreshKey} isAdmin={canManageStore}

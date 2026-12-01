@@ -2,7 +2,7 @@ import { usePreviewWriteGuard } from './usePreviewWriteGuard';
 import { useCallback, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  getEmployeeSchedule, getMyPendingScheduleRequest, submitScheduleRequest,
+  getEmployeeSchedule, getMyLastReviewedScheduleRequest, getMyPendingScheduleRequest, submitScheduleRequest,
 } from '../services/schedule';
 import { EmployeeSchedule, ScheduleDayInput, ScheduleRequest } from '../../types';
 
@@ -11,6 +11,7 @@ export function useSchedule(employeeId: string | undefined) {
   const { store } = useAuth();
   const [schedule, setSchedule] = useState<EmployeeSchedule[]>([]);
   const [pendingRequest, setPendingRequest] = useState<ScheduleRequest | null>(null);
+  const [lastReviewed, setLastReviewed] = useState<ScheduleRequest | null>(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -18,12 +19,15 @@ export function useSchedule(employeeId: string | undefined) {
     if (!employeeId) return;
     setLoading(true);
     try {
-      const [sched, pending] = await Promise.all([
+      const [sched, pending, reviewed] = await Promise.all([
         getEmployeeSchedule(employeeId),
         getMyPendingScheduleRequest(employeeId),
+        // 반려 사유는 보조 안내라 못 받아도 근무표는 보인다(안내만 빠진다).
+        getMyLastReviewedScheduleRequest(employeeId).catch(() => null),
       ]);
       setSchedule(sched);
       setPendingRequest(pending);
+      setLastReviewed(reviewed);
     } finally {
       setLoading(false);
     }
@@ -41,5 +45,5 @@ export function useSchedule(employeeId: string | undefined) {
     }
   }, [store, employeeId]);
 
-  return { schedule, pendingRequest, loading, submitting, refetch, submit };
+  return { schedule, pendingRequest, lastReviewed, loading, submitting, refetch, submit };
 }

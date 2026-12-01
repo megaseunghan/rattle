@@ -35,9 +35,11 @@ it('요청함 조회 실패는 요청 없음으로 표시하지 않는다',()=>{
  mockRequests={...mockRequests,error:'요청 조회 실패',ready:false,totalPending:null};render(<RequestScreen/>);
  expect(screen.getByText('요청 조회 실패')).toBeTruthy();expect(screen.queryByText('대기 중인 요청이 없어요')).toBeNull();
 });
-it('승인 결과 불명 상태에서는 요청을 유지하고 승인 버튼을 잠근다',()=>{
+it('스케줄 변경 요청은 요청함에서 바로 승인하지 않고 근무표 편집의 신청 시트로 보낸다',()=>{
+ const { router } = require('expo-router');
  mockRequests={...mockRequests,actionError:'처리 확인 필요',totalPending:1,scheduleRequests:[{id:'r',employee_name:'QA',days:[]}]};render(<RequestScreen/>);
- expect(screen.getByText('QA')).toBeTruthy();expect(screen.getByRole('button',{name:'스케줄 변경 요청 승인',disabled:true})).toBeTruthy();
+ expect(screen.getByText('QA')).toBeTruthy();expect(screen.queryByRole('button',{name:'스케줄 변경 요청 승인'})).toBeNull();
+ fireEvent.press(screen.getByText('근무표 편집에서 확인하기'));expect(router.push).toHaveBeenCalledWith('/schedule-edit?requests=1');
 });
 it('수기 매출 조회 실패는 매출 없음으로 표시하지 않는다',async()=>{
  mockSales={...mockSales,error:'매출 조회 실패',ready:false,total:null};render(<PosScreen/>);

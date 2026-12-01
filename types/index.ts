@@ -642,6 +642,11 @@ export interface ScheduleDayInput {
   end_time: string | null;
 }
 
+/** 관리자 근무표 일괄 저장(save_store_schedules) 한 줄: 직원 한 명의 요일 하나. */
+export interface ScheduleChangeInput extends ScheduleDayInput {
+  employee_id: string;
+}
+
 export type RequestStatus = 'pending' | 'approved' | 'rejected';
 
 export interface ScheduleRequest {
@@ -653,6 +658,8 @@ export interface ScheduleRequest {
   requested_at: string;
   reviewed_at: string | null;
   reviewed_by: string | null;
+  /** 반려 사유(20261201130000). 원격에 칸이 없으면 응답에 없다. */
+  review_note?: string | null;
 }
 
 export interface CleaningLog {

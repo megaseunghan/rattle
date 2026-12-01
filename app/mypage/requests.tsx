@@ -1,11 +1,10 @@
-import { useEffect } from 'react';
+import { useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Spacing } from '../../constants/designTokens';
 import { useRequestApprovals } from '../../lib/hooks/useRequestApprovals';
-import { ScheduleRequest } from '../../types';
 import { shiftRangeText } from '../../lib/utils/overnightShift';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { AppBar, EmptyState } from '../../lib/components/ui';
@@ -13,16 +12,13 @@ import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 
-function ApproveButtons({ onApprove, onReject, disabled }: {
-  onApprove: () => void; onReject: () => void; disabled: boolean;
-}) {
+/** 스케줄 변경 신청은 근무표 편집의 신청 시트에서 비교·승인·반려한다(사용자 결정 2026-12-01 Q5). */
+function OpenScheduleEditButton() {
   return (
     <View style={styles.actionRow}>
-      <TouchableOpacity style={[styles.rejectBtn, disabled && styles.actionDisabled]} onPress={onReject} disabled={disabled} accessibilityRole="button" accessibilityLabel="스케줄 변경 요청 거절" accessibilityState={{ disabled, busy: disabled }} activeOpacity={0.7}>
-        <Text style={styles.rejectBtnText}>거절</Text>
-      </TouchableOpacity>
-      <TouchableOpacity style={[styles.approveBtn, disabled && styles.actionDisabled]} onPress={onApprove} disabled={disabled} accessibilityRole="button" accessibilityLabel="스케줄 변경 요청 승인" accessibilityState={{ disabled, busy: disabled }} activeOpacity={0.7}>
-        <Text style={styles.approveBtnText}>승인</Text>
+      <TouchableOpacity style={styles.approveBtn} onPress={() => router.push('/schedule-edit?requests=1')} accessibilityRole="button"
+        accessibilityHint="근무표 편집에서 지금 근무표와 비교해 승인하거나 반려해요" activeOpacity={0.7}>
+        <Text style={styles.approveBtnText}>근무표 편집에서 확인하기</Text>
       </TouchableOpacity>
     </View>
   );
@@ -30,15 +26,10 @@ function ApproveButtons({ onApprove, onReject, disabled }: {
 
 export default function RequestApprovalsScreen() {
   const {
-    scheduleRequests, loading, refreshing, ready, error, actionError, reviewingId, totalPending,
-    refetch, reviewSchedule,
+    scheduleRequests, loading, refreshing, ready, error, actionError, totalPending, refetch,
   } = useRequestApprovals();
 
-  useEffect(() => { void refetch(); }, [refetch]);
-
-  function handleScheduleReview(request: ScheduleRequest & { employee_name: string }, approve: boolean) {
-    void reviewSchedule(request, approve);
-  }
+  useFocusEffect(useCallback(() => { void refetch(); }, [refetch]));
 
   return (
     <SafeAreaView style={styles.container}>
@@ -71,11 +62,7 @@ export default function RequestApprovalsScreen() {
                         </Text>
                       ))}
                     </View>
-                    <ApproveButtons
-                      disabled={reviewingId !== null || !!error || !!actionError}
-                      onApprove={() => handleScheduleReview(req, true)}
-                      onReject={() => handleScheduleReview(req, false)}
-                    />
+                    <OpenScheduleEditButton />
                   </View>
                 ))}
               </View>
@@ -104,11 +91,8 @@ const styles = StyleSheet.create({
   dayLine: { fontVariant: ['tabular-nums'], fontSize: 13, fontWeight: '500', color: Colors.gray600 },
   reasonText: { fontSize: 12, fontWeight: '400', color: Colors.gray400, lineHeight: 17 },
 
-  actionDisabled: { opacity: 0.5 },
   skeletonButton: { flex: 1 },
   actionRow: { flexDirection: 'row', gap: 8, marginTop: 6 },
-  rejectBtn: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: Colors.gray200 },
-  rejectBtnText: { fontSize: 13, fontWeight: '600', color: Colors.gray500 },
   approveBtn: { flex: 1, minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingVertical: 10, borderRadius: 10, backgroundColor: Colors.primary },
   approveBtnText: { fontSize: 13, fontWeight: '600', color: Colors.white },
 });
