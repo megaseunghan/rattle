@@ -24,11 +24,14 @@ export function useSchedule(employeeId: string | undefined) {
   const [submitting, setSubmitting] = useState(false);
   // 요청을 보낼 때마다 올린다. 그 전에 시작한 조회 응답이 늦게 와서 대기 상태를 지우지 않게 한다.
   const generation = useRef(0);
+  // 조회가 겹치면 마지막에 시작한 조회만 반영한다.
+  const latestFetch = useRef(0);
 
   const refetch = useCallback(async () => {
     if (!employeeId) return;
     setLoading(true);
     const started = generation.current;
+    const fetchId = ++latestFetch.current;
     try {
       const [sched, pending, reviewed] = await Promise.all([
         getEmployeeSchedule(employeeId),
@@ -36,18 +39,18 @@ export function useSchedule(employeeId: string | undefined) {
         // 반려 사유는 보조 안내라 못 받아도 근무표는 보인다(안내만 빠진다).
         getMyLastReviewedScheduleRequest(employeeId).catch(() => null),
       ]);
-      if (started !== generation.current) return;
+      if (started !== generation.current || fetchId !== latestFetch.current) return;
       setSchedule(sched);
       setPendingRequest(pending);
       setLastReviewed(reviewed);
     } finally {
-      setLoading(false);
+      if (fetchId === latestFetch.current) setLoading(false);
     }
   }, [employeeId]);
 
   const submit = useCallback(async (days: ScheduleDayInput[]) => {
     assertCanWrite();
-    if (!store || !employeeId) throw new Error('매장이나 직원 정보를 확인하지 못했어요');
+    if (!store || !employeeId) throw new UserFacingError('매장이나 직원 정보를 확인하지 못했어요. 화면을 다시 열어주세요.');
     setSubmitting(true);
     try {
       const request = await submitScheduleRequest(store.id, employeeId, days);

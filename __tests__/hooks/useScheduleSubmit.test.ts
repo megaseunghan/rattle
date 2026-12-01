@@ -15,7 +15,7 @@ const days = [{ day_of_week: 1, is_working: true, start_time: '10:00:00', end_ti
 beforeEach(() => { jest.clearAllMocks(); mockStore = { id: 's' }; });
 
 it('응답이 끊겨도 서버에 대기 요청이 생겼으면 보낸 것으로 본다', async () => {
-  mockSubmitRequest.mockRejectedValue(new Error('network')); mockPending.mockResolvedValue({ id: 'saved', days: [{ ...days[0], start_time: '10:00:00+00' }] });
+  mockSubmitRequest.mockRejectedValue(new Error('network')); mockPending.mockResolvedValue({ id: 'saved', days: [{ ...days[0], start_time: '10:00' }] });
   const { result } = renderHook(() => useSchedule('e'));
   await act(async () => { await result.current.submit(days); });
   expect(result.current.pendingRequest?.id).toBe('saved');

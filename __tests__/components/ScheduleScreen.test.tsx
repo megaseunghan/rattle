@@ -272,3 +272,22 @@ it('작성 중에 다른 대기 요청이 확인되면 작성안을 접고 확�
   expect(screen.getByText('승인 대기 중')).toBeTruthy();
   expect(screen.getByLabelText(/^수요일 오전 10:00부터/)).toBeTruthy();
 });
+it('다른 대기 요청 때문에 보내지 못하면 안내하고 작성안을 접는다', async () => {
+  const { UserFacingError } = require('../../lib/utils/error');
+  const view = await mount(); open(); setStart();
+  fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+  mockSubmit.mockImplementation(async () => { mockPending = { id: 'other' }; throw new UserFacingError('이미 승인 대기 중인 요청이 있어요. 처리된 뒤 다시 보내주세요.'); });
+  await act(async () => { fireEvent.press(screen.getByLabelText('변경 요청하기')); });
+  expect(Alert.alert).toHaveBeenCalledWith('요청 실패', '이미 승인 대기 중인 요청이 있어요. 처리된 뒤 다시 보내주세요.');
+  view.rerender(<ScheduleSettingsScreen />);
+  expect(screen.getByText('승인 대기 중')).toBeTruthy();
+  expect(screen.getByLabelText(/^수요일 오전 10:00부터/)).toBeTruthy();
+});
+it('근무표를 다시 받는 중에는 변경 요청을 보내지 않는다', async () => {
+  const view = await mount(); open(); setStart();
+  fireEvent.press(screen.getByLabelText('요일 변경 적용'));
+  mockLoading = true; view.rerender(<ScheduleSettingsScreen />);
+  expect(screen.getByLabelText('변경 요청하기').props.accessibilityState.disabled).toBe(true);
+  await act(async () => { fireEvent.press(screen.getByLabelText('변경 요청하기')); });
+  expect(mockSubmit).not.toHaveBeenCalled();
+});
