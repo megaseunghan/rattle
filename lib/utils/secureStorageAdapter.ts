@@ -10,12 +10,20 @@ import * as SecureStore from 'expo-secure-store';
  * 예전 값을 먼저 지우고 새 조각을 써서 그 사이에 앱이 꺼지면(업데이트 재시작·강제 종료) 로그인이 풀렸다.
  * 이제 두 칸(a·b)을 번갈아 쓴다. 지금 칸이 아닌 칸에 새 조각을 다 쓴 뒤, 한 번의 쓰기로 가리키는 칸(`_ptr`)을 바꾸고,
  * 그 뒤에 예전 칸을 지운다. 어느 순간에 꺼져도 예전 값이나 새 값 하나는 온전히 남는다.
- * 업데이트 전 설치본이 남긴 예전 형식(`key`, `key_chunks` + `key_0..n`)도 읽고, 새로 저장할 때 치운다.
+ *
+ * 업데이트 전 형식(`key` 한 칸, 또는 `key_chunks` 개수 + `key_0..n`)
+ * - 읽는다: 업데이트해도 로그인이 유지된다.
+ * - 새 칸을 가리킨 직후 가장 먼저 '읽을 수 없게' 만든다(개수 칸·한 칸부터 지움). 그래서 예전 형식이 읽힌다면 그것은
+ *   예전 앱 번들(롤백)이 새로 쓴 값이므로 가리키는 칸보다 우선한다 — 되돌렸다 다시 올려도 오래된 세션이 되살아나지 않는다.
+ * - 로그아웃 때 가장 먼저 지운다.
+ * 조각 지우기는 끝에서부터 한다. 중간에 꺼져도 남는 조각이 0번부터 이어져 다음 정리 때 찾아 지울 수 있다.
  */
 const CHUNK_SIZE = 1800; // SecureStore 제한(2048B)보다 여유 있게 설정
 const LEGACY_COUNT_SUFFIX = '_chunks';
 const POINTER_SUFFIX = '_ptr';
 const MAX_CHUNKS = 64;
+/** 남은 조각을 찾을 때 이 수까지만 본다(무한 반복 방지). */
+const SCAN_LIMIT = MAX_CHUNKS * 2;
 type Slot = 'a' | 'b';
 interface Pointer { slot: Slot; count: number }
 
@@ -39,6 +47,13 @@ async function readChunks(keys: string[]): Promise<string | null> {
   return parts.join('');
 }
 
+/** from번부터 이어진 조각을 찾아 끝에서부터 지운다. */
+async function deleteRun(keyAt: (index: number) => string, from: number): Promise<void> {
+  let end = from;
+  while (end < SCAN_LIMIT && await SecureStore.getItemAsync(keyAt(end)) != null) end++;
+  for (let i = end - 1; i >= from; i--) await SecureStore.deleteItemAsync(keyAt(i));
+}
+
 async function readLegacy(key: string): Promise<string | null> {
   const countRaw = await SecureStore.getItemAsync(key + LEGACY_COUNT_SUFFIX);
   if (countRaw == null) return SecureStore.getItemAsync(key); // 조각 없이 한 칸으로 저장된 경우
@@ -47,25 +62,20 @@ async function readLegacy(key: string): Promise<string | null> {
   return readChunks(Array.from({ length: count }, (_, i) => legacyChunkKey(key, i)));
 }
 
+/** 예전 형식을 먼저 읽을 수 없게 만든 뒤(개수 칸·한 칸) 남은 조각을 지운다. */
 async function removeLegacy(key: string): Promise<void> {
-  const countRaw = await SecureStore.getItemAsync(key + LEGACY_COUNT_SUFFIX);
-  const count = Number(countRaw);
-  // 개수 칸을 마지막에 지워, 중간에 꺼지면 다음 저장 때 다시 치울 수 있게 한다.
-  if (countRaw != null && Number.isInteger(count) && count >= 1 && count <= MAX_CHUNKS) {
-    for (let i = 0; i < count; i++) await SecureStore.deleteItemAsync(legacyChunkKey(key, i));
-  }
-  await SecureStore.deleteItemAsync(key);
-  if (countRaw != null) await SecureStore.deleteItemAsync(key + LEGACY_COUNT_SUFFIX);
-}
-
-async function removeSlot(key: string, pointer: Pointer): Promise<void> {
-  for (let i = 0; i < pointer.count; i++) await SecureStore.deleteItemAsync(slotChunkKey(key, pointer.slot, i));
+  if (await SecureStore.getItemAsync(key + LEGACY_COUNT_SUFFIX) != null) await SecureStore.deleteItemAsync(key + LEGACY_COUNT_SUFFIX);
+  if (await SecureStore.getItemAsync(key) != null) await SecureStore.deleteItemAsync(key);
+  await deleteRun(i => legacyChunkKey(key, i), 0);
 }
 
 export const secureStorageAdapter = {
   async getItem(key: string): Promise<string | null> {
+    // 예전 형식이 읽히면 롤백된 예전 번들이 새로 쓴 값이다(새 형식으로 바꾼 직후 예전 형식은 읽을 수 없게 만든다).
+    const legacy = await readLegacy(key);
+    if (legacy != null) return legacy;
     const pointer = parsePointer(await SecureStore.getItemAsync(key + POINTER_SUFFIX));
-    if (!pointer) return readLegacy(key);
+    if (!pointer) return null;
     return readChunks(Array.from({ length: pointer.count }, (_, i) => slotChunkKey(key, pointer.slot, i)));
   },
 
@@ -76,24 +86,26 @@ export const secureStorageAdapter = {
     for (let i = 0; i < value.length; i += CHUNK_SIZE) chunks.push(value.slice(i, i + CHUNK_SIZE));
     if (!chunks.length) chunks.push('');
     if (chunks.length > MAX_CHUNKS) throw new Error('SECURE_STORAGE_VALUE_TOO_LARGE');
-    // 1) 지금 쓰지 않는 칸에 새 조각을 모두 쓴다. 여기서 꺼지면 가리키는 칸은 그대로라 예전 값이 남는다.
+    // 1) 지금 쓰지 않는 칸에 새 조각을 모두 쓰고, 예전에 쓰다 만 뒤쪽 조각을 지운다.
+    //    여기서 꺼지면 가리키는 칸은 그대로라 예전 값이 남는다.
     for (let i = 0; i < chunks.length; i++) await SecureStore.setItemAsync(slotChunkKey(key, slot, i), chunks[i]);
+    await deleteRun(i => slotChunkKey(key, slot, i), chunks.length);
     // 2) 한 번의 쓰기로 새 칸을 가리킨다(여기가 바뀌는 순간).
     await SecureStore.setItemAsync(key + POINTER_SUFFIX, `${slot}:${chunks.length}`);
-    // 3) 예전 칸·예전 형식을 치운다. 실패해도 새 값은 이미 읽히므로 저장은 성공으로 본다.
+    // 3) 예전 형식부터 읽을 수 없게 치우고, 예전 칸을 지운다. 실패해도 새 값은 이미 읽히므로 저장은 성공으로 본다.
     try {
-      if (current) await removeSlot(key, current);
-      else await removeLegacy(key);
+      await removeLegacy(key);
+      if (current && current.slot !== slot) await deleteRun(i => slotChunkKey(key, current.slot, i), 0);
     } catch {
-      // 남은 조각은 다음 저장 때 같은 칸을 덮어쓰거나 치운다.
+      // 남은 조각은 다음 저장·로그아웃 때 다시 찾아 지운다.
     }
   },
 
   async removeItem(key: string): Promise<void> {
-    const current = parsePointer(await SecureStore.getItemAsync(key + POINTER_SUFFIX));
-    // 가리키는 칸을 먼저 지워 그 순간부터 값이 없게 하고, 남은 조각을 치운다.
-    await SecureStore.deleteItemAsync(key + POINTER_SUFFIX);
-    if (current) await removeSlot(key, current);
+    // 예전 형식 → 가리키는 칸 → 두 칸의 조각 순서로 지운다. 어느 순간에 꺼져도 지운 세션이 되살아나지 않는다.
     await removeLegacy(key);
+    if (await SecureStore.getItemAsync(key + POINTER_SUFFIX) != null) await SecureStore.deleteItemAsync(key + POINTER_SUFFIX);
+    await deleteRun(i => slotChunkKey(key, 'a', i), 0);
+    await deleteRun(i => slotChunkKey(key, 'b', i), 0);
   },
 };
