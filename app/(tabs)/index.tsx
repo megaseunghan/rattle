@@ -60,7 +60,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
   const { store, user, storeRole, canManageStore, devPreviewEmployeeId, canReadFinancials, access } = useAuth();
   const { innerGestureActive } = useTabPager();
   const { refetch: refetchNotifications } = useNotifications();
-  const { employees, loading: employeesLoading, error: employeesError, denied: employeesDenied, refetch: refetchEmp } = useEmployees();
+  const { employees, refetch: refetchEmp } = useEmployees();
   const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
 
   const today = new Date();
@@ -121,9 +121,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         <HomeAlertStack active={active} refreshKey={refreshKey} todaySales={todaySales} financial={canManageStore}
           expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={fillAlertCards(fillPrompt)} onLayout={fold.onAlertLayout} />
         {!!myEmployeeId && <HomeAttendanceCard employeeId={myEmployeeId} employee={myEmployee} active={active} refreshKey={refreshKey} />}
-        <HomeWeekSchedule active={active} refreshKey={refreshKey} employees={employees}
-          employeesState={employeesLoading ? 'loading' : employeesError && !employeesDenied && !employees.length ? 'error' : 'ready'}
-          onRetryEmployees={() => { void refetchEmp(true); }} />
+        <HomeWeekSchedule active={active} refreshKey={refreshKey} />
         <DailyOperationsHome active={active} refreshKey={refreshKey} isAdmin={canManageStore}
           canUseFinancialTabs={canReadFinancials && storeRoleAllowsFinancialTabs(canManageStore, storeRole)} />
         {canReadFinancials && <HomeProfitSection key={`${store?.id}-${user?.id}-${canManageStore}`} active={active} refreshKey={refreshKey}

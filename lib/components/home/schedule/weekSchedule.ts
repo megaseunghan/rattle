@@ -1,8 +1,8 @@
 /**
- * S04 홈 근무표의 순수 계산. 고정 근무(요일별 employee_schedules)를 이번 주 날짜에 놓는다.
+ * S04 홈 근무표의 순수 계산. 동료 고정 근무(get_store_crew_schedule: 재직 중·근무하는 요일만)를 이번 주 날짜에 놓는다.
  * 저장된 근무만 쓰고, 시간이 없는 근무는 막대를 지어내지 않고 뺀다.
  */
-import type { Employee, EmployeeSchedule } from '../../../../types';
+import type { CrewSchedule } from '../../../../types';
 import { UNKNOWN_SHIFT_TEXT } from '../../../utils/overnightShift';
 
 export type CrewType = 'staff' | 'part';
@@ -49,30 +49,27 @@ export function toMinutes(time: string | null | undefined): number | null {
 
 const hhmm = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
-/** 그 요일 근무자. 재직 중인 직원만, 출근 순. 자정을 넘기는 근무는 다음 날 시각까지 이어 그린다. */
-export function crewForDay(schedules: readonly EmployeeSchedule[], employees: readonly Employee[], dow: number): CrewRow[] {
-  const byId = new Map(employees.filter(employee => employee.is_active).map(employee => [employee.id, employee]));
+/** 그 요일 근무자(서버가 재직 중·근무하는 요일만 준다), 출근 순. 자정을 넘기는 근무는 다음 날 시각까지 이어 그린다. */
+export function crewForDay(schedules: readonly CrewSchedule[], dow: number): CrewRow[] {
   const rows: CrewRow[] = [];
   for (const schedule of schedules) {
-    const employee = byId.get(schedule.employee_id);
     const start = toMinutes(schedule.start_time), rawEnd = toMinutes(schedule.end_time);
-    if (!employee || !schedule.is_working || schedule.day_of_week !== dow || start == null || rawEnd == null) continue;
+    if (schedule.day_of_week !== dow || start == null || rawEnd == null) continue;
+    const person = { employeeId: schedule.employee_id, name: schedule.employee_name, type: schedule.employment_type === 'part_time' ? 'part' as const : 'staff' as const };
     // 시작 = 끝은 길이를 알 수 없는 예전 입력이다. 막대를 지어내지 않고 '시간 확인 필요'로 남긴다.
     if (rawEnd === start) {
-      rows.push({ employeeId: employee.id, name: employee.name, type: employee.employment_type === 'part_time' ? 'part' : 'staff',
-        start, end: start, label: UNKNOWN_SHIFT_TEXT, unknown: true });
+      rows.push({ ...person, start, end: start, label: UNKNOWN_SHIFT_TEXT, unknown: true });
       continue;
     }
     const end = rawEnd < start ? rawEnd + DAY : rawEnd;
-    rows.push({ employeeId: employee.id, name: employee.name, type: employee.employment_type === 'part_time' ? 'part' : 'staff',
-      start, end, label: `${hhmm(start)}–${hhmm(end)}` });
+    rows.push({ ...person, start, end, label: `${hhmm(start)}–${hhmm(end)}` });
   }
   return rows.sort((a, b) => a.start - b.start || a.end - b.end || a.name.localeCompare(b.name));
 }
 
 /** 오늘 새벽, 어제 시작한 익일 근무가 아직 끝나지 않았으면 오늘 근무자로도 보인다. 끝나면 오늘 목록에서 빠진다. */
-export function carryoverForToday(schedules: readonly EmployeeSchedule[], employees: readonly Employee[], todayDow: number, nowMinutes: number): CrewRow[] {
-  return crewForDay(schedules, employees, (todayDow + 6) % 7)
+export function carryoverForToday(schedules: readonly CrewSchedule[], todayDow: number, nowMinutes: number): CrewRow[] {
+  return crewForDay(schedules, (todayDow + 6) % 7)
     .filter(row => row.end > DAY && nowMinutes < row.end - DAY)
     .map(row => ({ ...row, carry: true, label: `어제 ${row.label}` }));
 }

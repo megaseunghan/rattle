@@ -1,13 +1,13 @@
 /**
  * S04 홈 근무표(2026-11-27 확정 시안): 이번 주 요일 줄 + 사람별 시간 막대(HH:MM–HH:MM), 직원/파트타이머 탭.
  * 요일 글자는 모두 검은색이고 고른 날만 파란 바탕이다. 저장된 고정 근무만 그린다.
+ * 직원·파트타이머도 동료 근무를 본다(2026-12-01). 이름·구분은 근무표 응답에 같이 온다(직원 목록은 본인만 올 수 있음).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../../constants/colors';
 import { Fonts } from '../../../../constants/fonts';
 import { CardStyle, Type } from '../../../../constants/designTokens';
-import type { Employee } from '../../../../types';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useHomeWeekSchedule } from '../../../hooks/useHomeWeekSchedule';
 import { getErrorMessage } from '../../../utils/error';
@@ -39,13 +39,9 @@ function useKstNow(active: boolean) {
 export interface HomeWeekScheduleProps {
   active: boolean;
   refreshKey: number;
-  employees: readonly Employee[];
-  /** 직원 목록을 아직 못 받았거나 못 받았으면 근무를 '없음'으로 보이지 않는다. */
-  employeesState?: 'loading' | 'error' | 'ready';
-  onRetryEmployees?: () => void;
 }
 
-export function HomeWeekSchedule({ active, refreshKey, employees, employeesState = 'ready', onRetryEmployees }: HomeWeekScheduleProps) {
+export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) {
   const { store, user } = useAuth();
   const query = useHomeWeekSchedule(active, refreshKey);
   const now = useKstNow(active);
@@ -56,14 +52,14 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
   useEffect(() => { setSelected(now.date); setType('staff'); setExpanded(false); }, [now.date, store?.id, user?.id]);
   const day = days.find(item => item.date === selected) ?? days.find(item => item.kind === 'today')!;
   const schedules = query.data ?? [];
-  const range = useMemo(() => axisRange(days.flatMap(item => crewForDay(schedules, employees, item.dow))), [days, schedules, employees]);
+  const range = useMemo(() => axisRange(days.flatMap(item => crewForDay(schedules, item.dow))), [days, schedules]);
   const isToday = day.kind === 'today';
   const isYesterday = day.date === previousDate(now.date);
   const crew = useMemo(() => [
-    ...(isToday ? carryoverForToday(schedules, employees, day.dow, now.minutes) : []),
-    ...crewForDay(schedules, employees, day.dow),
-  ], [schedules, employees, day.dow, isToday, now.minutes]);
-  const ready = !!query.data && employeesState === 'ready';
+    ...(isToday ? carryoverForToday(schedules, day.dow, now.minutes) : []),
+    ...crewForDay(schedules, day.dow),
+  ], [schedules, day.dow, isToday, now.minutes]);
+  const ready = !!query.data;
   // 매일 익일 근무인 사람은 새벽에 어제·오늘 두 줄이 보이지만 인원은 한 번만 센다.
   const headcount = (crewType: CrewType) => new Set(crew.filter(row => row.type === crewType).map(row => row.employeeId)).size;
   const counts = ready ? { staff: headcount('staff'), part: headcount('part') } : null;
@@ -78,7 +74,6 @@ export function HomeWeekSchedule({ active, refreshKey, employees, employeesState
     <View style={styles.card}>
       <WeekStrip days={days} selected={day.date} onSelect={date => { setSelected(date); setExpanded(false); }} />
       {query.isError && !query.data ? <ErrorMessage message={getErrorMessage(query.error, '근무표를 불러오지 못했어요.')} onRetry={() => { void query.refetch(); }} />
-        : employeesState === 'error' ? <ErrorMessage message="근무표를 불러오지 못했어요." onRetry={onRetryEmployees} />
         : <>
           <Axis range={range} />
           {!ready ? <CrewSkeleton /> : list.length ? <View accessibilityRole="list">
