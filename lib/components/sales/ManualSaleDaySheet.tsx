@@ -57,6 +57,11 @@ function sameSale(a: ManualSale | null, b: ManualSale | null): boolean {
     && Number(a.discount_amount) === Number(b.discount_amount) && (a.memo ?? '') === (b.memo ?? '');
 }
 
+/** 다시 받은 행이 지금 쓴 값과 같은지(결과를 모르는 저장이 실제로 반영된 경우). */
+function matchesDraft(draft: Draft, row: ManualSale | null): boolean {
+  return !!row && !isDirty(draft, row);
+}
+
 function isDirty(draft: Draft, row: ManualSale | null): boolean {
   const base = draftFrom(row);
   return toNumber(draft.card) !== toNumber(base.card) || toNumber(draft.cash) !== toNumber(base.cash)
@@ -106,6 +111,7 @@ function SaleEditor({ storeId, date, today, row: latest, saving, deleting, delet
   const [row, setRow] = useState<ManualSale | null>(() => latest);
   const [draft, setDraft] = useState<Draft>(() => draftFrom(latest));
   const [error, setError] = useState<string | null>(null);
+  const [confirmedSaved, setConfirmedSaved] = useState(false);
   const card = toNumber(draft.card);
   const cash = toNumber(draft.cash);
   const discount = toNumber(draft.discount);
@@ -116,8 +122,13 @@ function SaleEditor({ storeId, date, today, row: latest, saving, deleting, delet
   const changed = !sameSale(row, latest);
   const blocked = busy || !!invalid || (!!row && !dirty) || changed;
   useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  // 저장 응답을 못 받았는데 다시 받은 값이 지금 쓴 값과 같으면 저장된 것으로 본다('다른 곳에서 바뀜'으로 오해하지 않게).
+  useEffect(() => {
+    if (!changed || busy || !error || !matchesDraft(draft, latest)) return;
+    setRow(latest); setError(null); setConfirmedSaved(true);
+  }, [changed, busy, error, draft, latest]);
   useConfirmLeave(dirty || busy, { blockLeave: busy });
-  const update = (key: keyof Draft) => (value: string) => { setDraft(previous => ({ ...previous, [key]: value })); setError(null); };
+  const update = (key: keyof Draft) => (value: string) => { setDraft(previous => ({ ...previous, [key]: value })); setError(null); setConfirmedSaved(false); };
 
   async function submit() {
     if (blocked) return;
@@ -156,10 +167,11 @@ function SaleEditor({ storeId, date, today, row: latest, saving, deleting, delet
     </View>
     <Text style={s.hint}>카드·현금은 할인하고 받은 금액으로 적어요. 할인이 없으면 비워 두세요.</Text>
     {!changed && !error && dirty && invalid ? <Text style={s.error}>{invalid}</Text> : null}
+    {confirmedSaved && !dirty ? <Text style={s.saved} accessibilityLiveRegion="polite">이 값으로 저장돼 있어요.</Text> : null}
     {changed ? <View style={s.changed} accessibilityLiveRegion="polite">
       <Text style={s.changedText}>{latest
-        ? `다른 곳에서 이 날 매출이 바뀌었어요(합계 ${formatWon(manualSaleTotal(latest))}). 바뀐 값을 불러온 뒤 고쳐 주세요.`
-        : '다른 곳에서 이 날 매출이 지워졌어요. 불러온 뒤 다시 입력해 주세요.'}</Text>
+        ? `이 날 매출이 처음 연 값과 달라졌어요. 지금 저장된 값은 카드 ${formatWon(Number(latest.card_amount))} · 현금 ${formatWon(Number(latest.cash_amount))}${Number(latest.discount_amount) > 0 ? ` · 할인 ${formatWon(Number(latest.discount_amount))}` : ''}이에요. 불러온 뒤 고쳐 주세요.`
+        : '이 날 매출이 지워져 있어요. 불러온 뒤 다시 입력해 주세요.'}</Text>
       <Pressable onPress={loadLatest} disabled={busy} accessibilityRole="button" style={s.textButton}>
         <Text style={s.link}>바뀐 값 불러오기</Text>
       </Pressable>
@@ -196,6 +208,7 @@ const s = StyleSheet.create({
   muted: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 20, color: Colors.gray500 },
   emptyTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: 17, color: Colors.gray700, marginTop: 6, marginBottom: 4 },
   error: { fontFamily: Fonts.wantedMedium, fontSize: 13, lineHeight: 20, color: Colors.negative, marginTop: 10 },
+  saved: { fontFamily: Fonts.wantedMedium, fontSize: 13, lineHeight: 20, color: Colors.positive, marginTop: 10 },
   changed: { marginTop: 10, borderRadius: 12, backgroundColor: Colors.gray50, paddingHorizontal: 12, paddingTop: 10 },
   changedText: { fontFamily: Fonts.wantedMedium, fontSize: 13, lineHeight: 20, color: Colors.gray700 },
   textButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },

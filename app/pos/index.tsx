@@ -245,8 +245,8 @@ export function PosScreen({ active = true }: { active?: boolean }) {
             </View>
           : status === 'connected'
             ? <PosSalesView month={month} today={today} tab={tab} sort={sort} onToggleSort={() => setSort(v => (v === 'new' ? 'old' : 'new'))}
-                summaries={summaries} loading={loadingSummaries || posAnswered !== `${connectionIdentity}|${month}`} syncing={autoSyncing || syncing}
-                failed={!!(summariesError || syncError)} lastSyncAt={lastSyncAt ?? null} onSync={() => { void handleManualSync(); }} />
+                summaries={summaries} loading={!statusError && (loadingSummaries || posAnswered !== `${connectionIdentity}|${month}`)} syncing={autoSyncing || syncing}
+                failed={!!(summariesError || syncError || statusError)} lastSyncAt={lastSyncAt ?? null} onSync={() => { void handleManualSync(); }} />
             : <ManualSalesView storeId={store?.id ?? ''} month={month} today={today} firstDate={firstDate} tab={tab} sort={sort}
                 onToggleSort={() => setSort(v => (v === 'new' ? 'old' : 'new'))} canEdit={canEditSales}
                 current={manual} previous={previousManual} onToast={toast.show} />}

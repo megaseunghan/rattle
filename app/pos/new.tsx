@@ -43,7 +43,8 @@ function fmtWon(n: number): string {
  * 딥링크로 들어와도 입력 권한(사장·점장·정규직)이 없으면 매출 화면으로 돌려보낸다.
  */
 export default function ManualSaleNewScreen() {
-  const { canManageStore, storeRole } = useAuth();
+  const { canManageStore, storeRole, permissionsReady } = useAuth();
+  if (!permissionsReady) return null;
   if (!canManageStore && storeRole !== 'employee') return <Redirect href="/pos" />;
   return <ManualSaleNewForm />;
 }

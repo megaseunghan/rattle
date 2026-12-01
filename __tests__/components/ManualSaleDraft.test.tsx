@@ -7,7 +7,7 @@ let mockPreview='self';
 let mockCanManage=true;
 let mockRole:string|null='owner';
 let mockDateChange: (_: unknown,date: Date) => void;
-jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({store:mockStore,devPreviewMode:mockPreview,canManageStore:mockCanManage,storeRole:mockRole})}));
+jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({store:mockStore,devPreviewMode:mockPreview,canManageStore:mockCanManage,storeRole:mockRole,permissionsReady:true})}));
 jest.mock('../../lib/services/manualSales',()=>({getManualSaleByDate:(...args:unknown[])=>mockRead(...args),saveManualSale:(...args:unknown[])=>mockSave(...args)}));
 jest.mock('expo-router',()=>({router:{back:jest.fn()},Redirect:({href}:{href:string})=>{const {Text}=require('react-native');return <Text>{`이동:${href}`}</Text>;}}));
 jest.mock('../../lib/hooks/useConfirmLeave',()=>({useConfirmLeave:()=>mockBypass}));

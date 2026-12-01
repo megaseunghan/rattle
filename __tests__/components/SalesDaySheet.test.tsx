@@ -132,7 +132,7 @@ describe('매출 하루 시트', () => {
     fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
     fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '2200');
     rerender(data({ sales: [row('2026-11-05', 2500, 1000, 500)] }));
-    expect(screen.getByText('다른 곳에서 이 날 매출이 바뀌었어요(합계 3,500원). 바뀐 값을 불러온 뒤 고쳐 주세요.')).toBeTruthy();
+    expect(screen.getByText('이 날 매출이 처음 연 값과 달라졌어요. 지금 저장된 값은 카드 2,500원 · 현금 1,000원 · 할인 500원이에요. 불러온 뒤 고쳐 주세요.')).toBeTruthy();
     expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
     expect(screen.getByRole('button', { name: '이 날 매출 삭제하기' })).toBeDisabled();
     expect(screen.getByLabelText('카드 금액, 원').props.value).toBe('2,200');
@@ -149,8 +149,21 @@ describe('매출 하루 시트', () => {
     fireEvent.press(screen.getByRole('button', { name: '11월 6일 매출 비어 있음' }));
     fireEvent.changeText(screen.getByLabelText('현금 금액, 원'), '5000');
     rerender(data({ sales: [row('2026-11-05', 2000, 1000, 500), row('2026-11-06', 0, 7000)] }));
-    expect(screen.getByText(/다른 곳에서 이 날 매출이 바뀌었어요/)).toBeTruthy();
+    expect(screen.getByText(/이 날 매출이 처음 연 값과 달라졌어요/)).toBeTruthy();
     expect(screen.getByRole('button', { name: '매출 입력하기' })).toBeDisabled();
+  });
+
+  it('저장 응답을 못 받았지만 다시 받은 값이 쓴 값과 같으면 저장된 것으로 알린다', async () => {
+    mockSave.mockRejectedValue(new Error('network'));
+    const { current, rerender } = renderView({ canEdit: true });
+    fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
+    fireEvent.changeText(screen.getByLabelText('카드 금액, 원'), '2200');
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '저장하기' })); });
+    expect(current.refetch).toHaveBeenCalled();
+    rerender(data({ sales: [row('2026-11-05', 2200, 1000, 500)] }));
+    expect(screen.queryByText(/처음 연 값과 달라졌어요/)).toBeNull();
+    expect(screen.getByText('이 값으로 저장돼 있어요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '저장하기' })).toBeDisabled();
   });
 
   it('카드·현금을 모두 지우면 왜 저장이 안 되는지 보인다', () => {
