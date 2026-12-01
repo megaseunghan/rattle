@@ -1,0 +1,88 @@
+/**
+ * 직원 '내 근무' 월 달력(시안 WORK A안). 칸마다 출근·퇴근 두 줄, 빠짐, 근무 중, 확인 대기 점,
+ * 남은 근무일은 점선 칸 + 근무표 시각, 근무표에 있는데 기록이 없는 지난날은 '기록 없음'.
+ */
+import { addDays, daysInMonth, kstDateOf, kstTime, weekdayOf } from './dates';
+import { DayRecord, recordKey } from './records';
+import { PlannedShift, plannedShiftFor, ScheduleContext, ScheduleLike } from './schedule';
+
+export type CellKind = 'record' | 'planned' | 'noRecord' | 'empty';
+
+export interface MonthCell {
+  date: string;
+  day: number;
+  isToday: boolean;
+  kind: CellKind;
+  /** record: 출근 시각 또는 '빠짐' */
+  inText?: string;
+  /** record: 퇴근 시각, '빠짐', '근무 중' */
+  outText?: string;
+  working?: boolean;
+  /** 퇴근이 다음 날(익일) */
+  overnight?: boolean;
+  planned: PlannedShift | null;
+  /** 확인 대기 중인 정정 요청이 있다 */
+  pending: boolean;
+}
+
+export const MISSING_TEXT = '빠짐';
+export const WORKING_TEXT = '근무 중';
+export const NO_RECORD_TEXT = '기록 없음';
+
+export interface PendingLike {
+  status: string;
+  action: string;
+  requested_time: string | null;
+  original_snapshot: { work_date: string } | null;
+}
+
+/** 확인 대기 정정 요청이 걸린 출근 날짜. 바꾸기·지우기는 원래 기록 날짜, 추가는 요청 시각의 날짜 */
+export function pendingDates(requests: readonly PendingLike[]): Set<string> {
+  const dates = new Set<string>();
+  for (const request of requests) {
+    if (request.status !== 'pending') continue;
+    const date = request.original_snapshot?.work_date ?? (request.requested_time ? kstDateOf(request.requested_time) : null);
+    if (date) dates.add(date);
+  }
+  return dates;
+}
+
+export interface MonthInput {
+  month: string; // 'YYYY-MM'
+  employeeId: string;
+  records: ReadonlyMap<string, DayRecord>;
+  schedules: readonly ScheduleLike[] | undefined;
+  context: ScheduleContext;
+  pending: ReadonlySet<string>;
+}
+
+export function monthCell(date: string, input: Omit<MonthInput, 'month'>): MonthCell {
+  const { today } = input.context;
+  const record = input.records.get(recordKey(input.employeeId, date));
+  const planned = plannedShiftFor(input.schedules, date, input.context);
+  const base = { date, day: Number(date.slice(8)), isToday: date === today, planned, pending: input.pending.has(date) };
+  if (record && (record.clockIn || record.clockOut)) {
+    const outText = record.clockOut && !record.working ? kstTime(record.clockOut.punched_at) : record.working ? WORKING_TEXT : MISSING_TEXT;
+    return {
+      ...base, kind: 'record', working: record.working,
+      inText: record.clockIn ? kstTime(record.clockIn.punched_at) : MISSING_TEXT,
+      outText, overnight: record.overnight && !record.working,
+    };
+  }
+  if (planned && date >= today) return { ...base, kind: 'planned' };
+  if (planned && date < today) return { ...base, kind: 'noRecord' };
+  return { ...base, kind: 'empty' };
+}
+
+/** 월요일 시작 주 단위 칸. 달 밖 자리는 null */
+export function monthGrid(input: MonthInput): (MonthCell | null)[][] {
+  const first = `${input.month}-01`;
+  const lead = (weekdayOf(first) + 6) % 7;
+  const total = daysInMonth(input.month);
+  const cells: (MonthCell | null)[] = [
+    ...Array.from({ length: lead }, () => null),
+    ...Array.from({ length: total }, (_, index) => monthCell(addDays(first, index), input)),
+  ];
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, week) => cells.slice(week * 7, week * 7 + 7));
+}
