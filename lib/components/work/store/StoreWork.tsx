@@ -71,10 +71,12 @@ export function StoreWork({ active }: { active: boolean }) {
   const to = tab === 'week' ? addDays(monday, 6) : today;
   const employees = useEmployees(false, active);
   const work = useStoreWork(active, from, to, today);
-  const review = useCorrectionReview();
   const [sheet, setSheet] = useState(false);
   const [personDay, setPersonDay] = useState<PersonDay | null>(null);
   const { refetch: refetchCorrections } = work.corrections;
+  const { refetch: refetchPunches } = work.punches;
+  const refreshAfterReview = useCallback(() => Promise.all([refetchCorrections(), refetchPunches()]), [refetchCorrections, refetchPunches]);
+  const review = useCorrectionReview(refreshAfterReview);
   useFocusEffect(useCallback(() => { if (active) void refetchCorrections(); }, [active, refetchCorrections]));
 
   const people = useMemo(() => toPeople(employees.employees, work.schedules.data ?? [], access.manager_employee_id), [employees.employees, work.schedules.data, access.manager_employee_id]);
@@ -85,7 +87,7 @@ export function StoreWork({ active }: { active: boolean }) {
   const pending = useMemo(() => (work.corrections.data ?? []).filter(row => isOwner || row.employee_id !== access.employee_id), [work.corrections.data, isOwner, access.employee_id]);
   const pendingNames = useMemo(() => [...new Set(pending.map(row => row.employee?.name ?? '').filter(Boolean))], [pending]);
 
-  const loading = employees.loading || work.schedules.isPending || work.punches.isPending;
+  const loading = employees.loading || work.schedules.isPending || work.punches.isPending || work.punches.isPlaceholderData;
   const failed = !!employees.error || work.schedules.isError || (work.punches.isError && !work.punches.data);
   const retry = () => { void employees.refetch(true); void work.schedules.refetch(); void work.punches.refetch(); };
   const isManagerWithRecord = storeRole === 'manager' && !!access.employee_id;

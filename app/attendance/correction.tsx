@@ -32,7 +32,8 @@ export default function AttendanceCorrectionScreen() {
   const [value, setValue] = useState(new Date()); const [reason, setReason] = useState(''); const [error, setError] = useState('');
   const [picker, setPicker] = useState<'date' | 'time' | null>(null);
   const reminder = useAttendanceCorrectionTarget(employee?.id, punchId);
-  const target = punchId ? reminder.row : targetKind === 'clock_in' ? record.start : record.end;
+  // 추가 요청은 기존 기록을 고치지 않으므로 오늘 기록을 대상으로 잡지 않는다(잡으면 시각·종류를 덮어쓴다).
+  const target = punchId ? reminder.row : addAt ? null : targetKind === 'clock_in' ? record.start : record.end;
   const locked = ['saving', 'unknown', 'saved'].includes(requests.outcome);
   useConfirmLeave(!!reason.trim() && requests.outcome !== 'saved' || requests.outcome === 'saving', { blockLeave: requests.outcome === 'saving' });
   useEffect(() => { setReason(''); setError(''); setTargetKind('clock_in'); setKind(addAt ? addKind : 'clock_in'); setValue(addAt ? new Date(addAt) : new Date()); }, [store?.id, user?.id, employee?.id, devPreviewMode, addAt, addKind]);

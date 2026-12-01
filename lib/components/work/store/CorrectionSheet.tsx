@@ -54,7 +54,7 @@ const OUTCOME_TEXT: Partial<Record<ReviewOutcome, string>> = {
   saving: '처리하고 있어요',
   approved: '승인했어요. 기록이 바뀌었어요',
   rejected: '반려했어요',
-  unknown: '처리됐는지 확인하고 있어요. 목록을 다시 확인해 주세요',
+  unknown: '처리됐는지 확인하지 못했어요. 시트를 닫았다가 다시 열어 확인해 주세요',
   failed: '처리하지 못했어요. 잠시 후 다시 시도해 주세요',
   forbidden: '점장 본인 요청은 사장님만 확인할 수 있어요',
 };
@@ -83,6 +83,8 @@ export function CorrectionSheet({ visible, rows, managerEmployeeId, isOwner, out
       const isRejecting = rejecting === row.id;
       const ownManager = isOwner && !!managerEmployeeId && row.employee_id === managerEmployeeId;
       const message = outcome.id === row.id ? OUTCOME_TEXT[outcome.outcome] : undefined;
+      // 처리했거나 결과를 모르는 요청은 목록을 새로 받을 때까지(시트를 다시 열 때까지) 다시 누르지 못하게 한다.
+      const locked = busy || (outcome.id === row.id && ['approved', 'rejected', 'unknown'].includes(outcome.outcome));
       return <View key={row.id} style={[s.item, index > 0 && s.itemBorder]}>
         <View style={s.itemHead}>
           <Text style={s.name}>{row.employee?.name ?? '이름 없는 직원'}</Text>
@@ -92,18 +94,18 @@ export function CorrectionSheet({ visible, rows, managerEmployeeId, isOwner, out
         <Text style={s.reason}>“{row.reason}”{ownManager ? ' · 점장 본인 요청이라 사장님만 확인해요' : ''}</Text>
         {isRejecting ? <>
           <Text style={s.label}>반려 사유</Text>
-          <TextInput accessibilityLabel="반려 사유" value={note} onChangeText={setNote} multiline maxLength={REJECT_NOTE_MAX} editable={!busy}
+          <TextInput accessibilityLabel="반려 사유" value={note} onChangeText={setNote} multiline maxLength={REJECT_NOTE_MAX} editable={!locked}
             placeholder="예: 근무표와 달라요. 직접 말씀해 주세요" placeholderTextColor={Colors.gray400} style={s.input} />
           <View style={s.buttons}>
             <Pressable accessibilityRole="button" onPress={() => { setRejecting(null); setNote(''); }} style={[s.button, s.secondary]}><Text style={s.secondaryText}>그만두기</Text></Pressable>
-            <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy || !note.trim() }} disabled={busy || !note.trim()}
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: locked || !note.trim() }} disabled={locked || !note.trim()}
               onPress={() => { onReview(row.id, false, note); }} style={[s.button, note.trim() ? s.primary : s.disabled]}>
               <Text style={note.trim() ? s.primaryText : s.disabledText}>반려하기</Text>
             </Pressable>
           </View>
         </> : <View style={s.buttons}>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => { setRejecting(row.id); setNote(''); }} style={[s.button, s.secondary]}><Text style={s.secondaryText}>반려</Text></Pressable>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => onReview(row.id, true, '')} style={[s.button, s.primary]}><Text style={s.primaryText}>승인</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={locked} onPress={() => { setRejecting(row.id); setNote(''); }} style={[s.button, s.secondary]}><Text style={s.secondaryText}>반려</Text></Pressable>
+          <Pressable accessibilityRole="button" disabled={locked} onPress={() => onReview(row.id, true, '')} style={[s.button, s.primary]}><Text style={s.primaryText}>승인</Text></Pressable>
         </View>}
         {!!message && <Text accessibilityLiveRegion="polite" style={s.result}>{message}</Text>}
       </View>;

@@ -32,16 +32,43 @@ export const NO_RECORD_TEXT = '기록 없음';
 export interface PendingLike {
   status: string;
   action: string;
+  kind?: string | null;
   requested_time: string | null;
   original_snapshot: { work_date: string } | null;
 }
 
-/** 확인 대기 정정 요청이 걸린 출근 날짜. 바꾸기·지우기는 원래 기록 날짜, 추가는 요청 시각의 날짜 */
-export function pendingDates(requests: readonly PendingLike[]): Set<string> {
+export interface RequestDateInput {
+  employeeId: string;
+  records: ReadonlyMap<string, DayRecord>;
+  schedules: readonly ScheduleLike[] | undefined;
+  context: ScheduleContext;
+}
+
+/**
+ * 정정 요청이 걸린 근무일. 바꾸기·지우기는 원래 기록의 근무일.
+ * 추가는 요청 시각의 날짜인데, 익일 퇴근 추가(전날 출근이 열려 있거나 전날 근무표가 자정을 넘김)는 전날 근무일로 본다.
+ */
+export function requestWorkDate(request: PendingLike, input: RequestDateInput): string | null {
+  if (request.original_snapshot?.work_date) return request.original_snapshot.work_date;
+  if (!request.requested_time) return null;
+  const date = kstDateOf(request.requested_time);
+  if (request.action !== 'add' || request.kind !== 'clock_out') return date;
+  const at = Date.parse(request.requested_time);
+  const current = input.records.get(recordKey(input.employeeId, date));
+  if (current?.clockIn && Date.parse(current.clockIn.punched_at) <= at) return date;
+  const previousDate = addDays(date, -1);
+  const previous = input.records.get(recordKey(input.employeeId, previousDate));
+  if (previous?.clockIn && !previous.clockOut) return previousDate;
+  if (plannedShiftFor(input.schedules, previousDate, input.context)?.overnight) return previousDate;
+  return date;
+}
+
+/** 확인 대기 정정 요청이 걸린 근무일 모음 */
+export function pendingDates(requests: readonly PendingLike[], input: RequestDateInput): Set<string> {
   const dates = new Set<string>();
   for (const request of requests) {
     if (request.status !== 'pending') continue;
-    const date = request.original_snapshot?.work_date ?? (request.requested_time ? kstDateOf(request.requested_time) : null);
+    const date = requestWorkDate(request, input);
     if (date) dates.add(date);
   }
   return dates;

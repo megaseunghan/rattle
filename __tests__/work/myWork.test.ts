@@ -1,5 +1,5 @@
 import { groupRecords, recordKey, type PunchLike } from '../../lib/work/records';
-import { monthGrid, monthCell, pendingDates, MISSING_TEXT, WORKING_TEXT } from '../../lib/work/monthCalendar';
+import { monthGrid, monthCell, pendingDates, requestWorkDate, MISSING_TEXT, WORKING_TEXT } from '../../lib/work/monthCalendar';
 import { plannedShiftFor, plannedText, type ScheduleLike } from '../../lib/work/schedule';
 import { dayGross, durationText, estimatePartTime, estimateRegular } from '../../lib/work/payEstimate';
 import { buildBoard, hoursDecimal, todayCrew, type Person } from '../../lib/work/storeBoard';
@@ -119,11 +119,33 @@ describe('월 달력 칸', () => {
     expect(grid.flat().filter(Boolean)).toHaveLength(30);
   });
   it('확인 대기 날짜: 바꾸기는 원래 기록 날짜, 추가는 요청 시각 날짜', () => {
+    const input = { employeeId: 'a', records: new Map(), schedules: undefined, context: { today: TODAY } };
     expect([...pendingDates([
       { status: 'pending', action: 'change', requested_time: kst('2026-11-22', '01:00'), original_snapshot: { work_date: '2026-11-21' } },
-      { status: 'pending', action: 'add', requested_time: kst('2026-11-24', '16:58'), original_snapshot: null },
+      { status: 'pending', action: 'add', kind: 'clock_in', requested_time: kst('2026-11-24', '16:58'), original_snapshot: null },
       { status: 'approved', action: 'add', requested_time: kst('2026-11-02', '16:58'), original_snapshot: null },
-    ])].sort()).toEqual(['2026-11-21', '2026-11-24']);
+    ], input)].sort()).toEqual(['2026-11-21', '2026-11-24']);
+  });
+  it('익일 퇴근 추가 요청은 전날 근무일에 붙는다', () => {
+    const open = groupRecords([punch('a', 'clock_in', '2026-11-24', kst('2026-11-24', '22:00'))], NOW);
+    const add = { status: 'pending', action: 'add', kind: 'clock_out', requested_time: kst('2026-11-25', '02:00'), original_snapshot: null };
+    // 전날 출근이 열려 있으면 전날
+    expect(requestWorkDate(add, { employeeId: 'a', records: open, schedules: undefined, context: { today: TODAY } })).toBe('2026-11-24');
+    // 기록이 없어도 전날 근무표가 자정을 넘기면 전날
+    const night = week([2], '22:00', '02:00'); // 화요일 22:00–익일 02:00
+    expect(requestWorkDate(add, { employeeId: 'a', records: new Map(), schedules: night, context: { today: TODAY } })).toBe('2026-11-24');
+    // 그날 출근 뒤의 퇴근 추가는 그날
+    const sameDay = groupRecords([punch('a', 'clock_in', '2026-11-25', kst('2026-11-25', '01:00'))], NOW);
+    expect(requestWorkDate(add, { employeeId: 'a', records: sameDay, schedules: night, context: { today: TODAY } })).toBe('2026-11-25');
+  });
+});
+
+describe('오늘 근무 현황 · 퇴근 누락', () => {
+  it('출근만 있고 16시간이 지나면 출근 전이 아니라 퇴근 기록 없음', () => {
+    const people: Person[] = [{ employeeId: 'a', name: '가', joinedAt: null, roleLabel: '정규직', schedules: week([4], '00:00', '08:00') }];
+    const late = Date.parse(kst('2026-11-26', '17:00'));
+    const records = groupRecords([punch('a', 'clock_in', '2026-11-26', kst('2026-11-26', '00:30'))], late);
+    expect(todayCrew(people, '2026-11-26', 17 * 60, records)[0].status).toBe('noOut');
   });
 });
 

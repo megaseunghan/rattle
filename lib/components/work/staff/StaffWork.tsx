@@ -12,7 +12,7 @@ import { useMyWorkMonth, useNowTick, todayMonth } from '../../../hooks/useMyWork
 import { probationFactor } from '../../../services/payroll';
 import { kstDate, shiftMonth } from '../../../work/dates';
 import { groupRecords, recordKey } from '../../../work/records';
-import { monthGrid, MonthCell, pendingDates } from '../../../work/monthCalendar';
+import { monthGrid, MonthCell, pendingDates, requestWorkDate } from '../../../work/monthCalendar';
 import { estimatePartTime, estimateRegular, PayEstimate } from '../../../work/payEstimate';
 import type { Employee } from '../../../../types';
 import { TodayCard } from './TodayCard';
@@ -42,20 +42,21 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
   const corrections = useAttendanceCorrections(employee.id);
   const { refetch: refetchCorrections } = corrections;
   useFocusEffect(useCallback(() => { if (active) void refetchCorrections(); }, [active, refetchCorrections]));
-  useEffect(() => { if (active) void refetchCorrections(); }, [active, refetchCorrections]);
 
   const context = useMemo(() => ({ today, joinedAt: employee.joined_at }), [today, employee.joined_at]);
   const records = useMemo(() => groupRecords(punches.data ?? [], nowMs), [punches.data, nowMs]);
-  const pending = useMemo(() => pendingDates(corrections.rows), [corrections.rows]);
+  const dateInput = useMemo(() => ({ employeeId: employee.id, records, schedules: schedules.data, context }), [employee.id, records, schedules.data, context]);
+  const pending = useMemo(() => pendingDates(corrections.rows, dateInput), [corrections.rows, dateInput]);
+  const requestDate = useCallback((request: Parameters<typeof requestWorkDate>[0]) => requestWorkDate(request, dateInput), [dateInput]);
   const grid = useMemo(() => monthGrid({ month, employeeId: employee.id, records, schedules: schedules.data, context, pending }),
     [month, employee.id, records, schedules.data, context, pending]);
 
   // 급여 요약은 늘 이번 달 기준이다(달력을 넘겨도 바뀌지 않는다).
   const payDaily = month === currentMonth ? dailyWork : payMonth.dailyWork;
   const paySchedules = schedules;
-  const payUnavailable: 'error' | 'no_wage' | null = (isPartTime && payDaily.isError) || paySchedules.isError ? 'error'
+  const payUnavailable: 'error' | 'no_wage' | null = isPartTime && (payDaily.isError || paySchedules.isError) ? 'error'
     : employee.wage_history_missing ? 'no_wage' : null;
-  const payLoading = !payUnavailable && (paySchedules.isPending || (isPartTime && payDaily.isPending));
+  const payLoading = !payUnavailable && isPartTime && (paySchedules.isPending || payDaily.isPending);
   const estimate: PayEstimate | null = useMemo(() => {
     if (payUnavailable || payLoading) return null;
     if (isPartTime) {
@@ -81,7 +82,7 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
     <PayCard employee={employee} month={currentMonth} estimate={estimate} loading={payLoading} unavailable={payUnavailable}
       onRetry={() => { void payDaily.refetch(); void paySchedules.refetch(); }} />
     <DaySheet cell={selected} record={selectedRecord} today={today} nowMs={nowMs} isPartTime={isPartTime}
-      dailyWork={selectedDaily} dailyWorkError={dailyWork.isError} corrections={corrections.rows} isManager={isManager}
+      dailyWork={selectedDaily} dailyWorkError={dailyWork.isError} corrections={corrections.rows} requestDate={requestDate} isManager={isManager}
       previewing={previewing} cancelBusy={['saving', 'unknown'].includes(corrections.outcome)}
       onCancel={id => { void corrections.cancel(id); }} onClose={() => setSelected(null)} />
   </View>;

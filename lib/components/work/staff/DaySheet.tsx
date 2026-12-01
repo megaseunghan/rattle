@@ -28,6 +28,8 @@ export interface DaySheetProps {
   dailyWork: DailyWorkRecord | null;
   dailyWorkError: boolean;
   corrections: readonly AttendanceCorrectionWithHistory[];
+  /** 정정 요청이 걸린 근무일(익일 퇴근 추가는 전날) */
+  requestDate: (request: AttendanceCorrectionWithHistory) => string | null;
   isManager: boolean;
   previewing: boolean;
   cancelBusy: boolean;
@@ -44,9 +46,9 @@ function defaultAddAt(cell: MonthCell, kind: Kind, nowMs: number): string {
   return new Date(Math.min(at, nowMs)).toISOString();
 }
 
-function pendingFor(corrections: readonly AttendanceCorrectionWithHistory[], date: string, kind: Kind, punchId: string | undefined) {
+function pendingFor(corrections: readonly AttendanceCorrectionWithHistory[], date: string, kind: Kind, punchId: string | undefined, dateOf: DaySheetProps['requestDate']) {
   return corrections.find(row => row.status === 'pending' && (punchId ? row.target_punch_id === punchId
-    : row.action === 'add' && row.kind === kind && !!row.requested_time && (row.original_snapshot?.work_date ?? kstDateOf(row.requested_time)) === date));
+    : row.action === 'add' && row.kind === kind && dateOf(row) === date));
 }
 
 export function DaySheet(props: DaySheetProps) {
@@ -66,7 +68,7 @@ export function DaySheet(props: DaySheetProps) {
     if (!cell) return null;
     const punch = kind === 'clock_in' ? record?.clockIn : record?.clockOut;
     const working = kind === 'clock_out' && !!record?.working;
-    const pending = pendingFor(props.corrections, cell.date, kind, punch?.id ?? undefined);
+    const pending = pendingFor(props.corrections, cell.date, kind, punch?.id ?? undefined, props.requestDate);
     const overnight = kind === 'clock_out' && !!punch && kstDateOf(punch.punched_at) > cell.date;
     const value = punch && !working ? `${overnight ? '익일 ' : ''}${kstTime(punch.punched_at)}` : working ? '근무 중' : '기록 없음';
     const canRequest = !props.previewing && !working && cell.date <= today;

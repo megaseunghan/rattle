@@ -30,7 +30,7 @@ export function useStoreWork(active: boolean, from: string, to: string, today: s
       if (!rows) throw new Error(READ_ERROR);
       return rows;
     },
-    enabled, staleTime: STALE_TIME.homeStatus, placeholderData: previous => previous,
+    enabled, staleTime: STALE_TIME.homeStatus,
   }, queryClient);
   const corrections = useQuery({
     queryKey: queryKeys.store(scope, storeId, 'attendance-corrections', 'pending', today),
@@ -47,7 +47,7 @@ export function useStoreWork(active: boolean, from: string, to: string, today: s
 export type ReviewOutcome = '' | 'saving' | 'approved' | 'rejected' | 'unknown' | 'failed' | 'forbidden';
 
 /** 정정 요청 승인·반려. 결과를 모르면 다시 시도하지 않고 목록을 다시 받아 확인하게 한다. */
-export function useCorrectionReview() {
+export function useCorrectionReview(refresh: () => Promise<unknown>) {
   const { store } = useAuth();
   const canWrite = useScopedWriteGuard([store?.id]);
   const busy = useRef(false);
@@ -62,12 +62,15 @@ export function useCorrectionReview() {
       if (result.status === 'success') setState({ id, outcome: approve ? 'approved' : 'rejected' });
       else if (result.status === 'unknown') setState({ id, outcome: 'unknown' });
       else setState({ id, outcome: result.error.code === 'ATTENDANCE_OWNER_REQUIRED' ? 'forbidden' : 'failed' });
+      // 결과 불명이거나 저장 후 갱신에 실패했으면 쓰기를 다시 하지 않고 목록·기록만 다시 받는다.
+      if (result.status === 'unknown' || (result.status === 'success' && result.refreshRequired)) await refresh().catch(() => undefined);
     } catch {
       if (canWrite()) setState({ id, outcome: 'unknown' });
+      await refresh().catch(() => undefined);
     } finally {
       busy.current = false;
     }
-  }, [canWrite]);
+  }, [canWrite, refresh]);
   const reset = useCallback(() => setState({ id: '', outcome: '' }), []);
   return { ...state, review, reset };
 }

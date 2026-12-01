@@ -74,8 +74,8 @@ export function buildBoard(people: readonly Person[], dates: readonly string[], 
 }
 
 // ─── 오늘 탭 ─────────────────────────────────────────────
-export type CrewStatus = 'working' | 'planned' | 'notYet' | 'left';
-export const CREW_STATUS_TEXT: Record<CrewStatus, string> = { working: '근무 중', planned: '예정', notYet: '출근 전', left: '퇴근했어요' };
+export type CrewStatus = 'working' | 'planned' | 'notYet' | 'left' | 'noOut';
+export const CREW_STATUS_TEXT: Record<CrewStatus, string> = { working: '근무 중', planned: '예정', notYet: '출근 전', left: '퇴근했어요', noOut: '퇴근 기록 없음' };
 
 export interface TodayCrewRow {
   person: Person;
@@ -107,7 +107,7 @@ export function todayCrew(people: readonly Person[], today: string, nowMinutes: 
     }
     if (!planned && !record) continue;
     const start = planned ? clockMinutes(planned.start) ?? 0 : record?.clockIn ? clockMinutes(kstTime(record.clockIn.punched_at)) ?? 0 : 0;
-    const status: CrewStatus = record ? (record.working ? 'working' : record.clockOut ? 'left' : 'notYet')
+    const status: CrewStatus = record ? (record.working ? 'working' : record.clockOut ? 'left' : record.clockIn ? 'noOut' : 'notYet')
       : nowMinutes < start ? 'planned' : 'notYet';
     rows.push({ person, status, planned, record, carry: false, sortKey: start });
   }
