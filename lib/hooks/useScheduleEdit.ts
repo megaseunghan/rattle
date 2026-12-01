@@ -15,7 +15,7 @@ import {
 import { useEmployees } from './useEmployees';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
 import {
-  applyOverrides, changedDays, dropDays, invalidCount, overridesFor, toSaveChanges, toWeekMap,
+  applyOverrides, changedDays, dropDays, invalidCount, overridesFor, pruneOverrides, toSaveChanges, toWeekMap,
   type OverrideMap, type Week,
 } from '../work/scheduleEdit';
 import type { ScheduleRequest } from '../../types';
@@ -80,10 +80,18 @@ export function useScheduleEdit(active = true) {
     setOverrides({}); setSave({ kind: 'idle' }); setReview(null);
   }, [scope, storeId]);
 
+  // 서버 근무표가 새로 오면 그 값과 같아진 고친 요일은 버린다(저장된 것을 '고침'으로 남기지 않게).
+  useEffect(() => { setOverrides(previous => pruneOverrides(base, previous)); }, [base]);
+  // 결과를 모르던 저장이 실제로 반영돼 고친 곳이 없어졌으면 저장된 것으로 본다.
+  useEffect(() => {
+    if (save.kind === 'failed' && save.result.status === 'unknown' && changes.length === 0) setSave({ kind: 'saved' });
+  }, [save, changes.length]);
+
   const editWeek = useCallback((employeeId: string, week: Week) => {
     if (busy.current) return;
     setOverrides(previous => ({ ...previous, [employeeId]: overridesFor(base[employeeId], week) }));
-    setSave(previous => previous.kind === 'saved' ? { kind: 'idle' } : previous);
+    // 저장 완료나 '다시 불러오기' 안내 뒤에 새로 고치면 다시 저장할 수 있게 한다.
+    setSave(previous => previous.kind === 'saved' || previous.kind === 'needsRefresh' ? { kind: 'idle' } : previous);
   }, [base]);
   const undoAll = useCallback(() => { if (!busy.current) { setOverrides({}); setSave({ kind: 'idle' }); } }, []);
   const undoPerson = useCallback((employeeId: string) => {
@@ -127,25 +135,30 @@ export function useScheduleEdit(active = true) {
         setReview({ id: request.id, kind: result.status === 'unknown' ? 'unknown' : 'failed', result });
       }
       // 처리했거나 결과를 모르면 쓰기를 다시 하지 않고 목록·근무표를 다시 받는다.
-      await Promise.all([requests.refetch(), schedules.refetch()]).catch(() => undefined);
+      const [freshRequests] = await Promise.all([requests.refetch(), schedules.refetch()]);
+      // 결과를 몰랐는데 다시 받아 보니 아직 처리 전이면 다시 처리할 수 있게 푼다.
+      if (result.status === 'unknown' && canWrite() && !freshRequests.isError && freshRequests.data?.some(row => row.id === request.id)) setReview(null);
     } finally {
       busy.current = false;
     }
   }, [canWrite, requests.refetch, schedules.refetch]);
 
   const loading = employees.loading || schedules.isPending;
-  const failed = !!employees.error || schedules.isError;
+  // 다시 받기만 실패했으면(받아 둔 근무표가 있으면) 목록을 지우지 않는다 — 저장 뒤엔 '다시 불러오기'로 안내한다.
+  const failed = !!employees.error || (schedules.isError && !schedules.data);
   const retry = useCallback(() => { void employees.refetch(true); void schedules.refetch(); void requests.refetch(); },
     [employees.refetch, schedules.refetch, requests.refetch]);
-  // 저장은 됐는데 다시 받지 못했을 때: 다시 받으면 고친 내용을 비우고 저장 완료로 본다.
+  // 저장은 됐는데 다시 받지 못했을 때: 다시 받으면 서버 값과 같아진 곳만 비우고 저장 완료로 본다.
   const refreshSaved = useCallback(async () => {
     if (busy.current) return;
     busy.current = true;
     try {
       const fresh = await schedules.refetch();
-      if (!fresh.isError && canWrite()) { setOverrides({}); setSave({ kind: 'saved' }); }
+      if (fresh.isError || !canWrite()) return;
+      setOverrides(previous => pruneOverrides(toWeekMap(ids, fresh.data ?? []), previous));
+      setSave(previous => previous.kind === 'needsRefresh' ? { kind: 'saved' } : previous);
     } finally { busy.current = false; }
-  }, [schedules.refetch, canWrite]);
+  }, [schedules.refetch, canWrite, ids]);
 
   return {
     people, base, draft, changes, invalid, pending,

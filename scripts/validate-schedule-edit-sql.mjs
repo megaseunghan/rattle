@@ -155,6 +155,10 @@ await rejects(review(users.owner, resignedReq, true), 'SCHEDULE_EMPLOYEE_INACTIV
 check((await review(users.owner, resignedReq, false, '퇴사했어요')).status, 'rejected', 'resigned employee request can be rejected');
 const otherReq = await addRequest(emp.other, [{ day_of_week: 1, is_working: false }], otherStore);
 await rejects(review(users.owner, otherReq, true), 'SCHEDULE_REVIEW_FORBIDDEN', 'other store request forbidden');
+// 예전 자료: 신청 매장은 내 매장인데 직원은 다른 매장 → '점장 본인' 안내가 아니라 처리 불가.
+const mismatchReq = await addRequest(emp.other, [{ day_of_week: 1, is_working: false }]);
+await rejects(review(users.owner, mismatchReq, true), 'SCHEDULE_REVIEW_FORBIDDEN', 'request whose employee is in another store forbidden');
+await rejects(review(users.owner, mismatchReq, false, '다른 매장'), 'SCHEDULE_REVIEW_FORBIDDEN', 'mismatched request cannot be rejected either');
 
 // ── 3. 관리자 일괄 저장 RPC ──
 check(await save(users.owner, [

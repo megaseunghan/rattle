@@ -1,6 +1,6 @@
 /**
  * 근무표 편집(SCHED A안, 확정 2026-11-30 · 의도 docs/intent/근무표-편집-화면.md).
- * 상단 ‹ 뒤로 + '근무표 편집'(하단 탭·≡ 메뉴 없음) → 신청 안내 → 요일별 인원 → 사람 목록 → 하단 고정 '저장하기'.
+ * 상단 ‹ 뒤로 + '근무표 편집'(하단 탭·≡ 메뉴 없음) → 요일별 인원 → 신청 안내 → 사람 목록 → 하단 고정 '저장하기'.
  * 사장은 모든 재직 직원, 점장은 본인 외 직원을 고친다. 점장 본인 줄은 '근무 요일 바꾸기 요청'으로 보낸다.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -92,12 +92,12 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
           <Text style={s.muted}>스케줄 변경 신청을 불러오지 못했어요</Text>
           <Pressable accessibilityRole="button" onPress={model.retry} style={s.retry}><Text style={s.link}>다시 불러오기</Text></Pressable>
         </View>}
-        {ready && pending.length > 0 && <RequestNotice count={pending.length} names={names} onOpen={() => { model.resetReview(); setSheet({ kind: 'requests' }); }} />}
         {model.failed ? <View style={[listStyles.card, s.inline, s.failCard]}>
           <Text style={s.muted}>근무표를 불러오지 못했어요</Text>
           <Pressable accessibilityRole="button" onPress={model.retry} style={s.retry}><Text style={s.link}>다시 불러오기</Text></Pressable>
         </View> : model.loading ? <PeopleSkeleton /> : <>
           <DayCountCard counts={counts} baseCounts={baseCounts} lowest={lowestHeadcount(counts)} />
+          {pending.length > 0 && <RequestNotice count={pending.length} names={names} onOpen={() => { model.resetReview(); setSheet({ kind: 'requests' }); }} />}
           <Text style={s.hint}>매주 같은 요일에 같은 시간으로 반복돼요</Text>
           {people.length ? <View style={[listStyles.card, listStyles.list]}>
             {people.map((person, index) => <View key={person.employeeId} style={index > 0 && listStyles.rowBorder}>

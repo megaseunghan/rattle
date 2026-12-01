@@ -42,6 +42,10 @@ BEGIN
   END IF;
   SELECT * INTO req FROM public.schedule_requests WHERE id = p_request_id AND store_id = target_store FOR UPDATE;
   IF req.id IS NULL THEN RAISE EXCEPTION 'SCHEDULE_REVIEW_FORBIDDEN' USING ERRCODE = '42501'; END IF;
+  -- 신청 매장과 직원 매장이 다른 예전 행은 '점장 본인' 안내가 아니라 처리 불가로 돌려준다.
+  IF NOT EXISTS (SELECT 1 FROM public.employees WHERE id = req.employee_id AND store_id = req.store_id) THEN
+    RAISE EXCEPTION 'SCHEDULE_REVIEW_FORBIDDEN' USING ERRCODE = '42501';
+  END IF;
   IF NOT public.can_manage_employee_attendance(req.store_id, req.employee_id) THEN
     RAISE EXCEPTION 'SCHEDULE_OWNER_REQUIRED' USING ERRCODE = '42501';
   END IF;
@@ -55,7 +59,8 @@ BEGIN
     RETURN jsonb_build_object('request_id', req.id, 'status', 'rejected');
   END IF;
 
-  SELECT * INTO emp FROM public.employees WHERE id = req.employee_id AND store_id = req.store_id;
+  -- 승인 중 퇴사 처리가 끼어들지 않게 직원 행을 공유 잠금한다(신청 행 → 직원 행 순서, 일괄 저장과 순환 없음).
+  SELECT * INTO emp FROM public.employees WHERE id = req.employee_id AND store_id = req.store_id FOR SHARE;
   IF emp.id IS NULL OR NOT emp.is_active THEN RAISE EXCEPTION 'SCHEDULE_EMPLOYEE_INACTIVE'; END IF;
 
   -- 승인: 요일 0~6이 겹치지 않고, 근무하는 요일은 시작·끝 시각이 형식에 맞고 서로 달라야 한다(끝 < 시작은 익일 근무).

@@ -100,8 +100,8 @@ export async function getPendingScheduleRequests(
 }
 
 /**
- * @deprecated 근무표 반영과 신청 상태를 따로 저장한다(중간 실패 가능). 근무표 편집 화면은 reviewScheduleRequestAtomic을 쓴다.
- * 요청함(useRequestApprovals)의 예전 경로로만 남는다.
+ * @deprecated 근무표 반영과 신청 상태를 따로 저장한다(중간 실패 가능). 앱 화면 호출처 없음 — 다시 연결하지 말고
+ * reviewScheduleRequestAtomic을 쓴다. 기존 테스트와 함께 삭제 예정.
  */
 export async function reviewScheduleRequest(
   request: ScheduleRequest,

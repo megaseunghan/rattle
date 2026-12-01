@@ -1,10 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 import { notifyManager } from '@tanstack/react-query';
-import { clearQueryData } from '../../lib/query/client';
+import { clearQueryData, queryClient } from '../../lib/query/client';
 import { ScheduleEditScreen } from '../../lib/components/work/schedule-edit/ScheduleEditScreen';
 
 const mockPush = jest.fn(), mockSave = jest.fn(), mockReview = jest.fn(), mockRows = jest.fn(), mockRequests = jest.fn();
-let mockOwner = true;
+let mockOwner = true, mockStoreId = 's';
 const mockListeners: Array<(e: any) => void> = [];
 jest.mock('expo-router', () => ({
   router: { push: (...a: unknown[]) => mockPush(...a), back: jest.fn(), canGoBack: () => true, replace: jest.fn() },
@@ -24,7 +24,7 @@ jest.mock('../../lib/components/work/WorkSheet', () => ({ WorkSheet: ({ visible,
   return visible ? <View testID="sheet"><Text>{title}</Text>{children}</View> : null;
 } }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
-  store: { id: 's' }, user: { id: 'u' }, realRole: 'admin', currentRole: 'admin', canManageStore: true, devPreviewMode: 'self',
+  store: { id: mockStoreId }, user: { id: 'u' }, realRole: 'admin', currentRole: 'admin', canManageStore: true, devPreviewMode: 'self',
   permissionRevision: 'p', access: { is_owner: mockOwner, employee_id: mockOwner ? null : 'mgr', manager_employee_id: 'mgr' },
 }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ loading: false, error: null, refetch: jest.fn(), employees: [
@@ -55,7 +55,7 @@ beforeAll(() => notifyManager.setNotifyFunction(callback => { act(() => callback
 afterAll(() => notifyManager.setNotifyFunction(callback => callback()));
 beforeEach(async () => {
   await act(async () => { await clearQueryData(); });
-  jest.clearAllMocks(); mockListeners.length = 0; mockOwner = true; mockCanWrite = true;
+  jest.clearAllMocks(); mockListeners.length = 0; mockOwner = true; mockCanWrite = true; mockStoreId = 's';
   mockRows.mockResolvedValue(rows); mockRequests.mockResolvedValue([requestB, requestMgr]);
   mockSave.mockResolvedValue({ status: 'success' }); mockReview.mockResolvedValue({ status: 'success' });
 });
@@ -203,4 +203,78 @@ it('저장 중에 계정·매장이 바뀌면 잠금을 풀어 화면에 갇히�
   await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
   expect(screen.queryByText('저장하는 중이에요')).toBeNull();
   expect(screen.queryByText('근무표를 저장했어요')).toBeNull();
+});
+
+function restA(day = 2) {
+  fireEvent.press(screen.getByTestId('schedule-person-a'));
+  fireEvent.press(screen.getByTestId(`schedule-edit-day-${day}`));
+  fireEvent.press(within(screen.getByTestId(`schedule-edit-day-editor-${day}`)).getByText('쉬는 날'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+}
+
+it("'다시 불러오기' 안내 중에 새로 고치면 다시 저장할 수 있고, 나갈 때 확인한다", async () => {
+  const { Alert } = require('react-native');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  await mount();
+  restA(2);
+  mockRows.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  await waitFor(() => expect(screen.getByTestId('schedule-refresh')).toBeTruthy());
+  restA(1);
+  expect(screen.queryByTestId('schedule-refresh')).toBeNull();
+  expect(screen.getByTestId('schedule-save').props.accessibilityState.disabled).toBe(false);
+  const event = { preventDefault: jest.fn(), data: { action: {} } };
+  act(() => { mockListeners[mockListeners.length - 1](event); });
+  expect(event.preventDefault).toHaveBeenCalled();
+  alert.mockRestore();
+});
+
+it('결과를 모르던 저장이 실제로 반영됐으면 다시 받은 뒤 저장된 것으로 안내한다', async () => {
+  mockSave.mockResolvedValueOnce({ status: 'unknown' });
+  await mount();
+  restA(2);
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  expect(screen.getByText('저장하지 못했어요')).toBeTruthy();
+  mockRows.mockResolvedValue(rows.filter(r => !(r.employee_id === 'a' && r.day_of_week === 2)));
+  await act(async () => { await queryClient.invalidateQueries(); });
+  await waitFor(() => expect(screen.getByText('근무표를 저장했어요')).toBeTruthy());
+  expect(screen.queryByText('저장하지 못했어요')).toBeNull();
+});
+
+it('결과를 모르던 승인이 아직 처리 전이면 다시 처리할 수 있다', async () => {
+  mockReview.mockResolvedValueOnce({ status: 'unknown' });
+  await mount({ openRequests: true });
+  await waitFor(() => expect(screen.getByTestId('schedule-request-rb')).toBeTruthy());
+  await act(async () => { fireEvent.press(within(screen.getByTestId('schedule-request-rb')).getByTestId('schedule-approve')); });
+  await act(async () => { fireEvent.press(within(screen.getByTestId('schedule-request-rb')).getByTestId('schedule-approve')); });
+  expect(mockReview).toHaveBeenCalledTimes(2);
+});
+
+it('승인하면 그 사람의 신청 요일 고친 값만 버리고 다른 요일 고친 값은 남긴다', async () => {
+  await mount();
+  fireEvent.press(screen.getByTestId('schedule-person-b'));
+  fireEvent.press(screen.getByTestId('schedule-ask-edit'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-3'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-3')).getByText('쉬는 날'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-6'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-6')).getByText('쉬는 날'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+  expect(within(screen.getByTestId('schedule-person-b')).getByText('2곳 고침')).toBeTruthy();
+  fireEvent.press(screen.getByTestId('schedule-person-b'));
+  fireEvent.press(screen.getByTestId('schedule-ask-request'));
+  mockRequests.mockResolvedValue([requestMgr]);
+  await act(async () => { fireEvent.press(within(screen.getByTestId('schedule-request-rb')).getByTestId('schedule-approve')); });
+  await waitFor(() => expect(within(screen.getByTestId('schedule-person-b')).getByText('1곳 고침')).toBeTruthy());
+});
+
+it('다른 매장으로 바뀌면 고치던 내용을 버린다', async () => {
+  const view = render(<ScheduleEditScreen />);
+  await waitFor(() => expect(screen.getByTestId('schedule-person-a')).toBeTruthy());
+  restA(2);
+  expect(within(screen.getByTestId('schedule-person-a')).getByText('1곳 고침')).toBeTruthy();
+  mockStoreId = 's2';
+  view.rerender(<ScheduleEditScreen />);
+  await waitFor(() => expect(screen.getByTestId('schedule-person-a')).toBeTruthy());
+  expect(within(screen.getByTestId('schedule-person-a')).queryByText('1곳 고침')).toBeNull();
+  expect(mockRows).toHaveBeenLastCalledWith('s2');
 });

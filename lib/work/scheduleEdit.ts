@@ -162,6 +162,18 @@ export function applyOverrides(base: WeekMap, overrides: OverrideMap): WeekMap {
   }));
 }
 
+/** 서버 값과 같아진 고친 요일을 버린다. 버릴 게 없으면 같은 객체를 돌려준다(상태 갱신 반복 방지). */
+export function pruneOverrides(base: WeekMap, overrides: OverrideMap): OverrideMap {
+  let dropped = false;
+  const next = Object.fromEntries(Object.entries(overrides).map(([id, days]) => {
+    const week = base[id] ?? EMPTY_WEEK;
+    const kept = Object.fromEntries(Object.entries(days).filter(([day, shift]) => !sameShift(shift ?? null, week[Number(day)])));
+    if (Object.keys(kept).length !== Object.keys(days).length) dropped = true;
+    return [id, kept];
+  }));
+  return dropped ? next : overrides;
+}
+
 /** 그 직원의 해당 요일 고친 값을 버린다(승인으로 신청 값이 원본이 됐을 때). */
 export function dropDays(overrides: OverrideMap, employeeId: string, days: readonly number[]): OverrideMap {
   const current = overrides[employeeId];
