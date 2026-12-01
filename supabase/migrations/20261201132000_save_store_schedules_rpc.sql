@@ -26,10 +26,8 @@ BEGIN
   IF auth.uid() IS NULL OR p_store_id IS NULL OR NOT public.is_store_admin(p_store_id) THEN
     RAISE EXCEPTION 'SCHEDULE_ADMIN_REQUIRED' USING ERRCODE = '42501';
   END IF;
-  IF p_changes IS NULL OR jsonb_typeof(p_changes) <> 'array'
-    OR jsonb_array_length(p_changes) = 0 OR jsonb_array_length(p_changes) > 700 THEN
-    RAISE EXCEPTION 'SCHEDULE_INVALID_CHANGES' USING ERRCODE = '22023';
-  END IF;
+  IF jsonb_typeof(p_changes) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'SCHEDULE_INVALID_CHANGES' USING ERRCODE = '22023'; END IF;
+  IF jsonb_array_length(p_changes) NOT BETWEEN 1 AND 700 THEN RAISE EXCEPTION 'SCHEDULE_INVALID_CHANGES' USING ERRCODE = '22023'; END IF;
 
   -- 형식을 먼저 확인한 값만 형 변환한다(잘못된 값이 형 변환 오류 대신 고정 코드로 거절되게).
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_changes) AS c(item)
@@ -37,7 +35,7 @@ BEGIN
       OR coalesce(c.item ->> 'employee_id', '') !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       OR coalesce(c.item ->> 'day_of_week', '') !~ '^[0-6]$'
       OR jsonb_typeof(c.item -> 'is_working') IS DISTINCT FROM 'boolean'
-      OR ((c.item ->> 'is_working')::boolean AND (
+      OR (CASE WHEN jsonb_typeof(c.item -> 'is_working') = 'boolean' THEN (c.item ->> 'is_working')::boolean ELSE false END AND (
         coalesce(c.item ->> 'start_time', '') !~ '^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
         OR coalesce(c.item ->> 'end_time', '') !~ '^(([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?|24:00(:00)?)$'))) THEN
     RAISE EXCEPTION 'SCHEDULE_INVALID_CHANGES' USING ERRCODE = '22023';
@@ -51,9 +49,10 @@ BEGIN
     RAISE EXCEPTION 'SCHEDULE_INVALID_CHANGES' USING ERRCODE = '22023';
   END IF;
 
-  -- 이 매장의 재직 직원만. 저장하는 동안 직원 행이 퇴사·이동으로 바뀌지 않게 잠근다.
+  -- 이 매장의 재직 직원만. 저장하는 동안 직원 행이 퇴사·이동으로 바뀌지 않게 잠근다(이 매장 직원 행만 잠근다).
   PERFORM 1 FROM public.employees e
-    WHERE e.id IN (SELECT (c.item ->> 'employee_id')::uuid FROM jsonb_array_elements(p_changes) AS c(item))
+    WHERE e.store_id = p_store_id
+      AND e.id IN (SELECT (c.item ->> 'employee_id')::uuid FROM jsonb_array_elements(p_changes) AS c(item))
     ORDER BY e.id FOR SHARE;
   IF EXISTS (SELECT 1 FROM (SELECT DISTINCT (c.item ->> 'employee_id')::uuid AS employee_id FROM jsonb_array_elements(p_changes) AS c(item)) x
     LEFT JOIN public.employees e ON e.id = x.employee_id AND e.store_id = p_store_id AND e.is_active
@@ -71,6 +70,8 @@ BEGIN
     CASE WHEN (c.item ->> 'is_working')::boolean THEN (c.item ->> 'end_time')::time END,
     now()
   FROM jsonb_array_elements(p_changes) AS c(item)
+  -- 직원·요일 순서로 써서 동시에 저장하는 다른 관리자·승인과 교착하지 않게 한다(DB 검토 반영).
+  ORDER BY (c.item ->> 'employee_id')::uuid, (c.item ->> 'day_of_week')::smallint
   ON CONFLICT (employee_id, day_of_week) DO UPDATE
     SET store_id = excluded.store_id, is_working = excluded.is_working,
         start_time = excluded.start_time, end_time = excluded.end_time, updated_at = excluded.updated_at;

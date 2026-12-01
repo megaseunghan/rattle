@@ -133,7 +133,9 @@ await rejects(review(users.regular, staffTry, true), 'SCHEDULE_REVIEW_FORBIDDEN'
 await rejects(review(users.part, staffTry, true), 'SCHEDULE_REVIEW_FORBIDDEN', 'requester cannot self approve');
 await rejects(review(users.outside, staffTry, true), 'SCHEDULE_REVIEW_FORBIDDEN', 'other store cannot review');
 await rejects(review(null, staffTry, true), 'permission denied', 'anon cannot execute');
-await rejects(review(users.owner, id(999), true), 'SCHEDULE_REQUEST_NOT_FOUND', 'missing request');
+await rejects(review(users.owner, id(999), true), 'SCHEDULE_REVIEW_FORBIDDEN', 'missing request looks like forbidden');
+await rejects(review(users.owner, staffTry, false, '가'.repeat(501)), 'SCHEDULE_REJECT_NOTE_REQUIRED', 'reject note over 500 rejected, not cut');
+await rejects(review(users.owner, staffTry, false, '\n\t '), 'SCHEDULE_REJECT_NOTE_REQUIRED', 'whitespace-only note rejected');
 
 // 원자성: 근무표 반영 중 실패하면 신청도 대기로 남는다(같은 요일 두 번 → 형식 오류, 시작 = 끝 → 형식 오류).
 const dup = await addRequest(emp.part, [{ day_of_week: 2, is_working: true, start_time: '10:00', end_time: '14:00' },
@@ -150,6 +152,9 @@ check((await review(users.owner, dup, false, '같은 요일이 두 번 있어요
 
 const resignedReq = await addRequest(emp.resigned, [{ day_of_week: 1, is_working: false }]);
 await rejects(review(users.owner, resignedReq, true), 'SCHEDULE_EMPLOYEE_INACTIVE', 'resigned employee request not applied');
+check((await review(users.owner, resignedReq, false, '퇴사했어요')).status, 'rejected', 'resigned employee request can be rejected');
+const otherReq = await addRequest(emp.other, [{ day_of_week: 1, is_working: false }], otherStore);
+await rejects(review(users.owner, otherReq, true), 'SCHEDULE_REVIEW_FORBIDDEN', 'other store request forbidden');
 
 // ── 3. 관리자 일괄 저장 RPC ──
 check(await save(users.owner, [

@@ -14,8 +14,10 @@ SET LOCAL lock_timeout = '5s';
 -- 오류는 고정 코드만 돌려준다.
 --   SCHEDULE_REVIEW_FORBIDDEN(42501): 로그인 없음·관리 권한 없음·다른 매장
 --   SCHEDULE_OWNER_REQUIRED(42501): 점장 본인 신청(사장만 처리)
---   SCHEDULE_REQUEST_NOT_FOUND(P0002) / SCHEDULE_REQUEST_ALREADY_REVIEWED(P0001) / SCHEDULE_EMPLOYEE_INACTIVE(P0001)
---   SCHEDULE_REJECT_NOTE_REQUIRED(22023) / SCHEDULE_INVALID_DAYS(22023)
+--   (없는 신청도 SCHEDULE_REVIEW_FORBIDDEN — 다른 매장 신청이 있는지 알 수 없게 한다)
+--   SCHEDULE_REQUEST_ALREADY_REVIEWED(P0001) / SCHEDULE_EMPLOYEE_INACTIVE(P0001, 퇴사 직원 신청 승인 — 반려는 된다)
+--   SCHEDULE_REJECT_NOTE_REQUIRED(22023, 비었거나 500자 초과) / SCHEDULE_INVALID_DAYS(22023)
+-- 근무표 쓰기는 요일 순서로 해서 같은 직원 행을 동시에 쓰는 저장과 교착하지 않게 한다(DB 검토 반영).
 CREATE OR REPLACE FUNCTION public.review_schedule_request(p_request_id uuid, p_approve boolean, p_note text DEFAULT NULL)
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -25,44 +27,45 @@ AS $$
 DECLARE
   req public.schedule_requests;
   emp public.employees;
-  note text := nullif(btrim(coalesce(p_note, '')), '');
+  note text := nullif(btrim(coalesce(p_note, ''), E' \t\r\n'), '');
+  target_store uuid;
   bad_days integer;
 BEGIN
   IF auth.uid() IS NULL OR p_request_id IS NULL OR p_approve IS NULL THEN
     RAISE EXCEPTION 'SCHEDULE_REVIEW_FORBIDDEN' USING ERRCODE = '42501';
   END IF;
 
-  -- 같은 신청을 두 관리자가 동시에 처리하지 못하게 행을 잠근다.
-  SELECT * INTO req FROM public.schedule_requests WHERE id = p_request_id FOR UPDATE;
-  IF req.id IS NULL THEN RAISE EXCEPTION 'SCHEDULE_REQUEST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
-  IF NOT public.is_store_admin(req.store_id) THEN
+  -- 권한을 먼저 보고(잠금 없이), 그다음 같은 신청을 두 관리자가 동시에 처리하지 못하게 행을 잠근다.
+  SELECT store_id INTO target_store FROM public.schedule_requests WHERE id = p_request_id;
+  IF target_store IS NULL OR NOT public.is_store_admin(target_store) THEN
     RAISE EXCEPTION 'SCHEDULE_REVIEW_FORBIDDEN' USING ERRCODE = '42501';
   END IF;
+  SELECT * INTO req FROM public.schedule_requests WHERE id = p_request_id AND store_id = target_store FOR UPDATE;
+  IF req.id IS NULL THEN RAISE EXCEPTION 'SCHEDULE_REVIEW_FORBIDDEN' USING ERRCODE = '42501'; END IF;
   IF NOT public.can_manage_employee_attendance(req.store_id, req.employee_id) THEN
     RAISE EXCEPTION 'SCHEDULE_OWNER_REQUIRED' USING ERRCODE = '42501';
   END IF;
   IF req.status <> 'pending' THEN RAISE EXCEPTION 'SCHEDULE_REQUEST_ALREADY_REVIEWED'; END IF;
 
-  SELECT * INTO emp FROM public.employees WHERE id = req.employee_id AND store_id = req.store_id;
-  IF emp.id IS NULL OR NOT emp.is_active THEN RAISE EXCEPTION 'SCHEDULE_EMPLOYEE_INACTIVE'; END IF;
-
   IF NOT p_approve THEN
-    IF note IS NULL THEN RAISE EXCEPTION 'SCHEDULE_REJECT_NOTE_REQUIRED' USING ERRCODE = '22023'; END IF;
+    IF note IS NULL OR char_length(note) > 500 THEN RAISE EXCEPTION 'SCHEDULE_REJECT_NOTE_REQUIRED' USING ERRCODE = '22023'; END IF;
     UPDATE public.schedule_requests
-      SET status = 'rejected', reviewed_at = now(), reviewed_by = auth.uid(), review_note = left(note, 500)
+      SET status = 'rejected', reviewed_at = now(), reviewed_by = auth.uid(), review_note = note
       WHERE id = req.id;
     RETURN jsonb_build_object('request_id', req.id, 'status', 'rejected');
   END IF;
 
+  SELECT * INTO emp FROM public.employees WHERE id = req.employee_id AND store_id = req.store_id;
+  IF emp.id IS NULL OR NOT emp.is_active THEN RAISE EXCEPTION 'SCHEDULE_EMPLOYEE_INACTIVE'; END IF;
+
   -- 승인: 요일 0~6이 겹치지 않고, 근무하는 요일은 시작·끝 시각이 형식에 맞고 서로 달라야 한다(끝 < 시작은 익일 근무).
-  IF jsonb_typeof(req.days) <> 'array' OR jsonb_array_length(req.days) = 0 THEN
-    RAISE EXCEPTION 'SCHEDULE_INVALID_DAYS' USING ERRCODE = '22023';
-  END IF;
+  IF jsonb_typeof(req.days) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'SCHEDULE_INVALID_DAYS' USING ERRCODE = '22023'; END IF;
+  IF jsonb_array_length(req.days) = 0 THEN RAISE EXCEPTION 'SCHEDULE_INVALID_DAYS' USING ERRCODE = '22023'; END IF;
   SELECT count(*) INTO bad_days FROM jsonb_array_elements(req.days) AS d(day)
   WHERE jsonb_typeof(d.day) <> 'object'
     OR coalesce(d.day ->> 'day_of_week', '') !~ '^[0-6]$'
     OR jsonb_typeof(d.day -> 'is_working') IS DISTINCT FROM 'boolean'
-    OR ((d.day ->> 'is_working')::boolean AND (
+    OR (CASE WHEN jsonb_typeof(d.day -> 'is_working') = 'boolean' THEN (d.day ->> 'is_working')::boolean ELSE false END AND (
       coalesce(d.day ->> 'start_time', '') !~ '^([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?$'
       OR coalesce(d.day ->> 'end_time', '') !~ '^(([01]?[0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9])?|24:00(:00)?)$'));
   IF bad_days > 0 OR (SELECT count(DISTINCT d.day ->> 'day_of_week') FROM jsonb_array_elements(req.days) AS d(day))
@@ -80,6 +83,7 @@ BEGIN
     CASE WHEN (d.day ->> 'is_working')::boolean THEN (d.day ->> 'end_time')::time END,
     now()
   FROM jsonb_array_elements(req.days) AS d(day)
+  ORDER BY (d.day ->> 'day_of_week')::smallint
   ON CONFLICT (employee_id, day_of_week) DO UPDATE
     SET store_id = excluded.store_id, is_working = excluded.is_working,
         start_time = excluded.start_time, end_time = excluded.end_time, updated_at = excluded.updated_at;
