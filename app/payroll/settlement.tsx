@@ -215,7 +215,7 @@ export default function PayrollCloseScreen() {
   const header = (
     <>
       <Text style={s.period}>{periodLabel(yearMonth)} · {data.payday ? `지급일 ${formatMonthDayWeekday(data.payday)}` : data.closeDaySet === undefined ? '지급일 확인 중' : '지급일 아직 안 정했어요'}</Text>
-      {data.closeDaySet === false && <GrayNote text="급여 마감일을 정하면 그날 홈에 알림이 와요" action={isOwner ? '정하기' : undefined} onAction={() => router.push('/store-fill' as never)} />}
+      {data.closeDaySet === false && <GrayNote text="급여 마감일을 말일로 정하면 그날 홈에 알림이 와요" action={isOwner ? '정하기' : undefined} onAction={() => router.push('/store-fill' as never)} />}
     </>
   );
   if (data.loading) return <Shell title={title} onBack={back}>{header}<CloseLoading ownerTitle={isOwner} /></Shell>;
@@ -248,7 +248,7 @@ export default function PayrollCloseScreen() {
             if (!wasSeen) setExpandedId(null);
           }} />} />
       <SettleStep look={step === 3 ? 'open' : step === 'done' ? 'closed' : 'locked'} month={month} isOwner={isOwner} rows={rows} total={data.total}
-        todo={todo} ownerOnly={ownerOnly} noDeduction={noDeduction} failed={failed} lockedSub={step === 'done' ? `${settledOn ?? ''}에 마쳤어요` : lockedSub}
+        todo={todo} ownerOnly={ownerOnly} requestedCount={requested?.length ?? 0} noDeduction={noDeduction} failed={failed} lockedSub={step === 'done' ? `${settledOn ?? ''}에 마쳤어요` : lockedSub}
         settling={settling} exporting={exporting} noteAction={noteAction}
         onExport={() => void exportCsv()} onSettle={() => setConfirming(true)} />
       {step === 'done' && isOwner && <CsvRow busy={exporting} onPress={() => void exportCsv()} month={month} />}

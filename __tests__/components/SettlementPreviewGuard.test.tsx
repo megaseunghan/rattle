@@ -142,7 +142,29 @@ it('점장 본인 명세만 남으면 정산 버튼 없이 안내만 보인다',
   mockPayrolls = [payroll('a', { is_settled: true, settled_at: '2026-11-30T05:00:00Z' }), payroll('mgr')];
   render(<Settlement />);
   await waitFor(() => expect(screen.getByText('가상점장 님 명세는 사장님이 정산해요')).toBeTruthy());
+  expect(screen.getByText('사장님 정산을 기다려요')).toBeTruthy();
+  expect(screen.queryByText(/명세가 바뀌었어요/)).toBeNull();
   expect(screen.queryByLabelText(/정산 완료로 바꾸기/)).toBeNull();
+});
+
+it('점장 화면 일부 실패는 내가 정산할 인원만 세고, 바꾼 인원만 센다', async () => {
+  mockIsOwner = false;
+  mockEmployees = [employee('a', '가상하나'), employee('b', '가상두리'), employee('mgr', '가상점장')];
+  mockPayrolls = [payroll('a'), payroll('b'), payroll('mgr')];
+  mockSettle.mockImplementation(async () => {
+    mockPayrolls = [payroll('a', { is_settled: true, settled_at: '2026-11-30T05:00:00Z' }), payroll('b'), payroll('mgr')];
+    throw new Error('일부 급여가 처리되지 않았어요.');
+  });
+  const view = render(<Settlement />);
+  await goToStep3();
+  fireEvent.press(screen.getByLabelText('2명 정산 완료로 바꾸기'));
+  await act(async () => { fireEvent.press(screen.getByLabelText('정산 완료로 바꾸기')); });
+  view.rerender(<Settlement />);
+  expect(mockSettle).toHaveBeenCalledWith(['p-a', 'p-b']);
+  await waitFor(() => expect(screen.getByText('가상두리 님은 정산 완료로 바꾸지 못했어요')).toBeTruthy());
+  expect(screen.getByText('1명 남았어요')).toBeTruthy();
+  expect(screen.getByText('나머지 1명은 바꿨어요. 다시 해 주세요.')).toBeTruthy();
+  expect(screen.getByLabelText('1명 정산 완료로 바꾸기')).toBeTruthy();
 });
 
 it('사장은 이번 달 CSV를 내려받는다', async () => {

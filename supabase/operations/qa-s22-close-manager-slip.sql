@@ -13,7 +13,12 @@
 --   대상 직원 행 잠금(FOR UPDATE) / INSERT 행 수 1.
 -- 재실행: 같은 표시(work_note)의 2026-11 명세가 이미 있으면 바꾸지 않고 NOTICE만 낸다.
 --   다른 2026-11 명세가 있으면 덮어쓰지 않고 중단한다.
--- 되돌리기: DELETE FROM public.payroll WHERE year_month='2026-11' AND work_note = (아래 note) AND store_id = (아래 sid);
+-- 되돌리기: 같은 매장 가드를 둔 DO 블록에서, 대상 직원(QA 관리자)·year_month='2026-11'·work_note=(아래 note)·
+--   calculation_version='demo-not-for-settlement'·is_settled=false인 행만 지우고 삭제 행 수가 1이 아니면 RAISE한다.
+--   INSERT·DELETE는 payroll_work_history 감사 이력에 남는다.
+-- 적용: 2026-12-02 20시경 Management API로 개발 DB에 1회 실행(사용자 질문함 #5 답 'ㅇㅇ SQL로 넣어').
+--   재조회: 래틀 2026-11 명세 5행(그중 이 표시 1행), 기존 4행 금액·정산 상태 그대로, 정산 0건.
+--   같은 매장의 다른 11월 정규직 명세도 스냅샷 없는 예전 형식이라 홈 손익 인건비 판정에 새 영향은 없다.
 BEGIN;
 DO $qa$
 DECLARE

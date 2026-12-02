@@ -24,6 +24,8 @@ interface SettleStepProps {
   noDeduction: CloseRow[];
   /** 방금 정산 완료로 바꾸지 못한 사람 */
   failed: CloseRow[];
+  /** 방금 정산을 요청한 인원(실패 안내의 '나머지 n명은 바꿨어요'에 쓴다) */
+  requestedCount: number;
   lockedSub: string;
   settling: boolean;
   exporting: boolean;
@@ -38,18 +40,23 @@ export function SettleStep(props: SettleStepProps) {
   const title = settleTitle(isOwner);
   if (look !== 'open') return <StepCard n={3} title={title} sub={props.lockedSub} look={look} />;
   const pending = [...todo, ...ownerOnly];
-  const someSettled = pending.length < rows.length;
-  const sub = failed.length ? `${pending.length}명 남았어요` : someSettled ? `${pending.length}명 명세가 바뀌었어요` : `${rows.length}명 정산 전`;
+  const settledCount = rows.length - pending.length;
+  const someSettled = settledCount > 0;
+  const changedCount = props.requestedCount - failed.length;
+  // 내가 정산할 사람이 없고 점장 본인 명세만 남았으면 사장 정산을 기다린다(명세가 바뀐 것이 아니다).
+  const waitingOwner = todo.length === 0 && ownerOnly.length > 0;
+  const sub = waitingOwner ? '사장님 정산을 기다려요' : failed.length ? `${todo.length}명 남았어요`
+    : someSettled ? `${todo.length}명 명세가 바뀌었어요` : `${rows.length}명 정산 전`;
   return (
     <StepCard n={3} title={title} sub={sub} look="open">
       <Divider />
-      {someSettled && !failed.length
-        ? <InfoLine strong text={`${namesOf(pending)}은 정산 전이에요. 나머지 ${rows.length - pending.length}명은 그대로 정산 완료예요.`} />
+      {someSettled && !failed.length && !waitingOwner
+        ? <InfoLine strong text={`${namesOf(todo)}은 정산 전이에요. 나머지 ${settledCount}명은 그대로 정산 완료예요.`} />
         : <View style={s.tot}><Text style={s.totKey}>{rows.length}명 예상 실수령 합계</Text><NumericText style={s.totValue}>{props.total.toLocaleString('ko-KR')}<Text style={s.totUnit}>원</Text></NumericText></View>}
       {failed.length > 0 && (
         <View style={s.err} accessibilityLiveRegion="polite">
           <Text style={s.errTitle}>{namesOf(failed)}은 정산 완료로 바꾸지 못했어요</Text>
-          <Text style={s.errBody}>나머지 {rows.length - pending.length}명은 바꿨어요. 다시 해 주세요.</Text>
+          <Text style={s.errBody}>{changedCount > 0 ? `나머지 ${changedCount}명은 바꿨어요. ` : ''}다시 해 주세요.</Text>
         </View>
       )}
       {props.noDeduction.length > 0 && (
