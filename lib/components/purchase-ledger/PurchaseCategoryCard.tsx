@@ -18,11 +18,13 @@ export interface PurchaseCategoryCardProps {
   loading: boolean;
   onSelect: (category: string | null) => void;
   onManage?: () => void;
+  /** 금액이 없는 줄 아래 글('이번 달 아직 없어요' / '11월엔 없었어요'). 화면이 달에 맞춰 정한다. */
+  emptyNote: string;
 }
 
 const SKELETON_ROWS = 3;
 
-export function PurchaseCategoryCard({ rows, loading, onSelect, onManage }: PurchaseCategoryCardProps) {
+export function PurchaseCategoryCard({ rows, loading, onSelect, onManage, emptyNote }: PurchaseCategoryCardProps) {
   if (loading) {
     return <View style={s.card}>
       <SkeletonGroup label="카테고리별 불러오는 중">
@@ -39,7 +41,7 @@ export function PurchaseCategoryCard({ rows, loading, onSelect, onManage }: Purc
     <Text style={s.head} accessibilityRole="header">카테고리별</Text>
     {rows.map(row => {
       const icon = row.label === OTHER_LABEL ? { name: 'ellipsis-horizontal', tone: 'gray' as const } : purchaseIconOf(row.label);
-      const sub = row.amount > 0 ? row.diff : '이번 달 아직 없어요';
+      const sub = row.amount > 0 ? row.diff : emptyNote;
       return <Pressable key={row.label} onPress={() => onSelect(row.filter)} accessibilityRole="button"
         accessibilityLabel={`${row.label} ${row.amount > 0 ? formatWon(row.amount) : '없음'}${row.chip ? `, ${row.chip.text}` : ''}${sub ? `, ${sub}` : ''}, 목록에서 보기`}
         style={({ pressed }) => [s.row, pressed && s.pressed]}>

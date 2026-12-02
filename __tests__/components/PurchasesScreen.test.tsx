@@ -164,3 +164,10 @@ it('거른 상태의 하루 시트는 달력 칸과 같은 금액(고른 카테�
   expect(within(sheet).getAllByText('1,500원').length).toBeGreaterThan(0);
   expect(within(sheet).queryByText('3,500원')).toBeNull();
 });
+
+it('지난 달의 빈 카테고리는 "이번 달 아직 없어요" 대신 그 달에 없었다고 쓴다', async () => {
+  mockByMonth = { '2026-10': [p('a', '2026-10-02', 1_000)] };
+  await renderScreen();
+  expect(screen.getAllByText('10월엔 없었어요').length).toBeGreaterThan(0);
+  expect(screen.queryByText('이번 달 아직 없어요')).toBeNull();
+});

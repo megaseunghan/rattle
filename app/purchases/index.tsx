@@ -2,7 +2,7 @@
  * 상단 바 '매장 › 매입'(SectionShell), 본문 큰 제목·상단 바 +·하단 고정 추가 버튼 없음. 맨 위 작은 ‹ 11월 › + 글자 탭 '달력 | 목록'.
  * 이번 달 요약(세 달 세로 막대) → 달력(날짜별 합계) 또는 날짜별 묶음 목록 → 카테고리별. 목록에 휴지통 없음(삭제는 매입 상세에서).
  * 등록·삭제는 사장·점장·정규직(손익 공유 허용 매장, 서버 RLS 기준). 카테고리 관리는 관리 권한만. */
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -47,6 +47,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
   const [supplierSheet, setSupplierSheet] = useState(false);
   const [categoryModal, setCategoryModal] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
 
   const category = usePurchaseCategories({ active });
   useRefreshOnReturn({ active, storeId: store?.id, domains: PURCHASE_SCREEN_DOMAINS });
@@ -81,7 +82,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+      <ScrollView ref={scrollRef} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void onRefresh(); }} tintColor={Colors.primary} />}>
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(shiftMonth(month, -1))} onNext={() => changeMonth(shiftMonth(month, 1))} tabs={TABS} activeTab={tab} onTab={setTab} />
@@ -98,7 +99,8 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
           </>
           : <ListTab ledger={ledger} today={today} month={month} onSupplier={() => setSupplierSheet(true)} onClear={() => { ledger.setCategory(null); setSupplier(null); }} />)}
         {showBody && <PurchaseCategoryCard rows={ledger.categoryList} loading={ledger.loading}
-          onSelect={next => { ledger.setCategory(next); setTab('list'); }}
+          emptyNote={month === today.slice(0, 7) ? '이번 달 아직 없어요' : `${Number(month.slice(5, 7))}월엔 없었어요`}
+          onSelect={next => { ledger.setCategory(next); setTab('list'); scrollRef.current?.scrollTo({ y: 0, animated: true }); }}
           onManage={canManageStore ? () => setCategoryModal(true) : undefined} />}
         {category.error && <LedgerNote text="카테고리를 불러오지 못했어요." actionLabel="다시 불러오기" onAction={() => { void category.refetch(); }} />}
       </ScrollView>
