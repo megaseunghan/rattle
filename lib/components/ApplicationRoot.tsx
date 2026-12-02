@@ -10,16 +10,17 @@ import { completeAuthCallback } from '../services/authCallback';
 import { SplashAnimation } from './SplashAnimation';
 import { usePosForegroundSync } from '../hooks/usePosForegroundSync';
 import { Colors } from '../../constants/colors';
-import { isFinancialRoute } from '../utils/financialSharing';
+import { isBlockedFinancialRoute } from '../utils/financialSharing';
 import { RattleQueryProvider } from '../query';
 
 WebBrowser.maybeCompleteAuthSession();
 
 function RootNavigator() {
-  const { user, store, loading, canReadFinancials, currentRole, permissionsPending } = useAuth();
+  const { user, store, loading, canReadFinancials, canManageStore, storeRole, currentRole, permissionsPending } = useAuth();
   const router = useRouter();
   const segments = useSegments();
   const pathname = usePathname();
+  const financialRouteBlocked = isBlockedFinancialRoute(pathname, { canReadFinancials, canManageStore, storeRole });
   usePosForegroundSync(!loading && !!user && !!store);
   const [showIntro, setShowIntro] = useState(true);
   const [introReady, setIntroReady] = useState(false);
@@ -48,9 +49,9 @@ function RootNavigator() {
   }, [loading, user, store]);
 
   useEffect(() => {
-    if (!loading && !permissionsPending && user && store && ((!canReadFinancials && isFinancialRoute(pathname)) ||
+    if (!loading && !permissionsPending && user && store && (financialRouteBlocked ||
       (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) router.replace('/(tabs)');
-  }, [loading, user?.id, store?.id, canReadFinancials, currentRole, pathname, permissionsPending]);
+  }, [loading, user?.id, store?.id, financialRouteBlocked, currentRole, pathname, permissionsPending]);
 
   // 브라우저 OAuth 콜백 딥링크 처리 (카카오·Google)
   useEffect(() => {
@@ -69,7 +70,7 @@ function RootNavigator() {
     return () => { active = false; subscription.remove(); };
   }, []);
 
-  if (!loading && user && store && ((!canReadFinancials && isFinancialRoute(pathname)) ||
+  if (!loading && user && store && (financialRouteBlocked ||
     (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) return null;
 
   return (

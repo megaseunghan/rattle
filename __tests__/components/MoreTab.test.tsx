@@ -45,8 +45,16 @@ it('합류 승인 대기 수를 멤버 관리 줄에 보이고 탭이 보일 때
   expect(mockPush).toHaveBeenCalledWith('/settings/members');
 });
 
-it('파트타이머는 재고·레시피 바로가기와 내 매장(청소)만 보고 멤버 목록을 부르지 않는다', () => {
+it('손익을 공유받은 파트타이머는 매출(보기만)·재고·레시피만 보고, 매입·비용·인건비는 없다(사용자 결정 2026-12-02)', () => {
   mockRole = 'part_timer';
+  render(<MoreTab active />);
+  for (const name of ['매입', '비용', '인건비']) expect(screen.queryByRole('button', { name })).toBeNull();
+  fireEvent.press(screen.getByRole('button', { name: '매출' }));
+  expect(mockOpenSection).toHaveBeenCalledWith('sales');
+});
+
+it('파트타이머는 손익 공유가 없으면 재고·레시피 바로가기와 내 매장(청소)만 보고 멤버 목록을 부르지 않는다', () => {
+  mockRole = 'part_timer'; mockFinancial = false;
   render(<MoreTab active />);
   expect(screen.queryByRole('button', { name: '매출' })).toBeNull();
   expect(screen.queryByRole('button', { name: '인건비' })).toBeNull();

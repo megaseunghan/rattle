@@ -23,11 +23,13 @@ export function canOpenFinancialSections(access: MoreAccess): boolean {
 
 /**
  * 바로가기 3×2(DESIGN.md 2026-11-30): 사장·점장 6개, 손익을 볼 수 있는 정규직 5개(인건비 없음),
- * 그 밖의 직원은 재고·레시피. 매출 화면 차단은 유지한다(사용자 결정 2026-11-30, '매출 보기만' 없음).
+ * 손익을 공유받은 파트타이머는 매출(보기만)·재고·레시피, 그 밖의 직원은 재고·레시피.
+ * 파트타이머 매출은 손익 공유 설정을 따른다(사용자 결정 2026-12-02). 매입·비용 화면은 추가·삭제 버튼을 역할로 나누지 않아 열지 않는다.
  */
 export function visibleShortcuts(access: MoreAccess): SectionName[] {
   if (access.canManageStore) return ['sales', 'purchases', 'expenses', 'stock', 'recipes', 'payroll'];
   if (canOpenFinancialSections(access)) return ['sales', 'purchases', 'expenses', 'stock', 'recipes'];
+  if (access.canReadFinancials && access.storeRole === 'part_timer') return ['sales', 'stock', 'recipes'];
   return ['stock', 'recipes'];
 }
 

@@ -1,8 +1,25 @@
-import { allowsFinancialSharing, isFinancialRoute } from '../../lib/utils/financialSharing';
+import { allowsFinancialSharing, isBlockedFinancialRoute, isFinancialRoute } from '../../lib/utils/financialSharing';
 it.each([
   ['none','regular',false], ['none','part_time',false], ['regular_only','regular',true], ['regular_only','part_time',false], ['all_staff','regular',true], ['all_staff','part_time',true], ['all_staff',null,false], [undefined,'regular',false],
 ] as const)('%s/%s financial access %s', (scope, employment, expected) => expect(allowsFinancialSharing(scope, employment)).toBe(expected));
 it('financial deep links are denied while own payroll and work remain available', () => {
   ['/pos','/pos/2026-10-22','/purchases/new','/expenses','/profit-loss'].forEach(path => expect(isFinancialRoute(path)).toBe(true));
   ['/mypage/payslip','/mypage/schedule','/stock','/cleaning'].forEach(path => expect(isFinancialRoute(path)).toBe(false));
+});
+
+describe('손익 경로 차단(사용자 결정 2026-12-02)', () => {
+  const partTimer = { canReadFinancials: true, canManageStore: false, storeRole: 'part_timer' };
+  it('손익을 공유받은 파트타이머는 매출만 열고 매입·비용은 막는다', () => {
+    ['/pos', '/pos/2026-12-02'].forEach(path => expect(isBlockedFinancialRoute(path, partTimer)).toBe(false));
+    ['/purchases', '/purchases/new', '/expenses'].forEach(path => expect(isBlockedFinancialRoute(path, partTimer)).toBe(true));
+    expect(isBlockedFinancialRoute('/stock', partTimer)).toBe(false);
+  });
+  it('손익 공유가 없으면 역할과 관계없이 손익 경로를 막는다', () => {
+    expect(isBlockedFinancialRoute('/pos', { ...partTimer, canReadFinancials: false })).toBe(true);
+    expect(isBlockedFinancialRoute('/purchases', { canReadFinancials: false, canManageStore: false, storeRole: 'employee' })).toBe(true);
+  });
+  it('정규직·관리자는 공유받으면 매입·비용도 연다', () => {
+    expect(isBlockedFinancialRoute('/purchases', { canReadFinancials: true, canManageStore: false, storeRole: 'employee' })).toBe(false);
+    expect(isBlockedFinancialRoute('/expenses', { canReadFinancials: true, canManageStore: true, storeRole: 'manager' })).toBe(false);
+  });
 });
