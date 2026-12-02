@@ -85,14 +85,16 @@ BEGIN
   END LOOP;
 
   -- 가상 직원 5명. 입사일부터 급여 이력을 만들어 미확인 조건이 생기지 않게 한다.
+  -- 입사일은 자료 시작(first_month)과 같게 둔다. 더 앞당기면 매출·급여 명세가 없는 달에 급여 조건만 생겨
+  -- 인건비가 '확인 필요'가 되고 연도 합계도 정해지지 않는다(2026-12-02, fix-rattle-demo-joined-at.sql 참고).
   FOR r IN SELECT * FROM (VALUES
     ('김하늘','regular',3400000,NULL::numeric,40),('이도윤','regular',3000000,NULL::numeric,40),
     ('박서연','regular',2800000,NULL::numeric,40),('정지우','part_time',0,13000,14),('최유진','part_time',0,12500,14)
   ) v(name,kind,salary,rate,hours) LOOP
     INSERT INTO public.employees(store_id,name,employment_type,base_salary,hourly_wage,non_taxable,joined_at,weekly_hours,dependents,is_active)
-      VALUES(sid,r.name,r.kind,r.salary,r.rate,CASE WHEN r.kind='regular' THEN 200000 ELSE 0 END,first_month-180,r.hours,1,true) RETURNING id INTO eid;
+      VALUES(sid,r.name,r.kind,r.salary,r.rate,CASE WHEN r.kind='regular' THEN 200000 ELSE 0 END,first_month,r.hours,1,true) RETURNING id INTO eid;
     INSERT INTO public.employee_wage_history(store_id,employee_id,effective_date,base_salary,hourly_wage,non_taxable,memo,created_by)
-      VALUES(sid,eid,first_month-180,r.salary,r.rate,CASE WHEN r.kind='regular' THEN 200000 ELSE 0 END,'최초 급여 조건 · 시연용',owner_uid);
+      VALUES(sid,eid,first_month,r.salary,r.rate,CASE WHEN r.kind='regular' THEN 200000 ELSE 0 END,'최초 급여 조건 · 시연용',owner_uid);
     INSERT INTO public.employee_schedules(store_id,employee_id,day_of_week,is_working,start_time,end_time)
       SELECT sid,eid,w,CASE WHEN r.kind='regular' THEN w NOT IN (1,2) ELSE w IN (5,6,0) END,
         CASE WHEN r.kind='regular' THEN '10:00'::time ELSE '17:00'::time END,
