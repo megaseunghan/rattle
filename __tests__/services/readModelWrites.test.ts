@@ -124,50 +124,80 @@ describe('정규화 분류 서비스', () => {
 });
 
 const recipe = { id: 'recipe', store_id: 'store', name: '음식', selling_price: 10000, cost: 1, margin_rate: 99.99, recipe_ingredients: [] };
-describe('레시피 공통 원가 View', () => {
+describe('레시피 원가는 사장·점장 전용 함수로만 받는다(20261202190000)', () => {
   function mockRecipes(rows: unknown, costs: unknown, error: unknown = null) {
     const recipeQuery = query({ data: rows, error: null });
-    const costsQuery = query({ data: costs, error });
     mockFrom.mockImplementation(table => {
       if (table === 'recipes') return recipeQuery;
-      if (table === 'recipe_costs') return costsQuery;
       throw new Error(`Unexpected table: ${table}`);
     });
-    return { recipeQuery, costsQuery };
+    mockRpc.mockImplementation((name: string) => {
+      if (name === 'get_recipe_costs') return Promise.resolve({ data: costs, error });
+      throw new Error(`Unexpected rpc: ${name}`);
+    });
+    return { recipeQuery };
   }
-  it('목록에서 오래된 저장 원가 대신 View의 최신 원가와 마진을 사용한다', async () => {
-    mockRecipes([recipe], [{ recipe_id: 'recipe', store_id: 'store', cost: 2500, margin_rate: 75 }]);
+  it('표에서는 원가 칸을 읽지 않는다(select * 금지)', async () => {
+    const { recipeQuery } = mockRecipes([recipe], []);
+    await getRecipes('store');
+    const columns = String(recipeQuery.select.mock.calls[0][0]);
+    // 레시피·재료 표는 칸 이름으로(재료 줄 표 recipe_ingredients(*)에는 원가 칸이 없다)
+    expect(columns).not.toMatch(/^\*|ingredients\(\*\)/);
+    expect(columns).not.toMatch(/\bcost\b|margin_rate|last_price/);
+    expect(columns).toContain('selling_price');
+  });
+  it('사장·점장이 아니면 원가 함수를 부르지 않고 원가를 모름으로 둔다(저장된 옛 원가도 쓰지 않음)', async () => {
+    mockRecipes([recipe], []);
     const rows = await getRecipes('store');
+    expect(rows).toEqual([{ ...recipe, cost: null, margin_rate: null }]);
+    expect(mockRpc).not.toHaveBeenCalled();
+    mockRecipes(recipe, []);
+    await expect(getRecipeById('recipe')).resolves.toMatchObject({ cost: null, margin_rate: null });
+    expect(mockRpc).not.toHaveBeenCalled();
+  });
+  it('목록에서 오래된 저장 원가 대신 함수의 최신 원가와 마진을 사용한다', async () => {
+    mockRecipes([recipe], [{ recipe_id: 'recipe', cost: 2500, margin_rate: 75 }]);
+    const rows = await getRecipes('store', undefined, 20, true);
     expect(rows).toEqual([{ ...recipe, cost: 2500, margin_rate: 75 }]);
-    expect(mockFrom).toHaveBeenCalledWith('recipe_costs');
+    expect(mockRpc).toHaveBeenCalledWith('get_recipe_costs', { p_recipe_ids: ['recipe'] });
   });
   it('미확인 단가와 확인된 0원 레시피를 같은 목록에서 구분한다', async () => {
     mockRecipes([recipe, { ...recipe, id: 'zero' }], [
       { recipe_id: 'recipe', cost: null, margin_rate: null },
       { recipe_id: 'zero', cost: 0, margin_rate: 100 },
     ]);
-    const rows = await getRecipes('store');
+    const rows = await getRecipes('store', undefined, 20, true);
     expect(rows.map(({ cost, margin_rate }) => [cost, margin_rate])).toEqual([[null, null], [0, 100]]);
     mockRecipes(recipe, [{ recipe_id: 'recipe', cost: null, margin_rate: null }]);
-    await expect(getRecipeById('recipe')).resolves.toMatchObject({ cost: null, margin_rate: null });
+    await expect(getRecipeById('recipe', { includeCost: true })).resolves.toMatchObject({ cost: null, margin_rate: null });
   });
-  it('상세에서도 목록과 같은 View 원가를 사용한다', async () => {
-    mockRecipes(recipe, [{ recipe_id: 'recipe', store_id: 'store', cost: 2500, margin_rate: 75 }]);
-    await expect(getRecipeById('recipe')).resolves.toEqual({ ...recipe, cost: 2500, margin_rate: 75 });
-    expect(mockFrom).toHaveBeenCalledWith('recipe_costs');
+  it('상세에서도 목록과 같은 원가를 사용한다', async () => {
+    mockRecipes(recipe, [{ recipe_id: 'recipe', cost: 2500, margin_rate: 75 }]);
+    await expect(getRecipeById('recipe', { includeCost: true })).resolves.toEqual({ ...recipe, cost: 2500, margin_rate: 75 });
   });
-  it.each(['list', 'detail'] as const)('%s에서 View 행이 없으면 오래된 원가를 표시하지 않는다', async mode => {
+  it.each(['list', 'detail'] as const)('%s에서 원가 행이 없으면 오래된 원가를 표시하지 않는다', async mode => {
     mockRecipes(mode === 'list' ? [recipe] : recipe, []);
-    await expect(mode === 'list' ? getRecipes('store') : getRecipeById('recipe')).rejects.toBeTruthy();
+    await expect(mode === 'list' ? getRecipes('store', undefined, 20, true) : getRecipeById('recipe', { includeCost: true })).rejects.toBeTruthy();
   });
-  it.each(['list', 'detail'] as const)('%s에서 View 조회 실패를 사용자에게 성공한 조회로 반환하지 않는다', async mode => {
-    mockRecipes(mode === 'list' ? [recipe] : recipe, null, { message: 'recipe view unavailable' });
-    await expect(mode === 'list' ? getRecipes('store') : getRecipeById('recipe')).rejects.toBeTruthy();
+  it.each(['list', 'detail'] as const)('%s에서 원가 조회 실패를 성공한 조회로 반환하지 않는다', async mode => {
+    mockRecipes(mode === 'list' ? [recipe] : recipe, null, { message: 'recipe cost unavailable' });
+    await expect(mode === 'list' ? getRecipes('store', undefined, 20, true) : getRecipeById('recipe', { includeCost: true })).rejects.toBeTruthy();
+  });
+  it('SQL 적용 전(함수 없음)에만 예전 원가 뷰로 받고, 권한 거절은 우회하지 않는다', async () => {
+    const recipeQuery = query({ data: [recipe], error: null });
+    const viewQuery = query({ data: [{ recipe_id: 'recipe', cost: 2500, margin_rate: 75 }], error: null });
+    mockFrom.mockImplementation(table => (table === 'recipes' ? recipeQuery : table === 'recipe_costs' ? viewQuery : null));
+    mockRpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function public.get_recipe_costs' } });
+    await expect(getRecipes('store', undefined, 20, true)).resolves.toEqual([{ ...recipe, cost: 2500, margin_rate: 75 }]);
+    mockFrom.mockClear();
+    mockRpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'permission denied' } });
+    await expect(getRecipes('store', undefined, 20, true)).rejects.toBeTruthy();
+    expect(mockFrom).not.toHaveBeenCalledWith('recipe_costs');
   });
   it('레시피가 없는 매장은 불필요한 원가 조회 없이 빈 목록을 반환한다', async () => {
     mockRecipes([], []);
-    await expect(getRecipes('store')).resolves.toEqual([]);
-    expect(mockFrom).not.toHaveBeenCalledWith('recipe_costs');
+    await expect(getRecipes('store', undefined, 20, true)).resolves.toEqual([]);
+    expect(mockRpc).not.toHaveBeenCalled();
   });
 });
 

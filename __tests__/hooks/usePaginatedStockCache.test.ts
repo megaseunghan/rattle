@@ -82,7 +82,9 @@ for (const [label, useHook, get] of [ ['ingredients', useIngredients, mockGetIng
     const { result } = renderHook(() => useHook(), { wrapper });
     await waitFor(() => expect(result.current.data.length).toBe(20));
     await act(async () => { await result.current.loadMore(); });
-    await waitFor(() => expect(result.current.data.length).toBe(21)); expect(get).toHaveBeenNthCalledWith(2,'a',1,20);
+    await waitFor(() => expect(result.current.data.length).toBe(21)); expect(get.mock.calls[1].slice(0, 3)).toEqual(['a',1,20]);
+    // 레시피는 사장·점장이 아니면 원가를 받지 않는다(4번째 인자 false)
+    if (label === 'recipes') expect(get.mock.calls[1][3]).toBe(false);
     expect(result.current.hasMore).toBe(false);
     await act(async () => { await queryClient.invalidateQueries(); });
     expect(get.mock.calls.length).toBeGreaterThan(2);

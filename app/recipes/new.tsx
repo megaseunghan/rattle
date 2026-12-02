@@ -30,6 +30,8 @@ import { Fonts } from '../../constants/fonts';
 import { NumericText } from '../../lib/components/ui/NumericText';
 import { useRecipes } from '../../lib/hooks/useRecipes';
 import { useIngredients } from '../../lib/hooks/useIngredients';
+import { useIngredientPrices } from '../../lib/hooks/useIngredientPrices';
+import { applyIngredientPrices } from '../../lib/services/ingredients';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { getRecipeById, saveRecipeDetails, updateRecipeFull, type RecipePhotoChange } from '../../lib/services/recipes';
 import { prepareRecipePhotoBytes } from '../../lib/media/recipePhoto';
@@ -94,6 +96,8 @@ function NewRecipeScreenForm() {
   const { canWrite } = usePreviewWriteGuard();
   // S07 결정 3: 예상 원가·마진율·재료 단가는 사장·점장 화면에서만
   const { isAdmin: canSeeCost } = useStorePermissions();
+  // 단가는 서버가 사장·점장에게만 준다(20261202190000). 재료 목록에는 단가가 없어 따로 받아 붙인다.
+  const { prices, ready: pricesReady, failed: pricesFailed } = useIngredientPrices(canSeeCost);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
@@ -202,13 +206,16 @@ function NewRecipeScreenForm() {
     }
   }
 
-  const costKnown = items.length > 0 && items.every(item => item.ingredient.last_price != null);
+  const pricedItems = useMemo(() => canSeeCost
+    ? items.map(item => ({ ...item, ingredient: applyIngredientPrices(item.ingredient, prices) }))
+    : items, [items, prices, canSeeCost]);
+  const costKnown = pricedItems.length > 0 && pricedItems.every(item => item.ingredient.last_price != null);
   const cost = useMemo(() => {
-    return items.reduce((sum, item) => {
+    return pricedItems.reduce((sum, item) => {
       const qty = parseFloat(item.quantity) || 0;
       return sum + recipeLineCost(qty, item.unit, item.ingredient);
     }, 0);
-  }, [items]);
+  }, [pricedItems]);
 
   const marginRate = useMemo(() => {
     const sp = parseFloat(sellingPrice) || 0;
@@ -237,7 +244,8 @@ function NewRecipeScreenForm() {
         store_id: store.id,
         name: newName.trim(),
         unit: newUnit.trim(),
-        last_price: parseFloat(newPrice) || 0,
+        // 정규직은 단가를 보지도 적지도 않는다(모름으로 두고 매입·사장이 채움).
+        last_price: canSeeCost ? parseFloat(newPrice) || 0 : null,
         category: '기타',
         current_stock: 0,
         min_stock: 0,
@@ -499,8 +507,10 @@ function NewRecipeScreenForm() {
                 <View style={styles.recipeItemLeft}>
                   <Text style={styles.recipeItemName}>{item.ingredient.name}</Text>
                   {canSeeCost && <Text style={styles.recipeItemPrice}>
-                    {item.ingredient.last_price != null
-                      ? `단가 ${(item.ingredient.last_price ?? 0).toLocaleString('ko-KR')}원/${item.ingredient.unit}`
+                    {!pricesReady
+                      ? (pricesFailed ? '단가를 못 불러왔어요' : '단가 불러오는 중')
+                      : prices.get(item.ingredient.id) != null
+                      ? `단가 ${(prices.get(item.ingredient.id) ?? 0).toLocaleString('ko-KR')}원/${item.ingredient.unit}`
                       : '단가 미설정'}
                   </Text>}
                 </View>
@@ -572,14 +582,14 @@ function NewRecipeScreenForm() {
                     placeholder="단위 (g, ml…)"
                     placeholderTextColor={Colors.gray300}
                   />
-                  <TextInput
+                  {canSeeCost && <TextInput
                     style={[styles.newInput, { flex: 1 }]}
                     value={newPrice}
                     onChangeText={setNewPrice}
                     placeholder="단가 (원)"
                     placeholderTextColor={Colors.gray300}
                     keyboardType="numeric"
-                  />
+                  />}
                 </View>
                 <View style={styles.newInputRow}>
                   <TouchableOpacity

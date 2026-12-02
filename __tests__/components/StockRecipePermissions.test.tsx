@@ -36,7 +36,11 @@ jest.mock('../../lib/hooks/useRecipes', () => ({ useRecipes: () => ({ data: mock
 jest.mock('../../lib/hooks/useCategories', () => ({ useCategories: () => ({ categories: ['유제품'], refetch: mockRefetch }) }));
 jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ syncCatalog: jest.fn() }) }));
 jest.mock('../../lib/hooks/useConfirmLeave', () => ({ useConfirmLeave: () => jest.fn() }));
-jest.mock('../../lib/services/ingredients', () => ({ getIngredientById: jest.fn(async () => mockIngredient()), updateIngredient: jest.fn(), createIngredient: jest.fn() }));
+jest.mock('../../lib/services/ingredients', () => ({ getIngredientById: jest.fn(async () => mockIngredient()), updateIngredient: jest.fn(), createIngredient: jest.fn(),
+  applyIngredientPrices: (item: any, prices: Map<string, number | null>) => prices.has(item.id) ? { ...item, last_price: prices.get(item.id) ?? null } : item }));
+// 단가는 사장·점장만 받는다(서버 함수). 화면 목록의 재료에는 단가가 없다(null).
+const mockPriceHook = jest.fn();
+jest.mock('../../lib/hooks/useIngredientPrices', () => ({ useIngredientPrices: (enabled: boolean) => mockPriceHook(enabled) }));
 jest.mock('../../lib/services/recipes', () => ({ getRecipeById: jest.fn(async () => mockRecipe()), deleteRecipe: (...args: unknown[]) => mockRemove(...args), getRecipesByCategory: jest.fn(async () => []), upsertRecipesFromCatalog: jest.fn(), updateRecipeFull: jest.fn() }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), SafeAreaView: ({ children }: any) => children }));
@@ -51,11 +55,14 @@ jest.mock('../../lib/components/CategoryManageModal', () => ({ CategoryManageMod
 jest.mock('../../lib/components/CatalogImportModal', () => ({ CatalogImportModal: () => null }));
 jest.mock('../../lib/components/BulkCategoryModal', () => ({ BulkCategoryModal: () => null }));
 jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => visible ? children : null }));
-beforeEach(() => { jest.clearAllMocks(); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockStockItems = []; mockHasMore = false; mockLoadMoreFailed = false; mockLoadMore.mockResolvedValue(true); mockUpdate.mockResolvedValue(undefined); mockRemove.mockResolvedValue(true); });
+beforeEach(() => { jest.clearAllMocks(); mockPriceHook.mockImplementation((enabled: boolean) => ({ prices: enabled ? new Map([['i', mockPrice]]) : new Map(), failed: false, ready: enabled })); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockStockItems = []; mockHasMore = false; mockLoadMoreFailed = false; mockLoadMore.mockResolvedValue(true); mockUpdate.mockResolvedValue(undefined); mockRemove.mockResolvedValue(true); });
 it('PT 재고 상세는 수량만 편집하고 저장 payload도 한 필드뿐이다', async () => {
   await renderAsync(<StockDetail />);
   expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
-  for (const label of ['식자재명', '품절 임박 기준', '식자재 단가']) expect(screen.getByLabelText(label).props.editable).toBe(false);
+  for (const label of ['식자재명', '품절 임박 기준']) expect(screen.getByLabelText(label).props.editable).toBe(false);
+  // 파트타이머는 단가를 받지도 보지도 않는다
+  expect(screen.queryByLabelText('식자재 단가')).toBeNull();
+  expect(require('../../lib/services/ingredients').getIngredientById).toHaveBeenCalledWith('i', { withPrice: false });
   expect(screen.getByRole('radio', { name: 'kg' })).toBeDisabled();
   fireEvent.changeText(screen.getByLabelText('현재 재고 수량'), '25');
   await fireEventAsync.press(screen.getByText('저장'));
@@ -69,6 +76,26 @@ it('확인된 관리자는 기존 재고 전체 필드 저장을 유지한다', 
   fireEvent.changeText(screen.getByLabelText('식자재명'), '새 우유');
   await fireEventAsync.press(screen.getByText('저장'));
   expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ name: '새 우유', category: '유제품', unit: 'mL', min_stock: 2 }));
+});
+it('정규직 재고 상세는 단가 칸이 없고 저장해도 단가를 보내지 않는다(모름으로 덮어쓰지 않음)', async () => {
+  mockManage = true; mockPrice = null;
+  await renderAsync(<StockDetail />);
+  expect(require('../../lib/services/ingredients').getIngredientById).toHaveBeenCalledWith('i', { withPrice: false });
+  expect(screen.queryByLabelText('식자재 단가')).toBeNull();
+  fireEvent.changeText(screen.getByLabelText('식자재명'), '새 우유');
+  await fireEventAsync.press(screen.getByText('저장'));
+  expect(mockUpdate).toHaveBeenCalledTimes(1);
+  expect(mockUpdate.mock.calls[0][1]).toMatchObject({ name: '새 우유' });
+  expect(mockUpdate.mock.calls[0][1]).not.toHaveProperty('last_price');
+});
+it('사장·점장 재고 상세는 단가를 받아 보이고 고친 단가를 저장한다', async () => {
+  mockManage = true; mockAdmin = true;
+  await renderAsync(<StockDetail />);
+  expect(require('../../lib/services/ingredients').getIngredientById).toHaveBeenCalledWith('i', { withPrice: true });
+  expect(screen.getByLabelText('식자재 단가').props.value).toBe('3');
+  fireEvent.changeText(screen.getByLabelText('식자재 단가'), '4');
+  await fireEventAsync.press(screen.getByText('저장'));
+  expect(mockUpdate.mock.calls[0][1]).toMatchObject({ last_price: 4 });
 });
 it('미확인 단가는 빈칸으로 읽고 이름만 수정하면 단가를 보내지 않는다', async () => {
   mockManage = true; mockAdmin = true; mockPrice = null;
@@ -91,6 +118,17 @@ it('PT의 직접 재고 신규 경로를 차단한다', () => {
   expect(screen.getByText('식자재 등록 권한이 없어요.')).toBeTruthy();
   expect(screen.queryByPlaceholderText('예) 원두, 우유, 설탕')).toBeNull();
   expect(mockCreate).not.toHaveBeenCalled();
+});
+it.each([[false, null], [true, 5]] as const)('재고 추가: 사장·점장(%s)만 단가를 적고 보낸다', async (admin, expected) => {
+  mockManage = true; mockAdmin = admin;
+  render(<StockNew />);
+  expect(!!screen.queryByText(/가격 \(1/)).toBe(admin);
+  fireEvent.changeText(screen.getByPlaceholderText('예) 원두, 우유, 설탕'), '가상 품목');
+  // 단가 칸은 숫자 칸 중 마지막(개수·품절 기준 다음)
+  if (admin) fireEvent.changeText(screen.getAllByDisplayValue('0').at(-1)!, '5');
+  else expect(screen.getAllByDisplayValue('0')).toHaveLength(2);
+  await fireEventAsync.press(screen.getByText('등록'));
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '가상 품목', last_price: expected }));
 });
 it.each([undefined, 'r'])('PT 직접 레시피 신규/수정 경로를 차단한다: %s', id => {
   mockParams = { id }; render(<RecipeNew />);
@@ -252,11 +290,45 @@ it('정규직 레시피 고치기 화면에는 예상 원가·마진율이 없�
   expect(screen.queryByText(/단가 3원/)).toBeNull();
   expect(screen.getByText('판매가 (원)')).toBeTruthy();
 });
-it('사장·점장 레시피 고치기 화면은 예상 원가를 그대로 보인다', async () => {
+it('사장·점장 레시피 고치기 화면은 예상 원가를 그대로 보인다(단가는 따로 받아 붙임)', async () => {
   mockManage = true; mockAdmin = true; mockParams = { id: 'r' };
-  mockRecipeIngredients = [{ ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+  // 레시피 조회에는 단가가 없다(null) → 단가 함수 값(3원)으로 원가를 계산해야 한다
+  mockRecipeIngredients = [{ ingredient: { ...mockIngredient(), last_price: null }, quantity: 10, unit: 'mL' }];
   await renderAsync(<RecipeNew />);
+  expect(mockPriceHook).toHaveBeenCalledWith(true);
   expect(screen.getByText('예상 원가')).toBeTruthy();
+  expect(screen.getByText('30원')).toBeTruthy();
+  expect(screen.getByText(/단가 3원/)).toBeTruthy();
+});
+it('정규직은 단가를 요청하지 않고, 빠른 재료 등록에도 단가 칸이 없고 단가를 보내지 않는다', async () => {
+  mockManage = true; mockParams = {};
+  mockCreate.mockResolvedValue({ ...mockIngredient(), id: 'new', last_price: null });
+  await renderAsync(<RecipeNew />);
+  expect(mockPriceHook).toHaveBeenCalledWith(false);
+  fireEvent.press(screen.getByText('+ 추가'));
+  fireEvent.press(screen.getByText('+ 새 식자재 등록'));
+  expect(screen.queryByPlaceholderText('단가 (원)')).toBeNull();
+  fireEvent.changeText(screen.getByPlaceholderText('식자재명'), '가상 재료');
+  fireEvent.changeText(screen.getByPlaceholderText('단위 (g, ml…)'), 'g');
+  await fireEventAsync.press(screen.getByText('등록 후 추가'));
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '가상 재료', last_price: null }));
+});
+it('사장·점장 화면에서 단가를 못 받았으면 단가 미설정이 아니라 못 불러왔다고 보인다', async () => {
+  mockManage = true; mockAdmin = true; mockParams = { id: 'r' };
+  mockPriceHook.mockImplementation(() => ({ prices: new Map(), failed: true, ready: false }));
+  mockRecipeIngredients = [{ ingredient: { ...mockIngredient(), last_price: null }, quantity: 10, unit: 'mL' }];
+  await renderAsync(<RecipeNew />);
+  expect(screen.getByText('단가를 못 불러왔어요')).toBeTruthy();
+  expect(screen.queryByText('단가 미설정')).toBeNull();
+});
+it('레시피 상세는 사장·점장만 원가를 함께 요청한다', async () => {
+  mockParams = { id: 'r' };
+  const read = require('../../lib/services/recipes').getRecipeById as jest.Mock;
+  await renderAsync(<RecipeDetail />);
+  expect(read).toHaveBeenLastCalledWith('r', { includeCost: false });
+  mockAdmin = true; mockManage = true;
+  await renderAsync(<RecipeDetail />);
+  expect(read).toHaveBeenLastCalledWith('r', { includeCost: true });
 });
 
 it('레시피 다음 쪽 받기가 실패하면 계속 다시 부르지 않고 다시 불러오기를 보인다', async () => {

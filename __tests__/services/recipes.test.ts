@@ -37,7 +37,8 @@ describe('recipes 서비스', () => {
 
       const result = await getRecipes('store-1');
 
-      expect(result).toEqual(mockData);
+      // 원가는 사장·점장 전용 함수로만 받으므로 기본(원가 없음) 조회는 '모름'
+      expect(result).toEqual(mockData.map(row => ({ ...row, cost: null, margin_rate: null })));
       expect(builder.order).toHaveBeenNthCalledWith(2, 'id', { ascending: true });
     });
   });

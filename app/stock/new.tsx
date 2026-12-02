@@ -27,16 +27,17 @@ import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { STOCK_UNITS } from '../../lib/utils/unit';
 
 export default function NewIngredientScreen() {
-  const { canManageStock, permissionsReady } = useStorePermissions();
+  const { canManageStock, permissionsReady, isAdmin: canSeePrice } = useStorePermissions();
   const { store } = useAuth();
   if (!canManageStock) return <SafeAreaView style={styles.container}>
     <AppBar title="식자재 등록" onBack={() => router.back()} />
     <ErrorMessage message={permissionsReady ? '식자재 등록 권한이 없어요.' : '매장과 직원 권한을 확인한 뒤 다시 열어 주세요.'} />
   </SafeAreaView>;
-  return <NewIngredientScreenForm key={store?.id} />;
+  return <NewIngredientScreenForm key={store?.id} canSeePrice={canSeePrice} />;
 }
 
-function NewIngredientScreenForm() {
+/** canSeePrice: 사장·점장만 단가를 적는다(서버도 정규직에게 단가를 주지 않음, 20261202190000). */
+function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const { store } = useAuth();
   const { create } = useIngredients();
   const { categories } = useCategories();
@@ -72,7 +73,8 @@ function NewIngredientScreenForm() {
         unit,
         current_stock: parseFloat(currentStock) || 0,
         min_stock: parseFloat(minStock) || 0,
-        last_price: parseFloat(lastPrice) || 0,
+        // 정규직이 추가한 품목은 단가 '모름'으로 둔다(매입이나 사장·점장이 채움).
+        last_price: canSeePrice ? parseFloat(lastPrice) || 0 : null,
       });
       bypassLeaveGuard();
       router.back();
@@ -170,15 +172,17 @@ function NewIngredientScreenForm() {
             </View>
           </View>
 
-          <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>
-          <TextInput
-            style={[styles.input, styles.numericInput]}
-            value={lastPrice}
-            onChangeText={setLastPrice}
-            keyboardType="numeric"
-            placeholder="0"
-            placeholderTextColor={Colors.gray400}
-          />
+          {canSeePrice && <>
+            <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>
+            <TextInput
+              style={[styles.input, styles.numericInput]}
+              value={lastPrice}
+              onChangeText={setLastPrice}
+              keyboardType="numeric"
+              placeholder="0"
+              placeholderTextColor={Colors.gray400}
+            />
+          </>}
 
           <View style={styles.hint}>
             <Text style={styles.hintText}>

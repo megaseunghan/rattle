@@ -34,7 +34,8 @@ export default function EditIngredientScreen() {
   const scope = useMemo(() => ({}), [id, store?.id]);
   const active = useRef<object | null>(scope); active.current = scope;
   useEffect(() => { active.current = scope; return () => { active.current = null; }; }, [scope]);
-  const { canManageStock, canAdjustStock } = useStorePermissions();
+  // 단가는 사장·점장만 보고 고친다(서버도 정규직·파트타이머에게 단가를 주지 않음, 20261202190000).
+  const { canManageStock, canAdjustStock, isAdmin: canSeePrice } = useStorePermissions();
   const { update } = useIngredients();
   const { categories } = useCategories();
 
@@ -60,7 +61,7 @@ export default function EditIngredientScreen() {
     setIngredient(null);
     setFetchError(null);
     setFetchLoading(true);
-    getIngredientById(id)
+    getIngredientById(id, { withPrice: canSeePrice })
       .then((item) => {
         if (cancelled) return;
         if (item.store_id !== store.id) throw new UserFacingError('현재 매장의 식자재가 아니에요.');
@@ -76,7 +77,7 @@ export default function EditIngredientScreen() {
       .catch((e) => { if (!cancelled) setFetchError(getErrorMessage(e, '식자재를 불러오지 못했습니다.')); })
       .finally(() => { if (!cancelled) setFetchLoading(false); });
     return () => { cancelled = true; };
-  }, [id, store?.id, reload]);
+  }, [id, store?.id, reload, canSeePrice]);
 
   const isDirty = !!ingredient && (
     currentStock !== String(ingredient.current_stock)
@@ -84,7 +85,7 @@ export default function EditIngredientScreen() {
       || category !== ingredient.category
       || unit !== ingredient.unit
       || minStock !== String(ingredient.min_stock)
-      || lastPrice !== String(ingredient.last_price ?? '')))
+      || (canSeePrice && lastPrice !== String(ingredient.last_price ?? ''))))
   );
   const bypassLeaveGuard = useConfirmLeave(isDirty && !savedNeedsRefresh, { blockLeave: submitting, message: '지금 나가면 수정한 재고 정보가 저장되지 않아요.' });
 
@@ -113,7 +114,7 @@ export default function EditIngredientScreen() {
       return;
     }
     const price = lastPrice.trim() ? Number(lastPrice) : null;
-    if (canManageStock && price !== null && (!Number.isFinite(price) || price < 0)) {
+    if (canSeePrice && price !== null && (!Number.isFinite(price) || price < 0)) {
       Alert.alert('입력 오류', '단가는 0원 이상으로 입력해주세요.');
       return;
     }
@@ -126,7 +127,8 @@ export default function EditIngredientScreen() {
         unit,
         current_stock: parseFloat(currentStock) || 0,
         min_stock: parseFloat(minStock) || 0,
-        ...(price !== ingredient.last_price && { last_price: price }),
+        // 단가를 못 받은 역할은 단가를 보내지 않는다(받지 못한 '모름'으로 덮어쓰지 않게).
+        ...(canSeePrice && price !== ingredient.last_price && { last_price: price }),
       } : { current_stock: parseFloat(currentStock) || 0 });
       if (active.current !== scope) return;
       if (saved?.cacheRefreshFailed) {
@@ -240,17 +242,19 @@ export default function EditIngredientScreen() {
             </View>
           </View>
 
-          <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>
-          <TextInput
-            style={[styles.input, styles.numericInput]}
-            value={lastPrice}
-            editable={canManageStock && !submitting && !savedNeedsRefresh}
-            accessibilityLabel="식자재 단가"
-            onChangeText={setLastPrice}
-            keyboardType="numeric"
-            placeholder="미확인"
-            placeholderTextColor={Colors.gray400}
-          />
+          {canSeePrice && <>
+            <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>
+            <TextInput
+              style={[styles.input, styles.numericInput]}
+              value={lastPrice}
+              editable={canManageStock && !submitting && !savedNeedsRefresh}
+              accessibilityLabel="식자재 단가"
+              onChangeText={setLastPrice}
+              keyboardType="numeric"
+              placeholder="미확인"
+              placeholderTextColor={Colors.gray400}
+            />
+          </>}
 
         </ScrollView>
       </KeyboardAvoidingView>

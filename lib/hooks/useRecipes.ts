@@ -4,6 +4,7 @@ import { useState, useCallback, useRef, useMemo } from 'react';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import { queryClient, queryKeys, useQueryScope } from '../query';
 import { useAuth } from '../contexts/AuthContext';
+import { useStorePermissions } from './useStorePermissions';
 import {
   getRecipes,
   createRecipeWithIngredients,
@@ -48,10 +49,13 @@ export function useRecipes(): UseRecipesResult {
   const active = useRef(identity);
   active.current = identity;
   const [mutationError, setMutationError] = useState<{ identity: string; message: string } | null>(null);
-  const key = queryKeys.store(scope, storeId ?? '', 'recipes', 'pages', PAGE_SIZE);
+  // 원가는 사장·점장만 받는다(서버도 막음). 권한이 늦게 확정돼도 다시 받도록 키에 넣는다.
+  const includeCost = !!useStorePermissions().isAdmin;
+  const costKey = includeCost ? 'cost' : 'no-cost';
+  const key = queryKeys.store(scope, storeId ?? '', 'recipes', 'pages', PAGE_SIZE, costKey);
   const options = {
     queryKey: key,
-    queryFn: ({ pageParam }: { pageParam: number }) => getRecipes(storeId!, pageParam, PAGE_SIZE),
+    queryFn: ({ pageParam }: { pageParam: number }) => getRecipes(storeId!, pageParam, PAGE_SIZE, includeCost),
     initialPageParam: 0,
     getNextPageParam: (last: RecipeWithIngredients[], pages: RecipeWithIngredients[][]) => last.length === PAGE_SIZE ? pages.length : undefined,
     staleTime: CACHE_TTL, gcTime: 15 * 60_000,
@@ -71,15 +75,15 @@ export function useRecipes(): UseRecipesResult {
       await queryClient.invalidateQueries({ queryKey: queryKeys.store(scope, storeId, 'recipes'), refetchType: 'none' });
     }
     try { await queryClient.fetchInfiniteQuery({
-      queryKey: queryKeys.store(scope, storeId, 'recipes', 'pages', PAGE_SIZE),
-      queryFn: ({ pageParam }) => getRecipes(storeId, pageParam, PAGE_SIZE),
+      queryKey: queryKeys.store(scope, storeId, 'recipes', 'pages', PAGE_SIZE, costKey),
+      queryFn: ({ pageParam }) => getRecipes(storeId, pageParam, PAGE_SIZE, includeCost),
       initialPageParam: 0,
       getNextPageParam: (last: RecipeWithIngredients[], pages: RecipeWithIngredients[][]) => last.length === PAGE_SIZE ? pages.length : undefined,
       staleTime: CACHE_TTL, gcTime: 15 * 60_000,
     }); } catch (e) {
       if (active.current === identity) setMutationError({ identity, message: getErrorMessage(e) });
     }
-  }, [scope, storeId, identity]);
+  }, [scope, storeId, identity, costKey, includeCost]);
   const loadMore = async () => {
     if (!storeId || !query.hasNextPage || query.isFetching) return false;
     await query.fetchNextPage();
@@ -101,7 +105,7 @@ export function useRecipes(): UseRecipesResult {
 
   const remove = useCallback(async (id: string, photoPath?: string | null) => {
     assertCanWrite();
-    const key = queryKeys.store(scope, storeId ?? '', 'recipes', 'pages', PAGE_SIZE);
+    const key = queryKeys.store(scope, storeId ?? '', 'recipes', 'pages', PAGE_SIZE, costKey);
     const cancelling = queryClient.cancelQueries({ queryKey: key });
     const previous = queryClient.getQueryData<InfiniteData<RecipeWithIngredients[], number>>(key);
     const optimistic = previous ? { ...previous, pages: previous.pages.map(page => page.filter(item => item.id !== id)) } : undefined;
@@ -118,7 +122,7 @@ export function useRecipes(): UseRecipesResult {
       if (active.current === identity) setMutationError({ identity, message: getErrorMessage(e) });
       return false;
     }
-  }, [scope, storeId, identity]);
+  }, [scope, storeId, identity, costKey]);
 
   async function bulkUpdateCategory(ids: string[], category: string) {
     assertCanWrite();

@@ -35,7 +35,8 @@ export default function RecipeDetailScreen() {
     try {
       setLoading(true);
       setError(null);
-      const data = await getRecipeById(id);
+      // 원가·재료 줄 단가는 사장·점장만 받는다(서버도 막음).
+      const data = await getRecipeById(id, { includeCost: isAdmin });
       if (request !== loadRequest.current) return;
       if (data.store_id !== store.id) throw new UserFacingError('현재 매장의 레시피가 아니에요.');
       setRecipe(data);
@@ -44,7 +45,7 @@ export default function RecipeDetailScreen() {
     } finally {
       if (request === loadRequest.current) setLoading(false);
     }
-  }, [id, store?.id, canReadRecipes]);
+  }, [id, store?.id, canReadRecipes, isAdmin]);
 
   useFocusEffect(useCallback(() => {
     void loadRecipe();

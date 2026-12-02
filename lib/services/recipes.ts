@@ -4,8 +4,9 @@ import { Recipe, RecipeIngredient, Ingredient } from '../../types';
 import type { RecipeDetails } from '../types/stockRecipe';
 import { newRecipePhotoPath, removeRecipePhoto, uploadRecipePhotoBytes } from './recipePhotos';
 import { UserFacingError } from '../utils/error';
+import { INGREDIENT_COLUMNS, applyIngredientPrices, getIngredientPrices, isMissingFunction, toIngredient } from './ingredients';
 
-// 사진·잔 설명·만드는 법(20261202171000) 칸은 SQL 적용 전 서버에는 없을 수 있어 선택 칸으로 둔다.
+// 사진·잔 설명·만드는 법(20261202171000) 칸. 조회는 이 칸을 이름으로 읽으므로 그 SQL이 먼저 적용돼 있어야 한다.
 // types/index.ts 통합 전까지 여기 교차 타입으로 둔다(AGENTS.md 「협업」).
 export type RecipeWithIngredients = Omit<Recipe, 'cost' | 'margin_rate'> & Partial<RecipeDetails> & {
   cost: number | null;
@@ -13,12 +14,38 @@ export type RecipeWithIngredients = Omit<Recipe, 'cost' | 'margin_rate'> & Parti
   recipe_ingredients: (RecipeIngredient & { ingredient: Ingredient | null })[];
 };
 
-async function withCurrentCosts(rows: RecipeWithIngredients[]): Promise<RecipeWithIngredients[]> {
-  if (!rows.length) return rows;
-  const { data, error } = await supabase.from('recipe_costs').select('recipe_id,cost,margin_rate')
-    .in('recipe_id', rows.map(row => row.id));
-  if (error) throw error;
-  const costs = new Map((data ?? []).map(row => [row.recipe_id, row]));
+/**
+ * 레시피 표에서 읽는 칸. 저장된 원가·마진율(cost, margin_rate)과 재료 단가는 서버가 정규직·파트타이머에게
+ * 읽기를 막으므로(20261202190000) 칸 이름을 적어 읽고, 원가는 사장·점장만 get_recipe_costs로 받는다.
+ */
+const RECIPE_SELECT = `id,store_id,name,category,selling_price,created_at,photo_path,serving_note,steps,recipe_ingredients(*,ingredient:ingredients(${INGREDIENT_COLUMNS}))`;
+
+type RecipeRow = Omit<RecipeWithIngredients, 'cost' | 'margin_rate' | 'recipe_ingredients'> & {
+  recipe_ingredients: (RecipeIngredient & { ingredient: Parameters<typeof toIngredient>[0] | null })[];
+};
+function toRecipe(row: RecipeRow): RecipeWithIngredients {
+  return {
+    ...row,
+    cost: null,
+    margin_rate: null,
+    recipe_ingredients: (row.recipe_ingredients ?? []).map(ri => ({ ...ri, ingredient: ri.ingredient ? toIngredient(ri.ingredient) : null })),
+  };
+}
+
+/** includeCost가 false면(사장·점장이 아님) 원가를 받지 않고 '모름'으로 둔다. */
+async function withCurrentCosts(rows: RecipeWithIngredients[], includeCost: boolean): Promise<RecipeWithIngredients[]> {
+  if (!rows.length || !includeCost) return rows;
+  type CostRow = { recipe_id: string; cost: number | string | null; margin_rate: number | string | null };
+  const ids = rows.map(row => row.id);
+  const { data, error } = await supabase.rpc('get_recipe_costs', { p_recipe_ids: ids });
+  let costRows = data as CostRow[] | null;
+  if (isMissingFunction(error, 'get_recipe_costs')) {
+    // SQL 20261202190000 적용 전 서버 호환(함수가 아직 없을 때만 예전 원가 뷰를 읽는다). 적용 후 지운다.
+    const fallback = await supabase.from('recipe_costs').select('recipe_id,cost,margin_rate').in('recipe_id', ids);
+    if (fallback.error) throw fallback.error;
+    costRows = fallback.data as CostRow[] | null;
+  } else if (error) throw error;
+  const costs = new Map((costRows ?? []).map(row => [row.recipe_id, row]));
   return rows.map(row => {
     const cost = costs.get(row.id);
     if (cost?.cost === null && cost.margin_rate === null) {
@@ -35,11 +62,12 @@ async function withCurrentCosts(rows: RecipeWithIngredients[]): Promise<RecipeWi
 export async function getRecipes(
   storeId: string,
   page?: number,
-  pageSize = 20
+  pageSize = 20,
+  includeCost = false,
 ): Promise<RecipeWithIngredients[]> {
   let query = supabase
     .from('recipes')
-    .select('*, recipe_ingredients(*, ingredient:ingredients(*))')
+    .select(RECIPE_SELECT)
     .eq('store_id', storeId)
     .order('name', { ascending: true })
     .order('id', { ascending: true }); // 이름이 같아도 쪽 경계에서 빠지거나 겹치지 않게
@@ -51,18 +79,29 @@ export async function getRecipes(
 
   const { data, error } = await query;
   if (error) throw new Error(error.message);
-  return withCurrentCosts((data ?? []) as RecipeWithIngredients[]);
+  return withCurrentCosts(((data ?? []) as unknown as RecipeRow[]).map(toRecipe), includeCost);
 }
 
-export async function getRecipeById(id: string): Promise<RecipeWithIngredients> {
+/** includeCost: 사장·점장 화면에서만 true. 원가와 재료 줄 단가(줄별 원가 표시용)를 함께 받는다. */
+export async function getRecipeById(id: string, options: { includeCost?: boolean } = {}): Promise<RecipeWithIngredients> {
   const { data, error } = await supabase
     .from('recipes')
-    .select('*, recipe_ingredients(*, ingredient:ingredients(*))')
+    .select(RECIPE_SELECT)
     .eq('id', id)
     .single();
 
   if (error) throw new Error(error.message);
-  return (await withCurrentCosts([data as RecipeWithIngredients]))[0];
+  const recipe = toRecipe(data as unknown as RecipeRow);
+  if (!options.includeCost) return recipe;
+  const ids = recipe.recipe_ingredients.flatMap(ri => (ri.ingredient ? [ri.ingredient.id] : []));
+  const [costed, prices] = await Promise.all([
+    withCurrentCosts([recipe], true),
+    ids.length ? getIngredientPrices(recipe.store_id, ids) : Promise.resolve(new Map<string, number | null>()),
+  ]);
+  return {
+    ...costed[0],
+    recipe_ingredients: costed[0].recipe_ingredients.map(ri => ({ ...ri, ingredient: ri.ingredient ? applyIngredientPrices(ri.ingredient, prices) : null })),
+  };
 }
 
 export async function createRecipeWithIngredients(
