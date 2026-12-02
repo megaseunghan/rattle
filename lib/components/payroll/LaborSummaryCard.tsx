@@ -87,7 +87,8 @@ export function LaborSummaryCard({ month, isCurrentMonth, loading, error, onRetr
         <Text style={s.rowKey}>파트타이머 {totals.partCount}명</Text>
         <View style={s.rowValue}>
           <Text style={[s.amount, payrollText.num]}>{partPending > 0 && partPending >= totals.partCount ? '작성 전' : won(totals.part)}</Text>
-          {partPending > 0 ? <Text style={s.ratio}>작성 전 {partPending}명 빼고</Text> : <RatioText amount={totals.part} revenue={revenue} />}
+          {partPending >= totals.partCount && partPending > 0 ? null
+            : partPending > 0 ? <Text style={s.ratio}>작성 전 {partPending}명 빼고</Text> : <RatioText amount={totals.part} revenue={revenue} />}
         </View>
       </View>
     </View>
