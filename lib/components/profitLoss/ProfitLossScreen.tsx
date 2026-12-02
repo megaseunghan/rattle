@@ -182,7 +182,7 @@ export function ProfitLossScreen() {
             {metric === 'expense' && (fixed.loading ? <PlCardSkeleton rows={2} />
               : fixed.error ? <PlNotice text="고정 지출을 불러오지 못했어요" action="다시 불러오기" onAction={() => { void fixed.refetch(); }} />
               : fixedSplit && (fixedSplit.paid.length + fixedSplit.pending.length > 0)
-                ? <PlFixedCard split={fixedSplit} onWrite={() => openWithMonth('/expenses', month)} onManage={() => openWithMonth('/expenses', month)} /> : null)}
+                ? <PlFixedCard key={month} split={fixedSplit} onWrite={() => openWithMonth('/expenses', month)} onManage={() => openWithMonth('/expenses', month)} /> : null)}
           </View>
         </GestureDetector>}
       {rows.length > 0 && <PlMonthListCard key={`${year}:${metric}`} year={year} rows={rows} metric={metric} selectedMonth={monthNo}

@@ -55,7 +55,7 @@ export function PlMonthSheet({ visible, onClose, selected, currentMonth, minYear
           <View style={styles.valueRow}><Text style={styles.key}>매출</Text>
             <NumericText style={[styles.value, revenue.amount == null && styles.missing]}>{revenue.amount == null ? '기록 없음' : wonText(revenue)}</NumericText></View>
           <View style={styles.valueRow}><Text style={styles.key}>이익</Text>
-            <NumericText style={[styles.value, profit.amount == null && styles.missing, profit.amount != null && profit.amount < 0 && styles.negative]}>{wonText(profit)}</NumericText></View>
+            <NumericText style={[styles.value, profit.amount == null && styles.missing, profit.amount != null && profit.amount < 0 && styles.negative]}>{profit.missing === 'norev' ? '기록 없음' : wonText(profit)}</NumericText></View>
         </View>
       </Pressable>;
     })}
