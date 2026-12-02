@@ -4,6 +4,8 @@
  * - 매출이 0원인 매장·기간은 '기록 없음'으로 보고 합계·비교에서 뺀다(S27 '매출 기록 없음'과 같은 기준).
  * - 인건비를 모르면 이익은 null('확인 필요'). 0원으로 채우지 않는다(sumKnown).
  * - 글 안내는 한 카드에 2문장까지(질문함 #16).
+ * - 진행 중인 이번 달은 지난달 한 달 전체와 비교하지 않는다(며칠 치와 한 달을 견주면 매달 초 모두 '줄었어요'가 된다). S27과 같은 기준.
+ * - 전체 합계 비교는 두 기간 모두 매출 기록이 있는 매장끼리만 한다.
  */
 import { sumKnown } from '../../utils/financialCoverage';
 
@@ -141,8 +143,16 @@ export function previousWord(period: DashboardPeriod, currentMonth: string): str
 }
 
 /** 큰 금액 아래 비교 한 줄. 기록 없는 기간이면 null. */
-export function compareLine(current: Cell, previous: Cell, word: string): Sentence | null {
+export function compareLine(current: Cell, previous: Cell, word: string, inProgress = false, excluded: string[] = []): Sentence | null {
   if (!current.hasRevenue) return null;
+  if (inProgress) return [{ t: `이번 달이 끝나면 ${word}${josa(word, '과', '와')} 비교해요` }];
+  const line = compareCore(current, previous, word);
+  const compared = line.some(part => part.tone) || line[0].t.endsWith('비슷해요');
+  if (!excluded.length || !compared) return line;
+  return [...line, { t: ` · ${excluded[0]}${excluded.length > 1 ? ` 외 ${excluded.length - 1}곳` : ''} 빼고 비교` }];
+}
+
+function compareCore(current: Cell, previous: Cell, word: string): Sentence {
   if (current.profit == null) return [{ t: `급여 명세를 다 쓰면 ${word}${josa(word, '과', '와')} 비교해요` }];
   if (!previous.hasRevenue) return [{ t: `${word} 기록이 없어 비교할 수 없어요` }];
   if (previous.profit == null) return [{ t: `${word} 인건비를 몰라 비교할 수 없어요` }];
@@ -160,16 +170,19 @@ function marginSentence(cell: Cell): Sentence {
 }
 
 /** 전체 카드 글 안내: 가장 많이 남긴 매장 + 가장 많이 줄어든 매장. */
-export function totalSentences(stores: StoreCells[], total: Cell, word: string): Sentence[] {
+export function totalSentences(stores: StoreCells[], total: Cell, word: string, inProgress = false): Sentence[] {
   if (!total.hasRevenue) return [[{ t: '이 기간에는 매출 기록이 없어요.' }]];
   const lines: Sentence[] = [];
   const known = stores.filter(store => store.current.hasRevenue && store.current.profit != null)
     .sort((a, b) => b.current.profit! - a.current.profit!);
-  if (known.length >= 2) {
+  const unknown = stores.some(store => store.current.hasRevenue && store.current.profit == null);
+  // 이익을 모르는 매장이 있으면 '가장 많이 남긴 매장'을 단정하지 않는다(질문함 #16 '확인 필요' 안내).
+  if (unknown) lines.push([{ t: '급여 명세를 확인할 매장이 있어 이익을 아직 몰라요.' }]);
+  else if (known.length >= 2 && known[0].current.profit! > 0) {
     const top = known[0];
     lines.push([{ t: top.name, tone: 'b' }, { t: `${josa(top.name, '이', '가')} ${manWon(top.current.profit!)}으로 가장 많이 남겼어요.` }]);
   }
-  const drops = known.filter(store => store.previous.hasRevenue && store.previous.profit != null)
+  const drops = inProgress ? [] : known.filter(store => store.previous.hasRevenue && store.previous.profit != null)
     .map(store => ({ store, delta: store.current.profit! - store.previous.profit! }))
     .filter(item => item.delta <= -SIMILAR_WON)
     .sort((a, b) => a.delta - b.delta);
@@ -177,9 +190,8 @@ export function totalSentences(stores: StoreCells[], total: Cell, word: string):
     const { store, delta } = drops[0];
     lines.push([{ t: store.name, tone: 'b' }, { t: `${josa(store.name, '은', '는')} ${word}보다 ` }, { t: `${manWon(-delta)} 덜`, tone: 'neg' }, { t: ' 남겼어요.' }]);
   }
-  if (!lines.length && total.profit == null) lines.push([{ t: '급여 명세를 확인할 매장이 있어 이익을 아직 몰라요.' }]);
   if (!lines.length) lines.push(marginSentence(total));
-  return lines.slice(0, 2);
+  return lines.filter(line => line.length).slice(0, 2);
 }
 
 /** 월별에서 고른 달부터 거슬러 이익이 연속으로 는 달 수. */
@@ -194,11 +206,11 @@ export function profitStreak(cells: Cell[]): number {
 }
 
 /** 매장 카드 글 안내: 앞 기간보다 이익(과 매출) 변화 + 3달 넘게 연속 증가. */
-export function storeSentences(current: Cell, previous: Cell, word: string, period: string, streak: number): Sentence[] {
+export function storeSentences(current: Cell, previous: Cell, word: string, period: string, streak: number, inProgress = false): Sentence[] {
   if (!current.hasRevenue) return [[{ t: `${period}에는 매출 기록이 없어요.` }]];
   if (current.profit == null) return [[{ t: '급여 명세를 확인할 직원이 있어 이익을 아직 몰라요.' }]];
   const lines: Sentence[] = [];
-  if (previous.hasRevenue && previous.profit != null) {
+  if (!inProgress && previous.hasRevenue && previous.profit != null) {
     const delta = current.profit - previous.profit, revenueDelta = current.revenue - previous.revenue;
     const profitPart: Segment = Math.abs(delta) < SIMILAR_WON ? { t: '비슷해요.' }
       : { t: `${manWon(Math.abs(delta))} ${delta > 0 ? '늘었어요.' : '줄었어요.'}`, tone: delta > 0 ? 'pos' : 'neg' };
@@ -210,11 +222,3 @@ export function storeSentences(current: Cell, previous: Cell, word: string, peri
   return lines.filter(line => line.length).slice(0, 2);
 }
 
-/** 인건비를 모르는 매장(고른 기간에 매출 기록이 있는 매장만). */
-export function unknownLaborStores(stores: StoreCells[]): StoreCells[] {
-  return stores.filter(store => store.current.hasRevenue && store.current.profit == null);
-}
-
-export function samePeriod(a: DashboardPeriod, b: DashboardPeriod): boolean {
-  return a.kind === 'month' ? b.kind === 'month' && a.month === b.month : b.kind === 'year' && a.year === b.year;
-}

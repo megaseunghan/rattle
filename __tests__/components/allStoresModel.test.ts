@@ -59,14 +59,23 @@ describe('글', () => {
     expect(josa('카페', '이', '가')).toBe('가');
     expect(josa('Cafe', '이', '가')).toBe('이');
   });
+  const yn = { id: 'a', name: '연남점', current: cell(1, 6_130_000), previous: cell(1, 5_800_000) };
+  const ss = { id: 'b', name: '성수점', current: cell(1, 3_020_000), previous: cell(1, 4_300_000) };
   it('전체 카드: 가장 많이 남긴 매장 + 가장 많이 줄어든 매장, 2문장까지', () => {
-    const stores = [
-      { id: 'a', name: '연남점', current: cell(1, 6_130_000), previous: cell(1, 5_800_000) },
-      { id: 'b', name: '성수점', current: cell(1, 3_020_000), previous: cell(1, 4_300_000) },
-      { id: 'c', name: '카페', current: cell(1, null), previous: cell(1, 1) },
-    ];
-    const lines = totalSentences(stores, cell(1, null), '지난달').map(text);
-    expect(lines).toEqual(['연남점이 613만원으로 가장 많이 남겼어요.', '성수점은 지난달보다 128만원 덜 남겼어요.']);
+    expect(totalSentences([yn, ss], cell(1, 9_150_000), '지난달').map(text)).toEqual(['연남점이 613만원으로 가장 많이 남겼어요.', '성수점은 지난달보다 128만원 덜 남겼어요.']);
+  });
+  it('전체 카드: 이익을 모르는 매장이 있으면 가장 많이 남긴 매장을 단정하지 않는다', () => {
+    const unknown = { id: 'c', name: '카페', current: cell(1, null), previous: cell(1, 1) };
+    expect(totalSentences([yn, ss, unknown], cell(1, null), '지난달').map(text)).toEqual(['급여 명세를 확인할 매장이 있어 이익을 아직 몰라요.', '성수점은 지난달보다 128만원 덜 남겼어요.']);
+  });
+  it('전체 카드: 모두 적자면 가장 많이 남겼다고 하지 않고, 진행 중인 달은 줄어든 매장을 말하지 않는다', () => {
+    const loss = [{ ...yn, current: cell(1_000_000, -72_000) }, { ...ss, current: cell(1_000_000, -100_000) }];
+    expect(totalSentences(loss, cell(2_000_000, -172_000), '지난달').map(text)).toEqual(['연남점은 지난달보다 587만원 덜 남겼어요.']);
+    expect(totalSentences([yn, ss], cell(1, 9_150_000), '지난달', true).map(text)).toEqual(['연남점이 613만원으로 가장 많이 남겼어요.']);
+  });
+  it('진행 중인 이번 달은 지난달 한 달 전체와 비교하지 않는다', () => {
+    expect(text(compareLine(cell(1, 100_000), cell(1, 5_000_000), '지난달', true))).toBe('이번 달이 끝나면 지난달과 비교해요');
+    expect(storeSentences(cell(1_000_000, 100_000), cell(1, 5_000_000), '지난달', '12월', 0, true).map(text)).toEqual(['매출 100만원 중 10%가 남았어요.']);
   });
   it('전체 카드: 매장이 하나면 남은 비율로 안내한다', () => {
     const stores = [{ id: 'a', name: '연남점', current: cell(1_000_000, 250_000), previous: cell(0, null) }];
@@ -97,12 +106,31 @@ describe('화면 자료', () => {
       grid.a[month] = { revenue: 1_000_000, profit: m * 10_000 };
       grid.b[month] = { revenue: 2_000_000, profit: m === 11 ? null : 50_000 };
     }
-    const view = buildDashboardView(grid, [{ id: 'a', name: '연남점' }, { id: 'b', name: '망원점' }], { kind: 'month', month: '2026-11' }, '2026-11');
+    const view = buildDashboardView(grid, [{ id: 'a', name: '연남점' }, { id: 'b', name: '망원점' }], { kind: 'month', month: '2026-11' }, '2026-12');
     expect(view.pages.map(page => page.name)).toEqual(['전체 매장', '연남점', '망원점']);
     expect(view.pages[0].bars[4].cell.profit).toBe(150_000);
     expect(view.pages[0].cell.profit).toBeNull();
     expect(view.unknownLabor.map(store => store.id)).toEqual(['b']);
     expect(view.pages[1].sentences.map(text)).toContain('5달 연속 이익이 늘고 있어요.');
     expect(view.trendRows[0].cells).toHaveLength(6);
+    expect(view.unknownMonth).toBe('2026-11');
+  });
+  it('전체 합계 비교는 두 달 다 기록 있는 매장끼리, 뺀 매장을 밝힌다', () => {
+    const grid: SummaryGrid = {
+      a: { '2026-10': { revenue: 1, profit: 5_000_000 }, '2026-11': { revenue: 1, profit: 5_000_000 } },
+      b: { '2026-10': { revenue: 0, profit: 0 }, '2026-11': { revenue: 1, profit: 1_000_000 } },
+    };
+    const view = buildDashboardView(grid, [{ id: 'a', name: '연남점' }, { id: 'b', name: '합정점' }], { kind: 'month', month: '2026-11' }, '2026-12');
+    expect(view.pages[0].cell.profit).toBe(6_000_000);
+    expect(text(view.pages[0].comparison)).toBe('지난달과 비슷해요 · 합정점 빼고 비교');
+  });
+  it('연도별 올해는 작년 1월~이번 달과 비교한다(작년 12월은 빼고)', () => {
+    const grid: SummaryGrid = { a: {} };
+    for (let m = 1; m <= 12; m++) grid.a[`2025-${String(m).padStart(2, '0')}`] = { revenue: 1, profit: m === 12 ? 90_000_000 : 1_000_000 };
+    for (let m = 1; m <= 11; m++) grid.a[`2026-${String(m).padStart(2, '0')}`] = { revenue: 1, profit: 1_100_000 };
+    const view = buildDashboardView(grid, [{ id: 'a', name: '연남점' }], { kind: 'year', year: 2026 }, '2026-11');
+    expect(view.pages[1].cell.profit).toBe(12_100_000);
+    expect(text(view.pages[1].comparison)).toBe('작년 같은 기간보다 110만원 늘었어요');
+    expect(view.pages[1].bars[1].cell.profit).toBe(101_000_000);
   });
 });

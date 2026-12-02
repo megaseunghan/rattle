@@ -75,7 +75,7 @@ export const StoreCarousel = forwardRef<StoreCarouselHandle, Props>(function Sto
     </ScrollView>
     {storeCount <= DOTS_MAX_STORES && pages.length > 1 && <View style={styles.dots} accessibilityRole="tablist" accessibilityLabel="매장 고르기">
       {pages.map((page, i) => <Pressable key={page.key} accessibilityRole="tab" accessibilityLabel={page.name} accessibilityState={{ selected: i === index }}
-        hitSlop={{ top: 8, bottom: 8 }} onPress={() => { target.current = i; onIndex(i); scroll.current?.scrollTo({ x: i * width, animated: true }); }} style={styles.dotButton}>
+        hitSlop={{ top: 8, bottom: 8, left: 11, right: 11 }} onPress={() => { target.current = i; onIndex(i); scroll.current?.scrollTo({ x: i * width, animated: true }); }} style={styles.dotButton}>
         <View style={[styles.dot, i === index && styles.dotOn]} />
       </Pressable>)}
     </View>}

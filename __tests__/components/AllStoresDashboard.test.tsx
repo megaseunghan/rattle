@@ -46,23 +46,30 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => { await clearQueryData(); }); jest.useRealTimers(); });
 
-async function rendered() {
+async function rendered(total = '10,220,000원') {
   const view = render(<AdminDashboardScreen embedded />);
-  await waitFor(() => expect(screen.getByText('10,220,000원')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(total)).toBeTruthy());
   return view;
 }
 
-it('전체 카드에 매장 합계·지난달 비교·글 안내, 아래 매장별 추이를 보인다', async () => {
+it('진행 중인 이번 달은 지난달 한 달 전체와 비교하지 않는다', async () => {
   await rendered();
-  expect(screen.getByText('지난달보다 2만원 늘었어요')).toBeTruthy();
-  expect(screen.getByText('연남점이 611만원으로 가장 많이 남겼어요.')).toBeTruthy();
+  expect(within(screen.getByTestId('store-card-all')).getByText('이번 달이 끝나면 지난달과 비교해요')).toBeTruthy();
+  expect(screen.queryByText(/지난달보다/)).toBeNull();
+});
+
+it('지난 달은 전체 카드에 매장 합계·지난달 비교·글 안내, 아래 매장별 추이를 보인다', async () => {
+  mockMonth = '2026-10';
+  await rendered('10,200,000원');
+  expect(within(screen.getByTestId('store-card-all')).getByText('지난달보다 2만원 늘었어요')).toBeTruthy();
+  expect(screen.getByText('연남점이 610만원으로 가장 많이 남겼어요.')).toBeTruthy();
   expect(screen.getByText('매장별 추이')).toBeTruthy();
-  expect(screen.getByLabelText('연남점 611만원, 카드로 넘기기')).toBeTruthy();
+  expect(screen.getByLabelText('연남점 610만원, 카드로 넘기기')).toBeTruthy();
   // 칩·원형 차트·근무표·청소 칸이 없다.
   expect(screen.queryByText('이번 주 청소 진행률')).toBeNull();
   expect(screen.queryByLabelText('전체 매장 영업이익')).toBeNull();
   const months = mockGrid.mock.calls[0][1] as string[];
-  expect(months).toEqual(['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+  expect(months).toEqual(['2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10']);
 });
 
 it('추이 줄을 누르면 그 매장 카드로 넘어가고 손익 자세히·매장 홈 바로 가기가 생긴다', async () => {
@@ -87,15 +94,30 @@ it('인건비를 모르는 매장이 있으면 합계는 확인 필요, 확인�
   expect(mockSelectStoreScope).toHaveBeenCalledWith('b', 'payroll');
 });
 
-it('연도별은 올해를 작년 같은 기간과 비교한다', async () => {
-  await rendered();
+it('연도별은 올해를 작년 같은 기간(1~11월)과 비교하고 작년 12월은 뺀다', async () => {
+  // 작년 12월만 크게 두어, 12달 전체와 비교하면 금액이 크게 달라지게 한다.
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, (_id, month) => month === '2025-12' ? 90_000_000 : month.startsWith('2026') ? 1_100_000 : 1_000_000));
+  await rendered('2,200,000원');
   fireEvent.press(screen.getByLabelText('연도별'));
-  await waitFor(() => expect(screen.getByText('2026년')).toBeTruthy());
-  const months = mockGrid.mock.calls.at(-1)![1] as string[];
-  expect(months).toContain('2025-11');
-  expect(months).toContain('2025-12');
-  await waitFor(() => expect(screen.getAllByText(/작년 같은 기간/).length).toBeGreaterThan(0));
+  await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('24,200,000원')).toBeTruthy());
+  expect(within(screen.getByTestId('store-card-all')).getByText('220만원 늘었어요')).toBeTruthy();
   expect(screen.getByLabelText('다음 기간').props.accessibilityState.disabled).toBe(true);
+});
+
+it('카드를 손으로 넘기면 그 매장의 바로 가기가 나온다', async () => {
+  await rendered();
+  const carousel = screen.getByTestId('store-carousel');
+  fireEvent(carousel, 'layout', { nativeEvent: { layout: { width: 335, height: 300 } } });
+  fireEvent.scroll(carousel, { nativeEvent: { contentOffset: { x: 670, y: 0 }, contentSize: { width: 1005, height: 300 }, layoutMeasurement: { width: 335, height: 300 } } });
+  expect(screen.getByLabelText('망원점 홈으로 가기')).toBeTruthy();
+  expect(screen.queryByLabelText('연남점 홈으로 가기')).toBeNull();
+});
+
+it('서버가 권한을 거절하면 기록 없음 대신 권한 안내를 보인다', async () => {
+  mockGrid.mockRejectedValue({ code: '42501', message: 'permission denied' });
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(screen.getByText('전체 매장 손익은 사장님만 볼 수 있어요')).toBeTruthy(), { timeout: 10_000 });
+  expect(screen.queryByText('기록 없음')).toBeNull();
 });
 
 it('이번 달 뒤로는 못 가고 이전 달로는 간다', async () => {

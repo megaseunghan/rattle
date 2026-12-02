@@ -55,17 +55,18 @@ export function useAllStoresDashboard(selectedMonth: string | undefined, setSele
     if (next.kind === 'month') { if (next.month <= currentMonth) setSelectedMonth(next.month); }
     else if (next.year <= Number(currentMonth.slice(0, 4))) setYear(next.year);
   }, [currentMonth, setSelectedMonth]);
-  const changeKind = useCallback((next: 'month' | 'year') => {
+  const changeKind = useCallback((next: 'month' | 'year', toMonth?: string) => {
     if (next === 'year') setYear(Number(month.slice(0, 4)));
+    else if (toMonth && toMonth <= currentMonth) setSelectedMonth(toMonth);
     setKind(next);
-  }, [month]);
+  }, [month, currentMonth, setSelectedMonth]);
 
   const denied = isAccessDenied(query.error);
   return {
     ownedStores, period, currentMonth, canGoNext,
     grid: !enabled || denied ? null : query.data ?? null,
+    enabled,
     loading: enabled && query.isPending,
-    refreshing: enabled && query.isFetching,
     error: enabled && query.isError && !denied,
     denied,
     refetch, step, choose, changeKind,
