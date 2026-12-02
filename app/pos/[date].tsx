@@ -5,7 +5,7 @@ import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
+import { Redirect, useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { Colors } from '../../constants/colors';
 import { usePosAnalytics } from '../../lib/hooks/usePosAnalytics';
@@ -33,8 +33,16 @@ const ItemRow = memo(function ItemRow({ item }: { item: DailyItem }) {
 const renderSalesItem = ({ item }: { item: DailyItem }) => <ItemRow item={item} />;
 const ItemSeparator = () => <View style={styles.separator} />;
 
+const DATE_PARAM = /^\d{4}-\d{2}-\d{2}$/;
+
 export default function PosDateScreen() {
   const { date, from, to } = useLocalSearchParams<{ date: string; from: string; to: string }>();
+  // 예전 '/pos/new' 같은 날짜가 아닌 주소나 조회 범위가 없는 주소는 매출 화면으로 돌려보낸다.
+  if (!DATE_PARAM.test(String(date ?? '')) || !from || !to) return <Redirect href="/pos" />;
+  return <PosDateContent date={String(date)} from={String(from)} to={String(to)} />;
+}
+
+function PosDateContent({ date, from, to }: { date: string; from: string; to: string }) {
 
   const {
     items, allItems, categories, activeCategory, setActiveCategory,

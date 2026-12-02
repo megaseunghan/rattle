@@ -5,12 +5,15 @@ const mockItems = [
   { itemId: '', itemName: '국밥', categoryName: '음료', quantity: 1, totalAmount: 10 },
 ];
 const mockCategories = ['전체', '식사', '음료'];
-jest.mock('expo-router', () => ({ useLocalSearchParams: () => ({ date: '2026-10-01' }), useFocusEffect: () => {}, router: { back: jest.fn() } }));
+let mockParams: Record<string, string> = {};
+jest.mock('expo-router', () => ({ useLocalSearchParams: () => mockParams, useFocusEffect: () => {}, router: { back: jest.fn() },
+  Redirect: ({ href }: { href: string }) => { const { Text } = require('react-native'); return <Text>{`이동:${href}`}</Text>; } }));
 jest.mock('../../lib/hooks/usePosAnalytics', () => ({ usePosAnalytics: () => {
   const [activeCategory, setActiveCategory] = require('react').useState('전체');
   return { allItems: mockItems, items: activeCategory === '전체' ? mockItems : mockItems.filter(item => item.categoryName === activeCategory),
     categories: mockCategories, activeCategory, setActiveCategory, loadingItems: false, error: null, fetchItems: jest.fn() };
 } }));
+beforeEach(() => { mockParams = { date: '2026-10-01', from: '2026-09-30T14:00:00Z', to: '2026-10-01T14:00:00Z' }; });
 it('분류 data 참조가 같아도 선택 변경을 반영하고 동명 상품을 구분한다', () => {
   const view = render(<PosDateScreen />);
   expect(view.getAllByText('국밥')).toHaveLength(2);
@@ -19,4 +22,10 @@ it('분류 data 참조가 같아도 선택 변경을 반영하고 동명 상품�
   expect(view.getByText('10원')).toBeTruthy();
   fireEvent.press(view.getByText('전체'));
   expect(view.getAllByText('국밥')).toHaveLength(2);
+});
+it('예전 /pos/new처럼 날짜가 아닌 주소나 조회 범위가 없는 주소는 매출 화면으로 돌려보낸다', () => {
+  mockParams = { date: 'new' };
+  expect(render(<PosDateScreen />).getByText('이동:/pos')).toBeTruthy();
+  mockParams = { date: '2026-10-01' };
+  expect(render(<PosDateScreen />).getByText('이동:/pos')).toBeTruthy();
 });

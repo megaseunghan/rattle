@@ -90,7 +90,6 @@ function RootNavigator() {
       <Stack.Screen name="settings/store" options={{ headerShown: false }} />
       <Stack.Screen name="settings/members" options={{ headerShown: false }} />
       <Stack.Screen name="pos/[date]" options={{ headerShown: false }} />
-      <Stack.Screen name="pos/new" options={{ headerShown: false }} />
       <Stack.Screen name="profit-loss/index" options={{ headerShown: false }} />
       <Stack.Screen name="mypage/index" options={{ headerShown: false }} />
       <Stack.Screen name="mypage/requests" options={{ headerShown: false }} />

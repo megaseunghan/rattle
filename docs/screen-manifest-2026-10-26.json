@@ -350,20 +350,6 @@
     "review_result": "updated"
   },
   {
-    "id": "S26",
-    "source": "app/pos/new.tsx",
-    "name": "수기 매출",
-    "access": "재무 경로 가드; 쓰기 RLS 확인",
-    "input": "날짜별 기존값 조회 필수; 현금·카드·할인 각각 0 이상 1조 원 미만 안전정수; 현금+카드 합계 양수; 메모",
-    "behavior": "기존 일 합계 채움·변경 전후 확인; 날짜 변경/이탈 초안 보호; 확인·저장 연타 차단; 읽기 실패 시 저장 금지; 충돌 시 초안 유지",
-    "effect": "신규 날짜 insert; 기존값과 일치할 때만 조건부 update; 타 작성 충돌 거절; 저장 성공 후 캐시 갱신 실패는 별도 안내",
-    "family": "SALES",
-    "reviewed_at": "2026-11-02T14:21:39.925513+09:00",
-    "source_sha256": "36098881fd8dba526ff2aaab5d23326e273748670375963e8be930d674304610",
-    "verification": "static_source_only",
-    "review_result": "updated"
-  },
-  {
     "id": "S27",
     "source": "app/profit-loss/index.tsx",
     "name": "상세 손익",
