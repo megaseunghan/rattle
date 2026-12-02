@@ -150,6 +150,8 @@ try{
  const legacySql=await migration('20261117180000_legacy_admin_to_member.sql');
  await db.exec(managerSql);
  await db.exec(legacySql);
+ // 점장 본인 급여·직원 정보 서버 가드(20261202200000)까지 실제 함수와 함께 확인한다.
+ await db.exec(await migration('20261202200000_manager_self_pay_guard.sql'));
  check('legacy admin physically downgraded',(await db.query('SELECT role FROM store_members WHERE id=$1',[member.legacy])).rows[0].role,'member');
  check('legacy cleanup does not auto-appoint',(await as(users.legacy,'SELECT is_store_admin($1) b',[store])).rows[0].b,false);
  check('manager assignment survives cleanup',(await as(users.manager,'SELECT is_store_admin($1) b',[store])).rows[0].b,true);
@@ -169,9 +171,9 @@ try{
  }
  await rejects('manager cannot self-insert manual legacy','STORE_OWNER_REQUIRED',()=>as(users.manager,"INSERT INTO attendance(store_id,employee_id,type,timestamp) VALUES($1,$2,'clock_in',now())",[store,emp.manager]));
  await rejects('manager cannot self schedule insert','STORE_OWNER_REQUIRED',()=>as(users.manager,"INSERT INTO employee_schedules(store_id,employee_id,day_of_week) VALUES($1,$2,2)",[store,emp.manager]));
- await rejects('manager cannot self-delete employee','STORE_OWNER_REQUIRED',()=>as(users.manager,'DELETE FROM employees WHERE id=$1',[emp.manager]));
- await rejects('manager cannot self-resign','STORE_OWNER_REQUIRED',()=>as(users.manager,'UPDATE employees SET is_active=false WHERE id=$1',[emp.manager]));
- await rejects('manager cannot unlink self','STORE_OWNER_REQUIRED',()=>as(users.manager,'UPDATE employees SET user_id=NULL WHERE id=$1',[emp.manager]));
+ await rejects('manager cannot self-delete employee','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'DELETE FROM employees WHERE id=$1',[emp.manager]));
+ await rejects('manager cannot self-resign','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE employees SET is_active=false WHERE id=$1',[emp.manager]));
+ await rejects('manager cannot unlink self','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE employees SET user_id=NULL WHERE id=$1',[emp.manager]));
  for(const who of ['manager','owner']) {
   const target=who==='owner'?'manager':'regular';
   check(`${who} allowed schedule update`,(await as(users[who],'UPDATE employee_schedules SET is_working=false WHERE employee_id=$1 RETURNING id',[emp[target]])).rows.length,1);
@@ -179,7 +181,11 @@ try{
  for(const who of ['regular','part','legacy'])await rejects(`${who} legacy manual insert denied`,'row-level security',()=>as(users[who],"INSERT INTO attendance(store_id,employee_id,type,timestamp) VALUES($1,$2,'clock_in',now())",[store,emp[who]]));
  await rejects('self schedule request cannot arrive approved','row-level security',()=>as(users.regular,"INSERT INTO schedule_requests(store_id,employee_id,days,status) VALUES($1,$2,'[]','approved')",[store,emp.regular]));
  check('manager self schedule request remains pending',(await as(users.manager,"INSERT INTO schedule_requests(store_id,employee_id,days) VALUES($1,$2,'[]') RETURNING status",[store,emp.manager])).rows[0].status,'pending');
+ // 사장이 정산 완료한 점장 본인 급여도 점장 본인 근무 저장(실제 save_daily_work)이 정산 완료만 풀 수 있어야 한다.
+ await db.query("SELECT set_config('request.jwt.claim.sub','',false)");
+ await db.query('UPDATE payroll SET is_settled=true,settled_at=now() WHERE employee_id=$1',[emp.manager]);
  let day=(await as(users.manager,"SELECT * FROM save_daily_work($1,'2026-10-12',60,'QA self submit',NULL)",[emp.manager])).rows[0];
+ check('manager own daily save unsettles own payroll through guard',(await db.query('SELECT bool_or(is_settled) s, count(*)::int n FROM payroll WHERE employee_id=$1',[emp.manager])).rows[0],{s:false,n:1});
  check('PT manager own daily work pending',day.status,'pending');
  await rejects('manager own daily approval refused','DAILY_WORK_FORBIDDEN',()=>as(users.manager,"SELECT review_daily_work($1,1,'approved','')",[day.id]));
  day=(await as(users.owner,"SELECT * FROM review_daily_work($1,1,'approved','owner checked')",[day.id])).rows[0];
@@ -218,8 +224,9 @@ try{
   check('shared payroll projection returns authorized active roster',(await payroll(users[who])).rows.length,4);
   check('shared visibility grants no management',(await as(users[who],'SELECT is_store_admin($1) b',[store])).rows[0].b,false);
  }
- await rejects('self payroll source cannot bypass review','STORE_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET worked_minutes=100 WHERE employee_id=$1',[emp.manager]));
- check('manager can still edit own payroll non-attendance fields',(await as(users.manager,'UPDATE payroll SET income_tax=201 WHERE employee_id=$1 RETURNING id',[emp.manager])).rows.length,1);
+ await rejects('self payroll source cannot bypass review','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET worked_minutes=100 WHERE employee_id=$1',[emp.manager]));
+ await rejects('manager cannot edit own payroll fields (owner writes)','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET income_tax=201 WHERE employee_id=$1 RETURNING id',[emp.manager]));
+ await rejects('manager cannot settle own payroll','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET is_settled=true,settled_at=now() WHERE employee_id=$1',[emp.manager]));
  const recipesSql=await migration('20260609_stock_member_access.sql');
  await db.exec(`CREATE TABLE recipes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),store_id uuid,name text,category text,selling_price numeric,cost numeric,margin_rate numeric);
  CREATE TABLE ingredients(id uuid PRIMARY KEY,last_price numeric);CREATE TABLE recipe_ingredients(recipe_id uuid,ingredient_id uuid,quantity numeric,unit text);`);

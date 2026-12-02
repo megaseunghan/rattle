@@ -130,6 +130,21 @@ await rejects(as(users.manager, 'UPDATE public.employee_wage_history SET employe
 await ok(as(users.manager, "INSERT INTO public.employee_wage_history(store_id, employee_id, effective_date, base_salary) VALUES ($1, $2, '2026-12-01', 2700000)", [store, emp.regular]), 'manager wage for regular');
 await ok(as(users.owner, "INSERT INTO public.employee_wage_history(store_id, employee_id, effective_date, base_salary) VALUES ($1, $2, '2026-12-01', 3200000)", [store, emp.manager]), 'owner wage for manager');
 
+// 3-1) 교차검증 보강: 여러 행 한 번에 정산(본인 행 섞임), ON CONFLICT, 이미 풀린 행 다시 풀기, 다른 매장 본인 행, 삭제된 매장.
+await ok(as(users.owner, "INSERT INTO public.payroll(store_id, employee_id, year_month, gross) VALUES ($1, $2, '2026-12', 2500000)", [store, emp.regular]), 'owner inserts regular payroll');
+await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE store_id=$1 AND NOT is_settled', [store]), 'bulk settle including own row');
+check((await db.query("SELECT is_settled FROM public.payroll WHERE employee_id=$1 AND year_month='2026-12'", [emp.regular])).rows[0].is_settled, false, 'bulk settle rolled back as a whole');
+await rejects(as(users.manager, "INSERT INTO public.payroll(store_id, employee_id, year_month, gross) VALUES ($1, $2, '2026-12', 1) ON CONFLICT (employee_id, year_month) DO UPDATE SET gross=excluded.gross", [store, emp.manager]), 'manager self upsert');
+await rejects(as(users.manager, "UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1 AND year_month='2026-12'", [emp.manager]), 'no-op unsettle on already unsettled own row');
+// 다른 매장(점장이 아니라 직원인 매장)의 본인 행은 이 가드가 막지 않는다(권한은 그 매장 RLS가 판단).
+await db.query("INSERT INTO public.employees(id, store_id, user_id, name) VALUES ($1, $2, $3, '다른 매장 본인')", [id(34), otherStore, users.manager]);
+await ok(as(users.manager, "UPDATE public.employees SET phone='010-1212-3434' WHERE id=$1", [id(34)]), 'own row in store where not manager');
+// 매장이 삭제(소프트 삭제)되면 점장 판정이 풀려 가드도 걸리지 않는다.
+await db.query('UPDATE public.stores SET deleted_at=now() WHERE id=$1', [store]);
+await ok(as(users.manager, "UPDATE public.employees SET phone='010-5656-7878' WHERE id=$1", [emp.manager]), 'deleted store is not managed');
+await db.query('UPDATE public.stores SET deleted_at=NULL WHERE id=$1', [store]);
+await rejects(as(users.manager, "UPDATE public.employees SET phone='010-0000-0000' WHERE id=$1", [emp.manager]), 'guard back after restore');
+
 // 4) 점장에서 빠지면(사장이 지정 해제) 본인 행 가드도 풀린다 — 판정은 현재 점장 여부 기준.
 await db.query('DELETE FROM private.store_managers WHERE user_id=$1', [users.manager]);
 await ok(as(users.manager, "UPDATE public.employees SET phone='010-7777-8888' WHERE id=$1", [emp.manager]), 'not manager anymore');
@@ -141,8 +156,10 @@ for (const fn of ['private.is_manager_self_row(uuid,uuid)', 'private.guard_manag
     check((await db.query('SELECT has_function_privilege($1, $2, $3) AS ok', [role, fn, 'EXECUTE'])).rows[0].ok, false, `${role} cannot execute ${fn}`);
   }
 }
-const triggers = (await db.query(`SELECT tgname FROM pg_trigger WHERE tgrelid='public.payroll'::regclass AND NOT tgisinternal ORDER BY tgname`)).rows.map(row => row.tgname);
-check(triggers[0], 'a_manager_self_pay_guard', 'guard runs before other payroll BEFORE triggers');
+for (const table of ['employees', 'employee_wage_history', 'payroll']) {
+  const first = (await db.query(`SELECT tgname FROM pg_trigger WHERE tgrelid=$1::regclass AND NOT tgisinternal ORDER BY tgname LIMIT 1`, [`public.${table}`])).rows[0].tgname;
+  check(first, 'a_manager_self_pay_guard', `guard runs first on ${table}`);
+}
 const later = (await readdir(dir)).filter(name => name.endsWith('.sql') && name > MIGRATION);
 for (const name of later) {
   const text = await migration(name);
