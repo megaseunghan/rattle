@@ -1,12 +1,15 @@
 /**
  * 달력 위 이번 달 합계 카드(S25 B안). 금액 + 지난달 비교 + 세부 최대 3행(이름 뒤 비율 칩, 홈 손익 세부와 같은 형식).
  * 불러오는 중은 값 자리만 스켈레톤, 실패는 0원 대신 안내 + 다시 불러오기, 빈 달은 안내 문구.
+ * 매입·비용(S06 v2)은 비교 뒤 덧붙임 글(suffix)과 아래 세 달 막대(bars)를 더 쓴다. 매출은 둘 다 넘기지 않는다.
  */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { CardStyle } from '../../../constants/designTokens';
 import { Fonts } from '../../../constants/fonts';
 import type { MonthComparison, ShareChip } from '../../sales/salesMonth';
+import type { MonthBar } from '../../ledger/spendMonth';
+import { MonthCompareBars, MonthCompareBarsSkeleton } from './MonthCompareBars';
 import { NumericText } from '../ui/NumericText';
 import { Skeleton, SkeletonGroup } from '../skeleton';
 
@@ -20,12 +23,19 @@ export type LedgerSummaryState =
   | { kind: 'loading'; rows: readonly string[] }
   | { kind: 'error'; title: string; body: string; onRetry: () => void }
   | { kind: 'empty'; title: string; body: string; actionLabel?: string; onAction?: () => void }
-  | { kind: 'ready'; amount: number; prefix?: string; comparison: MonthComparison | null; rows: readonly BreakdownRow[] };
+  | { kind: 'ready'; amount: number; prefix?: string; suffix?: string; comparison: MonthComparison | null; rows: readonly BreakdownRow[] };
 
-export function LedgerSummaryCard({ title, state }: { title: string; state: LedgerSummaryState }) {
+export interface LedgerSummaryBars {
+  items: readonly MonthBar[];
+  onSelect: (month: string) => void;
+}
+
+export function LedgerSummaryCard({ title, state, bars }: { title: string; state: LedgerSummaryState; bars?: LedgerSummaryBars }) {
   return <View style={s.card} testID="ledger-summary">
     <Text style={s.label}>{title}</Text>
     <SummaryBody state={state} />
+    {bars && state.kind === 'loading' && <MonthCompareBarsSkeleton />}
+    {bars && (state.kind === 'ready' || state.kind === 'empty') && <MonthCompareBars bars={bars.items} onSelect={bars.onSelect} />}
   </View>;
 }
 
@@ -65,9 +75,10 @@ function SummaryBody({ state }: { state: LedgerSummaryState }) {
       <NumericText style={s.amount}>{Math.round(state.amount).toLocaleString('ko-KR')}</NumericText>
       <Text style={s.won}>원</Text>
     </Text>
-    {(state.prefix || comparison) && <Text style={s.compare}>
+    {(state.prefix || comparison || state.suffix) && <Text style={s.compare}>
       {state.prefix}
       {comparison && <>{comparison.lead} <Text style={comparison.direction === 'up' ? s.up : s.down}>{comparison.emphasis}</Text></>}
+      {state.suffix ? `${comparison || state.prefix ? ' · ' : ''}${state.suffix}` : null}
     </Text>}
     {state.rows.length > 0 && <View style={s.rows}>
       {state.rows.map(row => <View key={row.label} style={s.row}>
