@@ -1,3 +1,4 @@
+/// <reference types="node" />
 /**
  * 화면 목록 검사(scripts/validate-screen-coverage.mjs) 계약.
  * - 실제 라우트마다 예정(planned)이 아닌 명세 행이 정확히 하나 있어야 한다.
