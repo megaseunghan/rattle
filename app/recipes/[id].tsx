@@ -62,7 +62,7 @@ export default function RecipeDetailScreen() {
           if (!deleteAccess.current.allowed || deleteAccess.current.id !== id || deleteAccess.current.storeId !== recipe?.store_id) return;
           try {
             setSaving(true);
-            await deleteRecipe(id);
+            await deleteRecipe(id, recipe?.photo_path);
             router.back();
           } catch (e: any) {
             Alert.alert('삭제 실패', getErrorMessage(e));
@@ -132,14 +132,15 @@ export default function RecipeDetailScreen() {
               <Text style={styles.recipeName}>{recipe.name}</Text>
               <Text style={styles.recipeCategory}>{recipe.category}</Text>
             </View>
-            <View style={styles.priceBadge}>
+            {/* S07 결정 3: 판매가·원가·마진은 사장·점장 화면에서만 */}
+            {isAdmin && <View style={styles.priceBadge}>
               <NumericText style={styles.priceValue}>{recipe.selling_price.toLocaleString()}원</NumericText>
-            </View>
+            </View>}
           </View>
 
-          <View style={styles.divider} />
+          {isAdmin && <View style={styles.divider} />}
 
-          <View style={styles.statsRow}>
+          {isAdmin && <View style={styles.statsRow}>
             <View style={styles.statBox}>
               <Text style={styles.statLabel}>원가</Text>
               <NumericText style={styles.statValue}>{costKnown ? `${cost.toLocaleString()}원` : '확인 필요'}</NumericText>
@@ -152,11 +153,11 @@ export default function RecipeDetailScreen() {
               <Text style={styles.statLabel}>마진율</Text>
               <NumericText style={[styles.statValue, { color: marginColor }]}>{costKnown && marginRate !== null ? `${marginRate.toFixed(1)}%` : '확인 필요'}</NumericText>
             </View>
-          </View>
+          </View>}
         </View>
 
         <Text style={styles.sectionTitle}>재료 목록</Text>
-        {recipe.recipe_ingredients.length === 0 && <Text style={styles.statLabel}>{canManageRecipes ? '등록된 재료가 없어 원가와 마진을 계산할 수 없어요. 수정에서 재료를 추가해주세요.' : '등록된 재료가 없어 원가와 마진을 계산할 수 없어요.'}</Text>}
+        {recipe.recipe_ingredients.length === 0 && <Text style={styles.statLabel}>{!isAdmin ? '아직 재료를 적지 않았어요.' : canManageRecipes ? '등록된 재료가 없어 원가와 마진을 계산할 수 없어요. 수정에서 재료를 추가해주세요.' : '등록된 재료가 없어 원가와 마진을 계산할 수 없어요.'}</Text>}
         <View style={styles.ingredientsCard}>
           {recipe.recipe_ingredients.map((ri, idx) => (
             <View key={idx} style={[styles.riRow, idx > 0 && styles.riBorder]}>
@@ -164,11 +165,11 @@ export default function RecipeDetailScreen() {
                 <Text style={styles.riName}>{ri.ingredient?.name ?? '재료 확인 필요'}</Text>
                 <Text style={styles.riQuantity}>{ri.quantity}{ri.unit}</Text>
               </View>
-              <View style={styles.riRight}>
+              {isAdmin && <View style={styles.riRight}>
                 <NumericText style={styles.riCost}>
                   {ri.ingredient && ri.ingredient.last_price != null ? `${recipeLineCost(ri.quantity, ri.unit ?? ri.ingredient.unit, ri.ingredient).toLocaleString(undefined, { maximumFractionDigits: 0 })}원` : '확인 필요'}
                 </NumericText>
-              </View>
+              </View>}
             </View>
           ))}
         </View>

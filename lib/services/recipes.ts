@@ -1,8 +1,13 @@
 import { invalidateCachedStore } from './cacheInvalidation';
 import { supabase } from '../supabase';
 import { Recipe, RecipeIngredient, Ingredient } from '../../types';
+import type { RecipeDetails } from '../types/stockRecipe';
+import { newRecipePhotoPath, removeRecipePhoto, uploadRecipePhotoBytes } from './recipePhotos';
+import { UserFacingError } from '../utils/error';
 
-export type RecipeWithIngredients = Omit<Recipe, 'cost' | 'margin_rate'> & {
+// 사진·잔 설명·만드는 법(20261202171000) 칸은 SQL 적용 전 서버에는 없을 수 있어 선택 칸으로 둔다.
+// types/index.ts 통합 전까지 여기 교차 타입으로 둔다(AGENTS.md 「협업」).
+export type RecipeWithIngredients = Omit<Recipe, 'cost' | 'margin_rate'> & Partial<RecipeDetails> & {
   cost: number | null;
   margin_rate: number | null;
   recipe_ingredients: (RecipeIngredient & { ingredient: Ingredient | null })[];
@@ -36,7 +41,8 @@ export async function getRecipes(
     .from('recipes')
     .select('*, recipe_ingredients(*, ingredient:ingredients(*))')
     .eq('store_id', storeId)
-    .order('name', { ascending: true });
+    .order('name', { ascending: true })
+    .order('id', { ascending: true }); // 이름이 같아도 쪽 경계에서 빠지거나 겹치지 않게
 
   if (page !== undefined) {
     const from = page * pageSize;
@@ -142,13 +148,19 @@ export async function getRecipesByCategory(storeId: string, category: string): P
   return (data ?? []) as { id: string; name: string }[];
 }
 
-export async function deleteRecipe(id: string): Promise<void> {
+/**
+ * 레시피 줄을 먼저 지우고 사진은 그다음에 정리한다(줄 삭제가 실패해도 사진이 사라지지 않게).
+ * 사진 정리 실패는 삭제를 실패로 만들지 않는다(남은 파일은 레시피 관리자가 지울 수 있음, 20261202171000).
+ */
+export async function deleteRecipe(id: string, photoPath?: string | null): Promise<void> {
   const { error } = await supabase
     .from('recipes')
     .delete()
     .eq('id', id);
 
   if (error) throw new Error(error.message);
+  // 그 레시피 폴더(<매장>/<레시피>/…)의 사진만 지운다(다른 레시피 사진을 잘못 지우지 않게).
+  if (photoPath && photoPath.split('/')[1] === id) await removeRecipePhoto(photoPath);
   await invalidateCachedStore();
 }
 
@@ -213,4 +225,46 @@ export async function updateRecipeCategories(storeId: string, ids: string[], cat
     .in('id', [...new Set(ids)]).eq('store_id', storeId);
   if (error) throw new Error(error.message);
   await invalidateCachedStore(storeId);
+}
+
+export type RecipePhotoChange = { kind: 'keep' } | { kind: 'remove' } | { kind: 'new'; bytes: ArrayBuffer };
+
+export interface SaveRecipeDetailsInput {
+  storeId: string;
+  recipeId: string;
+  servingNote: string;
+  steps: string[];
+  photo: RecipePhotoChange;
+  previousPhotoPath: string | null;
+}
+
+/** 입력을 서버 제약(잔 설명 80자, 단계 20개·300자, 빈 단계 없음)에 맞춰 다듬는다. */
+export function normalizeRecipeDetails(servingNote: string, steps: readonly string[]): { serving_note: string | null; steps: string[] } {
+  const note = servingNote.trim().slice(0, 80);
+  return { serving_note: note || null, steps: steps.map(step => step.trim().slice(0, 300)).filter(Boolean).slice(0, 20) };
+}
+
+/**
+ * 사진·잔 설명·만드는 법 저장. 새 사진은 먼저 올리고, 레시피 줄을 바꾼 뒤 예전 사진을 지운다.
+ * 레시피 줄을 못 바꾸면 방금 올린 사진을 지운다. 예전 사진 정리 실패는 저장을 실패로 만들지 않는다.
+ */
+export async function saveRecipeDetails(input: SaveRecipeDetailsInput): Promise<{ photoPath: string | null; cacheRefreshFailed?: boolean }> {
+  const { serving_note, steps } = normalizeRecipeDetails(input.servingNote, input.steps);
+  const uploaded = input.photo.kind === 'new' ? newRecipePhotoPath(input.storeId, input.recipeId) : null;
+  if (uploaded && input.photo.kind === 'new') await uploadRecipePhotoBytes(uploaded, input.photo.bytes);
+  const photoPath = input.photo.kind === 'keep' ? input.previousPhotoPath : uploaded;
+  // 사진을 그대로 두면 사진 칸은 보내지 않는다(그 사이 다른 사람이 바꾼 사진을 옛 경로로 덮지 않게).
+  const patch = input.photo.kind === 'keep' ? { serving_note, steps } : { serving_note, steps, photo_path: photoPath };
+  const { data, error } = await supabase.from('recipes').update(patch)
+    .eq('id', input.recipeId).eq('store_id', input.storeId).select('id');
+  if (error || !data?.length) {
+    if (uploaded) await removeRecipePhoto(uploaded);
+    if (error) throw new Error(error.message);
+    throw new UserFacingError('이 레시피를 고칠 수 없어요.');
+  }
+  if (input.photo.kind !== 'keep' && input.previousPhotoPath && input.previousPhotoPath !== photoPath) await removeRecipePhoto(input.previousPhotoPath);
+  // 저장은 끝났다. 화면 새로고침 실패를 '저장 실패'로 알리면 다시 저장(사진 재업로드)하게 되므로 따로 알린다.
+  try { await invalidateCachedStore(input.storeId, ['recipes', 'recipe-photos']); }
+  catch { return { photoPath, cacheRefreshFailed: true }; }
+  return { photoPath };
 }

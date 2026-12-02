@@ -29,19 +29,29 @@ jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: (...args: unk
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u' }, store: { id: 's' }, devPreviewMode: mockMode, currentRole: mockAdmin ? 'admin' : 'member' }) }));
 jest.mock('../../lib/hooks/useStorePermissions', () => ({ useStorePermissions: () => ({ canReadRecipes: true, canManageRecipes: mockManage, canManageStock: mockManage, canAdjustStock: mockReady, isPartTime: !mockManage, isAdmin: mockAdmin, permissionsReady: mockReady }) }));
 jest.mock('../../lib/hooks/useIngredients', () => ({ useIngredients: () => ({ data: mockPickerIngredients, loading: false, hasMore: false, refetch: mockRefetch, update: mockUpdate, create: mockCreate }) }));
-jest.mock('../../lib/hooks/useRecipes', () => ({ useRecipes: () => ({ data: mockRecipesPopulated ? [mockRecipe()] : [], loading: false, hasMore: false, refetch: mockRefetch, remove: mockRemove, create: mockCreate, bulkUpdateCategory: jest.fn() }) }));
+let mockHasMore = false;
+let mockLoadMoreFailed = false;
+const mockLoadMore = jest.fn();
+jest.mock('../../lib/hooks/useRecipes', () => ({ useRecipes: () => ({ data: mockRecipesPopulated ? [mockRecipe()] : [], loading: false, hasMore: mockHasMore, loadingMore: false, fetching: false, loadMoreFailed: mockLoadMoreFailed, loadMore: mockLoadMore, refetch: mockRefetch, remove: mockRemove, create: mockCreate, bulkUpdateCategory: jest.fn() }) }));
 jest.mock('../../lib/hooks/useCategories', () => ({ useCategories: () => ({ categories: ['유제품'], refetch: mockRefetch }) }));
 jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ syncCatalog: jest.fn() }) }));
 jest.mock('../../lib/hooks/useConfirmLeave', () => ({ useConfirmLeave: () => jest.fn() }));
 jest.mock('../../lib/services/ingredients', () => ({ getIngredientById: jest.fn(async () => mockIngredient()), updateIngredient: jest.fn(), createIngredient: jest.fn() }));
 jest.mock('../../lib/services/recipes', () => ({ getRecipeById: jest.fn(async () => mockRecipe()), deleteRecipe: (...args: unknown[]) => mockRemove(...args), getRecipesByCategory: jest.fn(async () => []), upsertRecipesFromCatalog: jest.fn(), updateRecipeFull: jest.fn() }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
+jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }), SafeAreaView: ({ children }: any) => children }));
+jest.mock('../../lib/hooks/useRecipePhotoUrls', () => ({ useRecipePhotoUrls: () => ({ urls: {}, failed: false }) }));
+let mockStockItems: any[] = [];
+jest.mock('../../lib/hooks/useStockOverview', () => ({ useStockOverview: () => ({ items: mockStockItems, checks: new Map(), categoryOrder: ['유제품'],
+  categoryManager: { categories: ['유제품'], loading: false, add: jest.fn(), rename: jest.fn(), remove: jest.fn(), refetch: jest.fn() },
+  loading: false, error: null, checksFailed: false, checksLoading: false, refetch: jest.fn(), confirm: jest.fn() }) }));
+jest.mock('../../lib/query/useRefreshOnReturn', () => ({ useRefreshOnReturn: () => undefined }));
 jest.mock('../../lib/components/GlassBackdrop', () => ({ GlassBackdrop: () => null }));
 jest.mock('../../lib/components/CategoryManageModal', () => ({ CategoryManageModal: () => null }));
 jest.mock('../../lib/components/CatalogImportModal', () => ({ CatalogImportModal: () => null }));
 jest.mock('../../lib/components/BulkCategoryModal', () => ({ BulkCategoryModal: () => null }));
 jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => visible ? children : null }));
-beforeEach(() => { jest.clearAllMocks(); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockUpdate.mockResolvedValue(undefined); });
+beforeEach(() => { jest.clearAllMocks(); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockStockItems = []; mockHasMore = false; mockLoadMoreFailed = false; mockLoadMore.mockResolvedValue(true); mockUpdate.mockResolvedValue(undefined); mockRemove.mockResolvedValue(true); });
 it('PT 재고 상세는 수량만 편집하고 저장 payload도 한 필드뿐이다', async () => {
   await renderAsync(<StockDetail />);
   expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
@@ -92,53 +102,74 @@ it('PT는 레시피 상세를 읽지만 수정·삭제 행동은 없다', async 
   mockParams = { id: 'r' };
   await renderAsync(<RecipeDetail />);
   expect(screen.getByText('라떼')).toBeTruthy();
+  // S07 결정 3: 판매가·원가·마진은 사장·점장만
+  expect(screen.queryByText('5,000원')).toBeNull();
+  expect(screen.queryByText('마진율')).toBeNull();
   expect(screen.queryByText('수정')).toBeNull();
   expect(screen.queryByText('레시피 삭제')).toBeNull();
 });
 it('조회된 원가가 미확인이면 상세는 원가와 마진에 확인 필요를 표시한다', async () => {
-  mockRecipeCost = null;
+  mockRecipeCost = null; mockAdmin = true;
   mockRecipeIngredients = [{ id: 'line', ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
   await renderAsync(<RecipeDetail />);
   expect(screen.getAllByText('확인 필요')).toHaveLength(3);
 });
-it('PT 독립 목록은 POS 동기화·분류관리·등록을 제공하지 않는다', () => {
+it('PT 레시피 목록·빈 화면에는 추가·포스 가져오기 입구가 없다', () => {
   render(<Recipes />);
-  expect(screen.queryByLabelText('POS 메뉴 동기화')).toBeNull();
-  expect(screen.queryByLabelText('레시피 카테고리 관리')).toBeNull();
-  expect(screen.queryByText('레시피 등록')).toBeNull();
+  expect(screen.getByText('아직 등록한 레시피가 없어요')).toBeTruthy();
+  expect(screen.queryByText('레시피 추가하기')).toBeNull();
+  expect(screen.queryByText('포스 메뉴 가져오기')).toBeNull();
 });
-it('PT 재고 탭에서 레시피 세그먼트를 열 수 있고 빈 화면의 등록 CTA는 없다', () => {
+it('PT 재고 빈 화면에는 품목 추가 입구가 없고, 레시피 탭도 섞이지 않는다', () => {
   render(<StockScreen />);
-  expect(screen.queryByText('재고 등록')).toBeNull();
-  fireEvent.press(screen.getByRole('tab', { name: '레시피' }));
-  expect(screen.getByText('등록된 레시피가 없어요')).toBeTruthy();
-  expect(screen.queryByText('레시피 등록')).toBeNull();
-  expect(screen.queryByLabelText('레시피 추가')).toBeNull();
+  expect(screen.getByText('등록된 재고가 없어요')).toBeTruthy();
+  expect(screen.queryByText('품목 추가하기')).toBeNull();
+  expect(screen.queryByRole('tab', { name: '레시피' })).toBeNull();
 });
-
-it('PT의 실제 레시피 목록 카드도 삭제와 분류 관리 행동을 숨긴다', async () => {
+it('PT 레시피 시트는 만드는 법만 보이고 원가·고치기·지우기는 없다', () => {
   mockRecipesPopulated = true; render(<Recipes />);
-  expect(screen.getByText('라떼')).toBeTruthy();
-  expect(screen.queryByLabelText('라떼 레시피 삭제')).toBeNull();
-  expect(screen.queryByLabelText('레시피 카테고리 관리')).toBeNull();
-  expect(screen.queryByLabelText('POS 메뉴 동기화')).toBeNull();
+  fireEvent.press(screen.getByLabelText('라떼 레시피 보기'));
+  expect(screen.getByText('만드는 법')).toBeTruthy();
+  for (const text of ['사장·점장만 보여요', '판매가', '레시피 고치기', '레시피 지우기']) expect(screen.queryByText(text)).toBeNull();
 });
-it('기존 관리 권한이 있는 직원의 목록 등록·분류·삭제 행동은 유지한다', () => {
+it('정규직은 레시피를 고칠 수 있지만 원가·지우기는 보이지 않는다', () => {
   mockManage = true; mockRecipesPopulated = true; render(<Recipes />);
-  expect(screen.getByLabelText('POS 메뉴 동기화')).toBeTruthy();
-  expect(screen.getByLabelText('레시피 카테고리 관리')).toBeTruthy();
-  expect(screen.getByLabelText('라떼 레시피 삭제')).toBeTruthy();
-  fireEvent.press(screen.getByText('새 레시피'));
-  expect(mockPush).toHaveBeenCalledWith('/recipes/new');
+  fireEvent.press(screen.getByLabelText('라떼 레시피 보기'));
+  expect(screen.getByText('레시피 고치기')).toBeTruthy();
+  expect(screen.queryByText('레시피 지우기')).toBeNull();
+  expect(screen.queryByText('사장·점장만 보여요')).toBeNull();
+});
+it('사장·점장은 판매가·원가·마진율과 지우기를 본다', async () => {
+  mockManage = true; mockAdmin = true; mockRecipesPopulated = true;
+  mockRecipeIngredients = [{ id: 'line', ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  render(<Recipes />);
+  fireEvent.press(screen.getByLabelText('라떼 레시피 보기'));
+  expect(screen.getByText('사장·점장만 보여요')).toBeTruthy();
+  expect(screen.getByText('5,000원')).toBeTruthy();
+  fireEvent.press(screen.getByText('레시피 지우기'));
+  expect(alert.mock.calls[0][0]).toBe('라떼 레시피를 지울까요?');
+  await alert.mock.calls[0][2]!.find(button => button.text === '지우기')!.onPress!();
+  expect(mockRemove).toHaveBeenCalledWith('r', undefined);
+  alert.mockRestore();
+});
+it('원가를 모르면 사장·점장 시트에 확인 필요를 보인다(0원 아님)', () => {
+  mockManage = true; mockAdmin = true; mockRecipesPopulated = true; mockRecipeCost = null;
+  mockRecipeIngredients = [{ id: 'line', ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+  render(<Recipes />);
+  fireEvent.press(screen.getByLabelText('라떼 레시피 보기'));
+  expect(screen.getAllByText('확인 필요')).toHaveLength(2);
+  expect(screen.queryByText('0원')).toBeNull();
 });
 
 it('삭제 확인창을 연 뒤 PT 권한으로 바뀌면 이전 확인 콜백도 쓰지 않는다', () => {
-  mockManage = true; mockRecipesPopulated = true;
+  mockManage = true; mockAdmin = true; mockRecipesPopulated = true;
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const view = render(<Recipes />);
-  fireEvent.press(screen.getByLabelText('라떼 레시피 삭제'));
-  const confirm = alert.mock.calls[0][2]!.find(button => button.text === '삭제')!.onPress!;
-  mockManage = false; view.rerender(<Recipes />);
+  fireEvent.press(screen.getByLabelText('라떼 레시피 보기'));
+  fireEvent.press(screen.getByText('레시피 지우기'));
+  const confirm = alert.mock.calls[0][2]!.find(button => button.text === '지우기')!.onPress!;
+  mockManage = false; mockAdmin = false; view.rerender(<Recipes />);
   confirm();
   expect(mockRemove).not.toHaveBeenCalled();
   alert.mockRestore();
@@ -211,4 +242,28 @@ it('레시피 미리보기에서 개당 용량을 저장하지 않는다', async
   fireEvent.changeText(screen.getByPlaceholderText('예: 500'),'500');
   await fireEventAsync.press(screen.getByLabelText('개당 용량 저장'));
   expect(require('../../lib/services/ingredients').updateIngredient).not.toHaveBeenCalled();
+});
+
+it('정규직 레시피 고치기 화면에는 예상 원가·마진율이 없다(판매가 입력은 유지)', async () => {
+  mockManage = true; mockParams = { id: 'r' };
+  mockRecipeIngredients = [{ ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+  await renderAsync(<RecipeNew />);
+  expect(screen.queryByText('예상 원가')).toBeNull();
+  expect(screen.queryByText(/단가 3원/)).toBeNull();
+  expect(screen.getByText('판매가 (원)')).toBeTruthy();
+});
+it('사장·점장 레시피 고치기 화면은 예상 원가를 그대로 보인다', async () => {
+  mockManage = true; mockAdmin = true; mockParams = { id: 'r' };
+  mockRecipeIngredients = [{ ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+  await renderAsync(<RecipeNew />);
+  expect(screen.getByText('예상 원가')).toBeTruthy();
+});
+
+it('레시피 다음 쪽 받기가 실패하면 계속 다시 부르지 않고 다시 불러오기를 보인다', async () => {
+  mockRecipesPopulated = true; mockHasMore = true; mockLoadMoreFailed = true;
+  const view = await renderAsync(<Recipes />);
+  await view.rerenderAsync(<Recipes />); await view.rerenderAsync(<Recipes />);
+  expect(mockLoadMore).toHaveBeenCalledTimes(1);
+  await fireEventAsync.press(screen.getByText('다시 불러오기'));
+  expect(mockLoadMore).toHaveBeenCalledTimes(2);
 });

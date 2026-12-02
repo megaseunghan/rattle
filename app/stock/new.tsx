@@ -15,7 +15,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
@@ -40,16 +40,19 @@ function NewIngredientScreenForm() {
   const { store } = useAuth();
   const { create } = useIngredients();
   const { categories } = useCategories();
+  // 재고 확인 시트의 '품목 추가하기'는 그 분류를 미리 고른 채 연다(S07).
+  const { category: categoryParam } = useLocalSearchParams<{ category?: string }>();
+  const initialCategory = typeof categoryParam === 'string' ? categoryParam.slice(0, 40) : '';
 
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(initialCategory);
   const [unit, setUnit] = useState<string>(STOCK_UNITS[0]);
   const [currentStock, setCurrentStock] = useState('0');
   const [minStock, setMinStock] = useState('0');
   const [lastPrice, setLastPrice] = useState('0');
   const [submitting, setSubmitting] = useState(false);
 
-  const isDirty = name.trim().length > 0 || category.trim().length > 0
+  const isDirty = name.trim().length > 0 || category !== initialCategory
     || currentStock !== '0' || minStock !== '0' || lastPrice !== '0';
   const bypassLeaveGuard = useConfirmLeave(isDirty, { message: '지금 나가면 입력한 재고 정보가 저장되지 않아요.' });
 

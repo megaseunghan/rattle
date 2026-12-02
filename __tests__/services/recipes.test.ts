@@ -24,7 +24,10 @@ describe('recipes 서비스', () => {
       const builder = {
         select: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
-        order: jest.fn().mockResolvedValue({ data: mockData, error: null }),
+        // 이름순 다음 id순(쪽 경계 안정): 두 번째 order가 결과를 돌려준다
+        order: jest.fn()
+          .mockImplementationOnce(function (this: unknown) { return this; })
+          .mockResolvedValueOnce({ data: mockData, error: null }),
       };
       const costBuilder = {
         select: jest.fn().mockReturnThis(),
@@ -35,6 +38,7 @@ describe('recipes 서비스', () => {
       const result = await getRecipes('store-1');
 
       expect(result).toEqual(mockData);
+      expect(builder.order).toHaveBeenNthCalledWith(2, 'id', { ascending: true });
     });
   });
 
