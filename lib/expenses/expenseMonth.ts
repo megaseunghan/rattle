@@ -1,11 +1,12 @@
 /**
  * 비용 달력(S06 v2) 계산. 한 달 비용 = 직접 적은 비용 + 매달 나가는 고정비 발생분 + (이번 달 고정비가 없을 때) 예전 월 단위 고정비 이월.
  * 사장·점장·정규직 모두 같은 공식이다(예전 화면의 관리자 합계 규칙). 반복 규칙으로 옮겨진 예전 고정비 원본(adoptedSourceIds)은 빼서 두 번 세지 않는다.
- * 오늘보다 뒤 날짜는 '예정'이다: 합계·비교에 넣지 않고 'n원 더 나갈 예정'으로 따로 보인다.
+ * '예정'은 매달 나가는 고정비 발생분 중 오늘보다 뒤 날짜뿐이다: 합계·비교에 넣지 않고 'n원 더 나갈 예정'으로 따로 보인다.
+ * 직접 적은 비용은 날짜가 오늘 뒤여도 예전 화면처럼 이미 적힌 비용으로 센다.
  */
 import type { ExpenseCategory } from '../../types';
 import type { DatedExpense } from '../types/expenses';
-import type { RecurringFixedExpenseOccurrence } from '../types/recurringExpenses';
+import type { RecurringFixedExpenseMonth, RecurringFixedExpenseOccurrence } from '../types/recurringExpenses';
 import { diffLine, shareChip, sumAmounts, sumUpToDay } from '../ledger/spendMonth';
 import type { ShareChip } from '../sales/salesMonth';
 import type { LedgerTone } from '../components/ledger/LedgerRow';
@@ -27,7 +28,7 @@ export interface ExpenseEntry {
   amount: number;
   /** 이 달 안의 날짜. 날짜를 모르는 예전 기록·이월 고정비는 null(달 전체 금액) */
   date: string | null;
-  /** 오늘보다 뒤 날짜(아직 나가지 않음) */
+  /** 오늘보다 뒤 날짜의 반복 고정비 발생분(아직 나가지 않음) */
   scheduled: boolean;
   /** 매달 나가는 고정비의 날(반복 발생분만) */
   paymentDay: number | null;
@@ -59,7 +60,7 @@ export function buildExpenseEntries({ month, today, expenses, carried, schedule 
   const manual: ExpenseEntry[] = expenses.filter(item => !adopted.has(item.id)).map(item => {
     const date = inMonth(item.occurred_on);
     return { key: item.id, kind: 'manual', category: item.category, name: item.name, amount: Number(item.amount), date,
-      scheduled: !!date && date > today, paymentDay: null, expense: item, ruleId: null };
+      scheduled: false, paymentDay: null, expense: item, ruleId: null };
   });
   const recurring: ExpenseEntry[] = schedule.occurrences.filter(item => item.year_month === month).map(item => ({
     key: item.id, kind: 'recurring', category: '고정비', name: item.name, amount: Number(item.amount), date: inMonth(item.occurred_on),
@@ -140,4 +141,25 @@ export function expenseIconOf(category: ExpenseCategory): { name: string; tone: 
 /** 고정비는 사장·점장만 고친다. 정규직은 마케팅·공과금·시설보수만 적고 고친다. */
 export function canEditCategory(category: ExpenseCategory, isAdmin: boolean): boolean {
   return category !== '고정비' || isAdmin;
+}
+
+/**
+ * 이번 달 발생분이 없는 반복 고정비 규칙(사장·점장이 다시 켜거나 고칠 수 있게 고정비 카드 아래에 보인다).
+ * 이번 달 직접 적은 원본에서 나온 규칙은 그 원본 줄로 고치므로 뺀다(예전 화면과 같은 규칙).
+ */
+export function idleRulesOf(month: RecurringFixedExpenseMonth | null, expenses: readonly DatedExpense[], yearMonth: string):
+  { id: string; name: string; note: string }[] {
+  if (!month) return [];
+  const occurring = new Set(month.occurrences.filter(item => item.year_month === yearMonth).map(item => item.rule_id));
+  return month.rules
+    .filter(rule => !occurring.has(rule.id) && !expenses.some(source => source.id === rule.source_expense_id && source.year_month === yearMonth))
+    .map(rule => {
+      const start = rule.latest.effective_month;
+      const label = `${Number(start.slice(5, 7))}월`;
+      const note = !rule.latest.active ? `${label}부터 나가지 않음`
+        : start > yearMonth ? `${label}부터 매달 ${rule.latest.payment_day}일`
+        : rule.latest.end_month && rule.latest.end_month < yearMonth ? `${Number(rule.latest.end_month.slice(5, 7))}월까지 나갔어요`
+        : '이번 달 나가지 않아요';
+      return { id: rule.id, name: rule.latest.name, note };
+    });
 }

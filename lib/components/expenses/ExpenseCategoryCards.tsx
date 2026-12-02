@@ -19,17 +19,20 @@ export interface ExpenseCategoryCardsProps {
   loading: boolean;
   month: string;
   isAdmin: boolean;
-  /** 오지 않은 달이 아니라 지금 적을 수 있는지(지난 달·이번 달) */
-  canAdd: boolean;
   rowItem: (entry: ExpenseEntry, grouped: boolean) => LedgerRowItem;
   onAdd: (category: ExpenseCategory) => void;
   /** 예전 월 단위 고정비 이월이 있으면(사장·점장) 이번 달로 옮기기 */
   onCopyCarried?: () => void;
+  /** 이번 달 나가지 않는 반복 고정비 규칙(사장·점장만 — 중단·종료·아직 시작 전). 눌러서 다시 켜거나 고친다. */
+  idleRules?: readonly IdleRule[];
+  onOpenRule?: (ruleId: string) => void;
 }
+
+export interface IdleRule { id: string; name: string; note: string }
 
 const SKELETON_CARDS = 3;
 
-export function ExpenseCategoryCards({ groups, loading, month, isAdmin, canAdd, rowItem, onAdd, onCopyCarried }: ExpenseCategoryCardsProps) {
+export function ExpenseCategoryCards({ groups, loading, month, isAdmin, rowItem, onAdd, onCopyCarried, idleRules = [], onOpenRule }: ExpenseCategoryCardsProps) {
   if (loading) {
     return <SkeletonGroup label="분류별 불러오는 중" style={s.stack}>
       {Array.from({ length: SKELETON_CARDS }, (_, index) => <View key={index} style={[s.card, s.skRow]}>
@@ -64,10 +67,15 @@ export function ExpenseCategoryCards({ groups, loading, month, isAdmin, canAdd, 
           ? group.entries.map((entry, index) => <LedgerRow key={entry.key} item={rowItem(entry, true)} divider={index > 0} />)
           : <View style={s.empty}>
             <Text style={s.emptyText}>{monthNumber}월에 적은 {group.category}가 없어요</Text>
-            {editable && canAdd && <Pressable onPress={() => onAdd(group.category)} accessibilityRole="button" accessibilityLabel={`${group.category} 적기`} style={s.emptyAction}>
+            {editable && <Pressable onPress={() => onAdd(group.category)} accessibilityRole="button" accessibilityLabel={`${group.category} 적기`} style={s.emptyAction}>
               <Text style={s.emptyActionText}>적기</Text>
             </Pressable>}
           </View>}
+        {group.category === '고정비' && isAdmin && idleRules.length > 0 && onOpenRule && <View style={s.idle}>
+          <Text style={s.idleHead}>이번 달 나가지 않는 고정비</Text>
+          {idleRules.map(rule => <LedgerRow key={rule.id} item={{ key: rule.id, title: rule.name, sub: rule.note, amount: '—', scheduled: true,
+            accessibilityLabel: `${rule.name}, ${rule.note}, 이번 달 나가지 않아요, 고치기`, onPress: () => onOpenRule(rule.id) }} />)}
+        </View>}
         {hasCarried && isAdmin && onCopyCarried && <Pressable onPress={onCopyCarried} accessibilityRole="button" style={s.foot}>
           <Text style={s.footAction}>지난달 고정비를 이번 달로 옮기기</Text>
         </Pressable>}
@@ -100,5 +108,7 @@ const s = StyleSheet.create({
   emptyActionText: { fontFamily: Fonts.wantedSemiBold, fontSize: 14, color: Colors.action },
   foot: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderTopColor: Colors.hairline, marginTop: 4 },
   footAction: { fontFamily: Fonts.wantedSemiBold, fontSize: 14, color: Colors.action },
+  idle: { borderTopWidth: 1, borderTopColor: Colors.hairline, marginTop: 4, paddingTop: 8 },
+  idleHead: { fontFamily: Fonts.wantedMedium, fontSize: 13, color: Colors.gray500 },
   footNote: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500, textAlign: 'center' },
 });

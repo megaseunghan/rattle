@@ -143,3 +143,14 @@ describe('조사', () => {
     expect(diffLine(100_000, 101_000, '2026-11', TODAY)).toBe('지난달 이때와 비슷해요');
   });
 });
+
+describe('예정 판정', () => {
+  it('직접 적은 비용은 날짜가 오늘 뒤여도 예정이 아니라 이미 적힌 비용으로 센다', () => {
+    const entries = buildExpenseEntries({ month: '2026-11', today: TODAY,
+      expenses: [expense('선결제 광고', '마케팅', 50_000, '2026-11-30')], carried: [], schedule: { occurrences: [], adoptedSourceIds: [] } });
+    expect(entries[0].scheduled).toBe(false);
+    expect(spentUpToDay(entries, null)).toBe(50_000);
+    expect(scheduledTotal(entries)).toBe(0);
+    expect(expenseCalendar(entries).scheduledDays.size).toBe(0);
+  });
+});

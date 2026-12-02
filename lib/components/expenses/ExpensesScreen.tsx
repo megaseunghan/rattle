@@ -12,6 +12,8 @@ import { useTabPager } from '../../contexts/TabPagerContext';
 import { canGoNextMonth, formatMonthLabel, formatWon, kstDate, shiftMonth, type CalendarDay } from '../../calendar/monthGrid';
 import type { ExpenseEntry } from '../../expenses/expenseMonth';
 import { useExpenseLedger } from '../../hooks/useExpenseLedger';
+import { useRecurringFixedExpenses } from '../../hooks/useRecurringFixedExpenses';
+import { idleRulesOf } from '../../expenses/expenseMonth';
 import { useRefreshOnReturn } from '../../query/useRefreshOnReturn';
 import { AmountCalendar } from '../ledger/AmountCalendar';
 import { LedgerDaySheet } from '../ledger/LedgerDaySheet';
@@ -27,7 +29,6 @@ import { ExpenseEditorSheet, type ExpenseEditorHandle } from './ExpenseEditorShe
 type LedgerTab = 'calendar' | 'list';
 const TABS = [{ key: 'calendar', label: '달력' }, { key: 'list', label: '목록' }] as const;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
-const NO_DATES: ReadonlySet<string> = new Set();
 const EXPENSE_SCREEN_DOMAINS = ['expenses'] as const;
 const TOAST_MS = 1800;
 
@@ -48,6 +49,8 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
   useRefreshOnReturn({ active, storeId: store?.id, domains: EXPENSE_SCREEN_DOMAINS });
   const openEntry = useCallback((entry: ExpenseEntry) => { setOpenDate(null); editor.current?.openEntry(entry); }, []);
   const ledger = useExpenseLedger({ month, today, active, isAdmin, onOpenEntry: openEntry });
+  const recurring = useRecurringFixedExpenses(month);
+  const idleRules = useMemo(() => (isAdmin ? idleRulesOf(recurring.data, ledger.expenses.expenses, month) : []), [isAdmin, recurring.data, ledger.expenses.expenses, month]);
   const legacyCarried = useMemo(() => ledger.undated.filter(entry => entry.kind === 'carried' && entry.expense).map(entry => entry.expense!), [ledger.undated]);
 
   const showToast = useCallback((message: string) => {
@@ -62,7 +65,7 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
   }
   async function onRefresh() {
     setRefreshing(true);
-    try { await ledger.refetchAll(); } finally { setRefreshing(false); }
+    try { await Promise.all([ledger.refetchAll(), ...(isAdmin ? [recurring.refetch()] : [])]); } finally { setRefreshing(false); }
   }
   const retry = useCallback(() => { void ledger.refetch(); }, [ledger.refetch]);
   const describe = useCallback((day: CalendarDay) => {
@@ -102,13 +105,13 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
           {ledger.undated.map((entry, index) => <LedgerRow key={entry.key} item={ledger.rowItem(entry, false)} divider={index > 0} />)}
         </View>}
         {showBody && <ExpenseCategoryCards groups={ledger.categoryGroups} loading={ledger.loading} month={month} isAdmin={isAdmin}
-          canAdd rowItem={ledger.rowItem} onAdd={category => editor.current?.openAdd(firstAddDay, category)}
+          rowItem={ledger.rowItem} idleRules={idleRules} onOpenRule={ruleId => editor.current?.openRule(ruleId)} onAdd={category => editor.current?.openAdd(firstAddDay, category)}
           onCopyCarried={legacyCarried.length > 0 ? () => editor.current?.openCopy() : undefined} />}
       </ScrollView>
       <LedgerDaySheet date={openDate} today={today} rows={sheet.rows} total={sheet.total} scheduledOnly={sheet.scheduledOnly} what="비용"
         blockedReason={ledger.loading ? '비용을 불러오는 중이에요.' : null}
         onAdd={date => { setOpenDate(null); editor.current?.openAdd(date); }} onClose={() => setOpenDate(null)} />
-      <ExpenseEditorSheet ref={editor} yearMonth={month} today={today} isAdmin={isAdmin} ledger={ledger.expenses} legacyCarried={legacyCarried}
+      <ExpenseEditorSheet ref={editor} yearMonth={month} today={today} isAdmin={isAdmin} ledger={ledger.expenses} recurring={recurring} legacyCarried={legacyCarried}
         onChanged={ledger.refetchAll} onSaved={showToast} />
       <InlineToast message={toast ?? ''} bottom={24} />
     </SafeAreaView>

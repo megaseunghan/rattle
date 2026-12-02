@@ -7,7 +7,12 @@ import { ExpensesScreen } from '../../lib/components/expenses/ExpensesScreen';
 // 계정 전환 시 닫힘, 이월 고정비 전체 복사, 고정비는 반복 편집기 — 을 새 화면에서 다시 확인한다.
 jest.mock('../../lib/components/EvidencePanel', () => ({ EvidencePanel: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: any) => children, useSafeAreaInsets: () => ({ top: 0, left: 0, right: 0, bottom: 34 }) }));
-jest.mock('@react-native-community/datetimepicker', () => () => null);
+// 날짜 고르기: 누르면 mockPickDate를 고른 것으로 한다(iOS 휠 onChange(_, date) 모양).
+let mockPickDate = new Date(2026, 10, 3, 12);
+jest.mock('@react-native-community/datetimepicker', () => ({ onChange, testID }: any) => {
+  const { Pressable } = require('react-native');
+  return <Pressable testID={testID ?? 'date-picker'} onPress={() => onChange({ type: 'set' }, mockPickDate)} />;
+});
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'fixed-rule' }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => (visible ? children : null) }));
@@ -69,7 +74,7 @@ function withFixedSchedule() {
   mockExpenses = { '2026-11': [expense('전기 요금', '공과금', 400_000, '2026-11-18')] };
   mockSchedule = { '2026-11': { occurrences: [occurrence('월세', '2026-11-25', 2_800_000), occurrence('정수기', '2026-11-30', 29_900)], adoptedSourceIds: [] } };
   mockRecurringData = { rules: [{ id: '월세', source_expense_id: null, latest_revision: 1, latest: { name: '월세', amount: 2_800_000, payment_day: 25, effective_month: '2026-01', end_month: null, active: true } }],
-    occurrences: [], adoptedSourceIds: [] };
+    occurrences: [occurrence('월세', '2026-11-25', 2_800_000)], adoptedSourceIds: [] };
 }
 
 it('이미 나간 비용만 합계에 넣고, 남은 고정비는 "더 나갈 예정"과 점선 칸으로 보인다', async () => {
@@ -161,7 +166,10 @@ it('예전 월 단위 고정비는 모두 날짜를 정해야 이번 달로 옮�
   fireEvent.press(screen.getByText('지난달 고정비를 이번 달로 옮기기'));
   await act(async () => { fireEvent.press(screen.getByLabelText('비용 저장')); });
   expect(mockCopy).not.toHaveBeenCalled();
-  fireEvent.changeText(screen.getByLabelText('임대료 날짜'), '2026-11-03');
+  expect(screen.getByText('모든 고정비의 날짜를 골라 주세요.')).toBeTruthy();
+  expect(screen.queryByText(/YYYY|2026-11/)).toBeNull();
+  fireEvent.press(screen.getByLabelText('임대료 날짜 고르기 전, 고르기'));
+  fireEvent.press(screen.getByTestId('expense-date-wheel'));
   await act(async () => { fireEvent.press(screen.getByLabelText('비용 저장')); });
   expect(mockCopy).toHaveBeenCalledWith([{ id: '임대료', occurred_on: '2026-11-03' }]);
 });
@@ -184,6 +192,36 @@ it('당겨 새로고침은 세 달의 비용과 고정비 발생분을 함께 �
   const { RefreshControl } = require('react-native');
   const view = await renderScreen();
   await act(async () => { await view.UNSAFE_getByType(RefreshControl).props.onRefresh(); });
-  expect(mockRefetch).toHaveBeenCalledTimes(3);
+  expect(mockRefetch).toHaveBeenCalledTimes(4); // 세 달 비용 + 사장의 반복 규칙
   expect(mockScheduleRefetch).toHaveBeenCalledTimes(3);
+});
+
+it('이번 달 나가지 않는 반복 고정비 규칙도 사장은 고정비 카드에서 열어 다시 켤 수 있다', async () => {
+  mockRecurringData = { rules: [{ id: 'stop', source_expense_id: null, latest_revision: 2,
+    latest: { name: '렌탈', amount: 29_900, payment_day: 30, effective_month: '2026-10', end_month: null, active: false } }], occurrences: [], adoptedSourceIds: [] };
+  await renderScreen();
+  const fixed = screen.getByTestId('expense-group-고정비');
+  expect(within(fixed).getByText('이번 달 나가지 않는 고정비')).toBeTruthy();
+  expect(within(fixed).getByText('10월부터 나가지 않음')).toBeTruthy();
+  expect(within(fixed).getByLabelText('고정비 적기')).toBeTruthy();
+  fireEvent.press(within(fixed).getByRole('button', { name: /^렌탈/ }));
+  expect(screen.getByLabelText('고정비 항목명').props.value).toBe('렌탈');
+});
+
+it('정규직에게는 나가지 않는 반복 고정비 줄을 보이지 않는다', async () => {
+  mockAuth = employee;
+  mockRecurringData = { rules: [{ id: 'stop', source_expense_id: null, latest_revision: 1,
+    latest: { name: '렌탈', amount: 1, payment_day: 1, effective_month: '2026-10', end_month: null, active: false } }], occurrences: [], adoptedSourceIds: [] };
+  await renderScreen();
+  expect(screen.queryByText('이번 달 나가지 않는 고정비')).toBeNull();
+});
+
+it('이미 오늘 뒤 날짜로 적힌 비용은 날짜를 그대로 두고 금액만 고칠 수 있다', async () => {
+  mockExpenses = { '2026-11': [expense('선결제', '마케팅', 50_000, '2026-11-30')] };
+  await renderScreen();
+  fireEvent.press(screen.getByRole('button', { name: /^선결제, 11월 30일/ }));
+  fireEvent.changeText(screen.getByDisplayValue('50000'), '60000');
+  await act(async () => { fireEvent.press(screen.getByLabelText('비용 저장')); });
+  expect(mockUpdate).toHaveBeenCalledWith('선결제', { name: '선결제', amount: 60_000, occurred_on: '2026-11-30' });
+  expect(screen.queryByText('오늘 이후 날짜에는 적을 수 없어요.')).toBeNull();
 });

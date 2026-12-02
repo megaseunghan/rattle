@@ -3,7 +3,8 @@
  * - 적기: 분류 네 버튼(고정비는 사장·점장만) + 이름 + 금액 + '쓴 날'(달력에서 누른 날, 이 달 안·오늘까지만 바꿀 수 있음).
  * - 고정비는 매달 반복 일정 편집기(RecurringFixedExpensesPanel)로 넘긴다.
  * - 저장 후 시트를 닫지 않고 증빙 첨부를 보인다('완료'로 닫기). 고치기에서 '항목 삭제'.
- * - 예전 월 단위 고정비 이월은 날짜를 모두 정해야 이번 달로 전체 복사한다(일부만 저장하지 않음).
+ * - 예전 월 단위 고정비 이월은 날짜를 모두 골라야 이번 달로 전체 복사한다(일부만 저장하지 않음).
+ * - 고정비의 '다음 달 변경 예정' 표시는 반복 편집기가 맡는다.
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
@@ -15,7 +16,7 @@ import { Fonts } from '../../../constants/fonts';
 import type { ExpenseCategory } from '../../../types';
 import type { DatedExpense } from '../../types/expenses';
 import { useAuth } from '../../contexts/AuthContext';
-import { useRecurringFixedExpenses } from '../../hooks/useRecurringFixedExpenses';
+import type { useRecurringFixedExpenses } from '../../hooks/useRecurringFixedExpenses';
 import type { useExpenses } from '../../hooks/useExpenses';
 import { formatDayLabel, formatWon } from '../../calendar/monthGrid';
 import { daysInMonth } from '../../work/dates';
@@ -36,6 +37,8 @@ export interface ExpenseEditorHandle {
   openEntry: (entry: ExpenseEntry) => void;
   /** 예전 월 단위 고정비를 날짜를 정해 이번 달로 전체 복사 */
   openCopy: () => void;
+  /** 이번 달 발생분이 없는 반복 고정비 규칙 고치기(사장·점장) */
+  openRule: (ruleId: string) => void;
 }
 
 export interface ExpenseEditorSheetProps {
@@ -43,6 +46,8 @@ export interface ExpenseEditorSheetProps {
   today: string;
   isAdmin: boolean;
   ledger: ReturnType<typeof useExpenses>;
+  /** 반복 고정비 규칙(사장·점장 편집용, 화면이 한 번만 받아 넘긴다) */
+  recurring: ReturnType<typeof useRecurringFixedExpenses>;
   /** 이번 달에 보이는 예전 월 단위 고정비 이월 */
   legacyCarried: readonly DatedExpense[];
   onChanged: () => Promise<void>;
@@ -56,9 +61,8 @@ const toDate = (value: string) => new Date(Number(value.slice(0, 4)), Number(val
 const fromDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorSheetProps>(function ExpenseEditorSheet(
-  { yearMonth, today, isAdmin, ledger, legacyCarried, onChanged, onSaved }, ref) {
+  { yearMonth, today, isAdmin, ledger, recurring, legacyCarried, onChanged, onSaved }, ref) {
   const { store, user, storeRole, canManageStore, devPreviewMode } = useAuth();
-  const recurring = useRecurringFixedExpenses(yearMonth);
   const fixedEditor = useRef<FixedExpenseEditorHandle>(null);
   const [visible, setVisible] = useState(false);
   const [mode, setMode] = useState<Mode>('add');
@@ -67,7 +71,8 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState('');
-  const [picker, setPicker] = useState(false);
+  /** 열린 날짜 고르기: 'entry'(쓴 날) 또는 복사할 고정비 ID */
+  const [picker, setPicker] = useState<string | null>(null);
   const [copyDates, setCopyDates] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [savedId, setSavedId] = useState<string>();
@@ -81,7 +86,7 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   useEffect(() => { setVisible(false); }, [identity]);
 
   function reset(next: Mode) {
-    setMode(next); setSavedId(undefined); setError(''); setPicker(false);
+    setMode(next); setSavedId(undefined); setError(''); setPicker(null);
   }
 
   useImperativeHandle(ref, () => ({
@@ -102,6 +107,10 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
       if (item.category === '고정비') { fixedEditor.current?.openSource(item); return; }
       reset('edit'); setCategory(item.category); setEditing(item); setName(item.name); setAmount(String(item.amount));
       setDate(item.occurred_on ?? ''); setVisible(true);
+    },
+    openRule: ruleId => {
+      const rule = isAdmin ? recurring.data?.rules.find(item => item.id === ruleId) : undefined;
+      if (rule) fixedEditor.current?.openRule(rule);
     },
     openCopy: () => {
       if (!isAdmin || legacyCarried.length === 0) return;
@@ -124,6 +133,7 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
 
   async function saveCopy(savedIdentity: string) {
     try {
+      if (legacyCarried.some(item => !copyDates[item.id])) throw new UserFacingError('모든 고정비의 날짜를 골라 주세요.');
       const dates = legacyCarried.map(item => ({ id: item.id, occurred_on: validateExpenseDate(copyDates[item.id] ?? '') }));
       if (dates.some(item => !item.occurred_on.startsWith(`${yearMonth}-`))) throw new UserFacingError('모든 날짜를 이 달 안으로 정해 주세요.');
       savingRef.current = true; setSaving(true);
@@ -145,7 +155,8 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
     if (!Number.isFinite(value) || value <= 0) { setError('금액을 확인해 주세요.'); return; }
     try {
       if (date || !editing || editing.occurred_on) validateExpenseDate(date);
-      if (date && date > today) throw new UserFacingError('오늘 이후 날짜에는 적을 수 없어요.');
+      // 새로 적을 때만 오늘 뒤를 막는다. 이미 오늘 뒤 날짜로 적힌 비용은 그 날짜 그대로 고칠 수 있다.
+      if (date && date > today && date !== editing?.occurred_on) throw new UserFacingError('오늘 이후 날짜에는 적을 수 없어요.');
     } catch (e) { setError(getErrorMessage(e)); return; }
     setError('');
     savingRef.current = true; setSaving(true);
@@ -174,19 +185,14 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
     ]);
   }
 
-  function scheduledChange(sourceId: string): string | null {
-    const next = recurring.data?.rules.find(rule => rule.source_expense_id === sourceId && rule.latest.effective_month > yearMonth)?.latest;
-    if (!next) return null;
-    const from = `${Number(next.effective_month.slice(5, 7))}월부터`;
-    return next.active ? `다음 달 변경 예정 · ${from} ${formatWon(next.amount)} · 매달 ${next.payment_day}일` : `다음 달 변경 예정 · ${from} 나가지 않아요`;
-  }
-
   const locked = saving || !!savedId;
   const title = mode === 'copy' ? '고정비 이번 달로 옮기기' : mode === 'edit' ? `${category ?? ''} 고치기` : '비용 적기';
   const monthStart = toDate(`${yearMonth}-01`);
   const lastDay = `${yearMonth}-${String(daysInMonth(yearMonth)).padStart(2, '0')}`;
-  const monthEnd = toDate(lastDay < today ? lastDay : today);
-  const change = editing ? scheduledChange(editing.id) : null;
+  const latestAllowed = [lastDay < today ? lastDay : today, editing?.occurred_on?.startsWith(`${yearMonth}-`) ? editing.occurred_on : '']
+    .reduce((a, b) => (b > a ? b : a));
+  const monthEnd = toDate(latestAllowed);
+  const pickerStart = latestAllowed;
 
   return <>
     {isAdmin && <RecurringFixedExpensesPanel ref={fixedEditor} rowsVisible={false} recurring={recurring} yearMonth={yearMonth}
@@ -209,9 +215,16 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
           <ScrollView style={s.body} keyboardShouldPersistTaps="handled" contentContainerStyle={s.fields}>
             {mode === 'copy' ? <>
               <Text style={s.hint}>지난달까지 적은 고정비를 이 달 비용으로 옮겨요. 금액은 그대로이고, 모두 날짜를 정해야 저장돼요.</Text>
-              {legacyCarried.map(item => <Field key={item.id} label={`${item.name} · ${formatWon(item.amount)}`} value={copyDates[item.id] ?? ''}
-                editable={!locked} placeholder={`${yearMonth}-01`} accessibilityLabel={`${item.name} 날짜`}
-                onChangeText={value => setCopyDates(prev => ({ ...prev, [item.id]: value }))} />)}
+              {legacyCarried.map(item => <View key={item.id}>
+                <Pressable onPress={() => setPicker(open => (open === item.id ? null : item.id))} disabled={locked} accessibilityRole="button"
+                  accessibilityLabel={`${item.name} 날짜 ${copyDates[item.id] ? formatDayLabel(copyDates[item.id]) : '고르기 전'}, 고르기`} style={s.dateRow}>
+                  <Text style={s.dateLabel} numberOfLines={1}>{item.name} · {formatWon(item.amount)}</Text>
+                  <Text style={[s.dateValue, !copyDates[item.id] && s.datePlaceholder]}>{copyDates[item.id] ? formatDayLabel(copyDates[item.id]) : '날짜 고르기'}</Text>
+                  <AppIcon name="chevron-down" size={16} color={Colors.gray500} />
+                </Pressable>
+                {picker === item.id && !locked && <DatePicker value={toDate(copyDates[item.id] || pickerStart)} min={monthStart} max={monthEnd}
+                  onChange={next => setCopyDates(prev => ({ ...prev, [item.id]: fromDate(next) }))} onDone={() => setPicker(null)} />}
+              </View>)}
             </> : <>
               {mode === 'add' && <View style={s.categories} accessibilityRole="radiogroup" accessibilityLabel="분류">
                 {EXPENSE_CATEGORIES.map(item => {
@@ -227,18 +240,17 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
                 })}
               </View>}
               {mode === 'add' && !isAdmin && <Text style={s.hint}>고정비는 사장·점장만 적을 수 있어요.</Text>}
-              {!!change && <Text style={s.hint}>{change}</Text>}
               <Field editable={!locked} label="이름" value={name} onChangeText={setName} placeholder="예: 인스타그램 광고, 전기 요금" />
               <Field editable={!locked} label="금액" value={amount} onChangeText={setAmount} placeholder="0" keyboardType="numeric" />
-              <Pressable onPress={() => setPicker(open => !open)} disabled={locked} accessibilityRole="button"
+              <Pressable onPress={() => setPicker(open => (open === 'entry' ? null : 'entry'))} disabled={locked} accessibilityRole="button"
                 accessibilityLabel={`쓴 날 ${date ? formatDayLabel(date) : '날짜 모름'}, 바꾸기`} style={s.dateRow}>
                 <Text style={s.dateLabel}>쓴 날</Text>
                 <Text style={s.dateValue}>{date ? formatDayLabel(date) : '날짜 모름'}</Text>
                 <AppIcon name="chevron-down" size={16} color={Colors.gray500} />
               </Pressable>
               {editing && !editing.occurred_on && <Text style={s.hint}>예전에 날짜 없이 적은 비용이에요. 확인한 날짜만 정해 주세요. 비워 두면 이 달 비용으로 남아요.</Text>}
-              {picker && !locked && <DatePicker value={toDate(date || (today < lastDay ? today : lastDay))} min={monthStart} max={monthEnd}
-                onChange={next => setDate(fromDate(next))} onDone={() => setPicker(false)} />}
+              {picker === 'entry' && !locked && <DatePicker value={toDate(date || pickerStart)} min={monthStart} max={monthEnd}
+                onChange={next => setDate(fromDate(next))} onDone={() => setPicker(null)} />}
               {savedId && <Text style={s.hint}>저장했어요. 영수증을 붙이거나 완료를 눌러 주세요.</Text>}
               {editing && store ? <EvidencePanel key={editing.id} target={{ kind: 'expense', id: editing.id, storeId: store.id }} disabled={saving} initiallyExpanded={!!savedId} />
                 : <Text style={s.hint}>저장한 뒤 영수증 사진·PDF를 붙일 수 있어요.</Text>}
@@ -289,6 +301,7 @@ const s = StyleSheet.create({
   dateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 52, borderRadius: 12, backgroundColor: Colors.gray50, paddingHorizontal: 14 },
   dateLabel: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.gray600 },
   dateValue: { flex: 1, textAlign: 'right', fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.black },
+  datePlaceholder: { fontFamily: Fonts.wantedMedium, color: Colors.gray400 },
   wheel: { borderRadius: 12, backgroundColor: Colors.gray50 },
   wheelDone: { alignSelf: 'flex-end', minHeight: 44, minWidth: 64, justifyContent: 'center', alignItems: 'center' },
   wheelDoneText: { fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.action },
