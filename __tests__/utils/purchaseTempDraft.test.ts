@@ -1,4 +1,4 @@
-import { entryCount, fromTempDraftRows, tempDraftSummary, toTempDraftRows } from '../../lib/utils/purchaseTempDraft';
+import { entryCount, fromTempDraftRows, savedAtLabel, tempDraftSummary, toTempDraftRows } from '../../lib/utils/purchaseTempDraft';
 import type { PurchaseTempDraft } from '../../lib/types/purchaseTempDrafts';
 
 const base: PurchaseTempDraft = {
@@ -43,5 +43,13 @@ describe('tempDraftSummary', () => {
     expect(empty).toEqual({ total: null, title: '거래처 안 고름 · 11월 28일', detail: '금액 안 적음' });
     const amounts = tempDraftSummary({ ...base, mode: 'amounts', amounts: { 식자재: '1200', 비품: '' } });
     expect(amounts).toMatchObject({ total: 1200, detail: '카테고리 1개' });
+  });
+});
+
+describe('savedAtLabel', () => {
+  it('기기 시간대로 오전·오후 12시간제를 쓴다', () => {
+    expect(savedAtLabel(new Date(2026, 11, 2, 9, 5).toISOString())).toBe('12월 2일 오전 9:05');
+    expect(savedAtLabel(new Date(2026, 11, 2, 12, 0).toISOString())).toBe('12월 2일 오후 12:00');
+    expect(savedAtLabel(new Date(2026, 11, 2, 0, 30).toISOString())).toBe('12월 2일 오전 12:30');
   });
 });

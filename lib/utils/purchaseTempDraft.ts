@@ -52,3 +52,12 @@ export function tempDraftSummary(draft: PurchaseTempDraft): TempDraftSummary {
   if (!total) return { total: null, title, detail: '금액 안 적음' };
   return { total, title, detail: `${draft.mode === 'amounts' ? '카테고리' : '품목'} ${count}개` };
 }
+
+/** 임시 저장한 때: '12월 2일 오전 9:12'(기기 시간대). */
+export function savedAtLabel(savedAt: string): string {
+  const at = new Date(savedAt);
+  const hour = at.getHours();
+  const half = hour < 12 ? '오전' : '오후';
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  return `${at.getMonth() + 1}월 ${at.getDate()}일 ${half} ${h12}:${String(at.getMinutes()).padStart(2, '0')}`;
+}

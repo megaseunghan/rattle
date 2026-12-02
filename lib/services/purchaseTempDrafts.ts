@@ -14,8 +14,9 @@ export const PURCHASE_TEMP_DRAFT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const KEY_PREFIX = 'purchase-temp-drafts:v1:';
 const MAX_ROWS = 300;
 const MAX_TEXT = 200;
-const DIGITS = /^\d{0,13}$/;
-const QUANTITY = /^\d{0,9}(\.\d{0,3})?$/;
+// 적는 중인 글을 담으므로 입력 칸이 허용하는 모양만 확인한다(금액은 숫자만, 수량은 숫자·점). 저장 확인은 매입 저장 때 한다.
+const DIGITS = /^\d{0,17}$/;
+const QUANTITY = /^[\d.]{0,20}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function key(userId: string, storeId: string): string {
