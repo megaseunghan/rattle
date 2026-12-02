@@ -12,12 +12,16 @@
 --   - employee_wage_history.effective_date: 메모 '최초 급여 조건 · 시연용' 1행씩, 2026-02-02 → 2026-08-01
 --   QA 관리자 행, 급여 명세(payroll), 일별 근무, 출퇴근, 매출·매입·비용, 근무표는 바꾸지 않는다.
 --   금액(기본급·시급·비과세)은 바꾸지 않는다.
--- 남는 것: 2026-11·12월은 자료 생성 뒤라 급여 명세·파트타이머 근무 분이 비어 여전히 '확인 필요'일 수 있다.
---   그 달을 채우는 일은 이 파일 범위가 아니다.
+-- 남는 것(이 보정으로 풀리지 않음): 진행 중인 달(2026-12-02 조회 기준 12월)은 재직 파트타이머(정지우·최유진)의
+--   급여 명세·승인된 일별 근무가 아직 없어 그 달 인건비가 '확인 필요'다. 연도 합계는 한 달이라도 모르면 모르므로
+--   '올해' 합계는 이 보정 뒤에도 그달 근무가 정해질 때까지 '확인 필요'일 수 있다(실제 매장과 같은 정상 동작).
+--   이 보정으로 풀리는 것은 2026-02~07월의 '확인 필요'다. (11월은 QA 활동으로 급여 명세가 있음, 12-02 조회)
 --
+-- 입력: owner_email에 래틀 데모 매장 소유자 계정 이메일을 넣는다(비우면 중단). 이 파일에 이메일을 저장·커밋하지 않는다.
 -- 안전장치: 아래 중 하나라도 어긋나면 RAISE EXCEPTION으로 전체를 되돌린다.
---   매장 id·이름·setup_request_id 일치 / 대상 이름이 정확히 5명·각 1명 / 수습 미적용 / 급여 이력이 사람마다 정확히 1행이고
---   예상 날짜·메모 / 새 입사일 이전 급여 명세·일별 근무·출퇴근 기록 없음 / 대상이 점장 지정(store_managers)에 쓰이지 않음 /
+--   매장 id·이름·setup_request_id·소유자 이메일 일치·삭제 안 됨 / 대상 이름이 정확히 5명·각 1명 / 수습 미적용 / 급여 이력이 사람마다 정확히 1행이고
+--   예상 날짜·메모 / 새 입사일 이전 급여 명세·근무 제출·근무 이력·일별 근무·출퇴근(QR·레거시)·
+--   출퇴근 반영 기록 없음 / 대상 직원 행 잠금(FOR UPDATE) / 대상이 점장 지정(store_managers)에 쓰이지 않음 /
 --   UPDATE 행 수 5·5.
 -- 재실행: 이미 보정된 상태(대상 5명 입사일·이력 모두 2026-08-01)면 아무것도 바꾸지 않고 NOTICE만 낸다.
 --   보정 전도 후도 아닌 상태면 중단한다(수동 확인 필요).
@@ -25,6 +29,7 @@
 BEGIN;
 DO $fix$
 DECLARE
+  owner_email text := NULL; -- 래틀 데모 매장 소유자 계정 이메일을 입력하세요.
   sid constant uuid := '7a771e00-1026-4000-8000-000000000001';
   marker constant uuid := '7a771e00-1026-4000-8000-000000000002';
   old_date constant date := '2026-02-02';
@@ -34,10 +39,19 @@ DECLARE
   target_ids uuid[];
   n integer;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.stores WHERE id = sid AND name = '래틀' AND setup_request_id = marker) THEN
-    RAISE EXCEPTION '래틀 데모 매장을 찾지 못했습니다(id·이름·setup_request_id 불일치). 아무것도 바꾸지 않습니다.';
+  IF nullif(btrim(owner_email), '') IS NULL THEN
+    RAISE EXCEPTION 'owner_email에 래틀 데모 매장 소유자 계정 이메일을 입력하세요.';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.stores s JOIN auth.users u ON u.id = s.owner_id
+    WHERE s.id = sid AND s.name = '래틀' AND s.setup_request_id = marker AND s.deleted_at IS NULL
+      AND lower(u.email) = lower(btrim(owner_email))
+  ) THEN
+    RAISE EXCEPTION '래틀 데모 매장을 찾지 못했습니다(id·이름·setup_request_id·소유자 불일치 또는 삭제됨). 아무것도 바꾸지 않습니다.';
   END IF;
 
+  -- 검사부터 UPDATE까지 대상 직원 행이 바뀌지 않게 잠근다.
+  PERFORM 1 FROM public.employees WHERE store_id = sid AND name = ANY(target_names) ORDER BY id FOR UPDATE;
   SELECT array_agg(id ORDER BY name) INTO target_ids FROM public.employees WHERE store_id = sid AND name = ANY(target_names);
   IF coalesce(array_length(target_ids, 1), 0) <> 5
     OR (SELECT count(DISTINCT name) FROM public.employees WHERE id = ANY(target_ids)) <> 5 THEN
@@ -66,9 +80,13 @@ BEGIN
 
   -- 새 입사일 이전 기록이 있으면 입사일을 옮길 수 없다.
   IF EXISTS (SELECT 1 FROM public.payroll WHERE employee_id = ANY(target_ids) AND year_month < to_char(new_date, 'YYYY-MM'))
+    OR EXISTS (SELECT 1 FROM public.payroll_work_submissions WHERE employee_id = ANY(target_ids) AND year_month < to_char(new_date, 'YYYY-MM'))
+    OR EXISTS (SELECT 1 FROM public.payroll_work_history WHERE employee_id = ANY(target_ids) AND year_month < to_char(new_date, 'YYYY-MM'))
     OR EXISTS (SELECT 1 FROM public.payroll_daily_work WHERE employee_id = ANY(target_ids) AND work_date < new_date)
-    OR EXISTS (SELECT 1 FROM public.attendance_punches WHERE employee_id = ANY(target_ids) AND work_date < new_date) THEN
-    RAISE EXCEPTION '% 이전 급여 명세·일별 근무·출퇴근 기록이 있습니다. 입사일을 옮기지 않습니다.', new_date;
+    OR EXISTS (SELECT 1 FROM public.attendance_punches WHERE employee_id = ANY(target_ids) AND work_date < new_date)
+    OR EXISTS (SELECT 1 FROM public.attendance WHERE employee_id = ANY(target_ids) AND "timestamp" < new_date::timestamptz)
+    OR EXISTS (SELECT 1 FROM private.attendance_work_sync WHERE employee_id = ANY(target_ids) AND work_date < new_date) THEN
+    RAISE EXCEPTION '% 이전 급여 명세·근무 제출·근무 이력·일별 근무·출퇴근 기록이 있습니다. 입사일을 옮기지 않습니다.', new_date;
   END IF;
 
   -- 직원 행 UPDATE는 점장 지정 해제 트리거를 거친다. 대상이 점장 지정에 쓰이지 않음을 확인한다.
