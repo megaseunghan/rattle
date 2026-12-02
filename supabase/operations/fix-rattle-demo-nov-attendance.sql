@@ -34,7 +34,8 @@
 --   (get_financial_summaries_v2의 missing_daily·missing_wages와 같은 조건, 20261127122000 기준).
 -- 재실행: 이미 보정된 상태(대상이 이 실행 ID 메모의 무효 정정으로 대체되고 그날 반영 completed)면 NOTICE만 내고 끝낸다.
 --   보정 전도 후도 아닌 상태면 중단한다(수동 확인 필요).
--- 적용: 작성·검토만 했다. 원격 적용은 사용자 승인 후 Supabase SQL Editor에서 전체 실행.
+-- 적용: 2026-12-02 17:51 KST 사용자 승인으로 원격 적용·재조회 완료(그날 반영 completed, 11월 미확인 조건 0건, 대상 알림 해결,
+--   정지우 급여 명세 변동 없음). 다시 실행하면 '이미 보정됨' NOTICE만 낸다.
 BEGIN;
 DO $fix$
 DECLARE
