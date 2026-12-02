@@ -16,6 +16,9 @@ describe('사용자 오류 문구', () => {
     expect(getErrorMessage({ code: 'P0001', message: '이름 또는 연락처가 겹치는 직원이 있습니다. 인건비의 직원 정보와 신청 정보를 맞춘 뒤 다시 승인해주세요' })).toBe('직원 이름·연락처를 확인한 뒤 다시 승인해주세요.');
     expect(getErrorMessage(new Error('제출 내역이 변경됐습니다. 새로고침해주세요'))).toBe('내역이 변경됐어요. 새로고침해주세요.');
   });
+  it('점장 본인 급여·정보 변경 거절은 사장님이 바꾼다고 안내한다', () => {
+    expect(getErrorMessage({ code: '42501', message: 'PAYROLL_OWNER_REQUIRED' }, '다시 시도해주세요.')).toBe('점장 본인 급여와 정보는 사장님이 바꿔요.');
+  });
   it('알 수 없는 업무 오류도 원문으로 노출하지 않는다', () => {
     expect(getErrorMessage({ code: 'P0001', message: 'unknown payroll database error' }, '다시 시도해주세요.')).toBe('다시 시도해주세요.');
   });
