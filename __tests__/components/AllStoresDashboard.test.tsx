@@ -1,0 +1,140 @@
+import { notifyManager } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+beforeAll(() => { notifyManager.setNotifyFunction(callback => { act(() => callback()); }); });
+afterAll(() => { notifyManager.setNotifyFunction(callback => callback()); });
+import { clearQueryData } from '../../lib/query/client';
+import { AdminDashboardScreen } from '../../app/admin/index';
+
+type Store = { id: string; name: string; owner_id: string; closing_time: string };
+const mockGrid = jest.fn();
+const mockSelectStoreScope = jest.fn(async () => {});
+const mockSetHomeMode = jest.fn();
+const mockSwitchStore = jest.fn(async () => {});
+const mockPush = jest.fn();
+let mockOwner = true;
+let mockStores: Store[] = [];
+let mockMonth = '2026-11';
+const mockSetMonth = jest.fn((month: string) => { mockMonth = month; });
+
+jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args), replace: jest.fn() } }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
+  user: { id: 'owner' }, stores: mockStores, canViewOwnerDashboard: mockOwner, devPreviewMode: 'self', switchStore: mockSwitchStore,
+}) }));
+jest.mock('../../lib/contexts/TabPagerContext', () => {
+  const { createContext } = jest.requireActual('react');
+  return {
+    TabPagerContext: createContext(null),
+    useTabPager: () => ({ selectStoreScope: mockSelectStoreScope, selectedMonth: mockMonth, setSelectedMonth: mockSetMonth, setHomeMode: mockSetHomeMode }),
+  };
+});
+jest.mock('../../lib/services/adminDashboard', () => ({ getMultiStoreMonthGrid: (...args: unknown[]) => mockGrid(...args) }));
+
+const NOW = new Date('2026-11-20T12:00:00+09:00');
+const store = (id: string, name: string): Store => ({ id, name, owner_id: 'owner', closing_time: '23:00' });
+
+function gridFor(stores: Store[], months: string[], profit: (storeId: string, month: string) => number | null, revenue = () => 10_000_000) {
+  return Object.fromEntries(stores.map(s => [s.id, Object.fromEntries(months.map(month => [month, { revenue: revenue(), profit: profit(s.id, month) }]))]));
+}
+
+beforeEach(async () => {
+  jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
+  await act(async () => { await clearQueryData(); });
+  jest.clearAllMocks();
+  mockOwner = true; mockMonth = '2026-11';
+  mockStores = [store('a', '연남점'), store('b', '망원점')];
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, (id, month) => (id === 'a' ? 6_000_000 : 4_000_000) + Number(month.slice(5)) * 10_000));
+});
+afterEach(async () => { await act(async () => { await clearQueryData(); }); jest.useRealTimers(); });
+
+async function rendered() {
+  const view = render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(screen.getByText('10,220,000원')).toBeTruthy());
+  return view;
+}
+
+it('전체 카드에 매장 합계·지난달 비교·글 안내, 아래 매장별 추이를 보인다', async () => {
+  await rendered();
+  expect(screen.getByText('지난달보다 2만원 늘었어요')).toBeTruthy();
+  expect(screen.getByText('연남점이 611만원으로 가장 많이 남겼어요.')).toBeTruthy();
+  expect(screen.getByText('매장별 추이')).toBeTruthy();
+  expect(screen.getByLabelText('연남점 611만원, 카드로 넘기기')).toBeTruthy();
+  // 칩·원형 차트·근무표·청소 칸이 없다.
+  expect(screen.queryByText('이번 주 청소 진행률')).toBeNull();
+  expect(screen.queryByLabelText('전체 매장 영업이익')).toBeNull();
+  const months = mockGrid.mock.calls[0][1] as string[];
+  expect(months).toEqual(['2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+});
+
+it('추이 줄을 누르면 그 매장 카드로 넘어가고 손익 자세히·매장 홈 바로 가기가 생긴다', async () => {
+  await rendered();
+  expect(screen.queryByText('망원점 홈으로 가기')).toBeNull();
+  fireEvent.press(screen.getByLabelText('망원점 411만원, 카드로 넘기기'));
+  expect(screen.getByLabelText('망원점').props.accessibilityState.selected).toBe(true);
+  fireEvent.press(screen.getByLabelText('망원점 홈으로 가기'));
+  expect(mockSelectStoreScope).toHaveBeenCalledWith('b', 'home');
+  await act(async () => { fireEvent.press(screen.getByLabelText('망원점 손익 자세히 보기')); });
+  expect(mockSwitchStore).toHaveBeenCalledWith('b');
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/profit-loss', params: { yearMonth: '2026-11' } });
+});
+
+it('인건비를 모르는 매장이 있으면 합계는 확인 필요, 확인하기는 그 매장 인건비로 간다', async () => {
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, (id, month) => id === 'b' && month === '2026-11' ? null : 1_000_000));
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(screen.getByText('망원점은 11월 급여 명세를 확인할 직원이 있어 인건비와 이익을 아직 몰라요')).toBeTruthy());
+  expect(within(screen.getByTestId('store-card-all')).getByText('확인 필요')).toBeTruthy();
+  expect(within(screen.getByTestId('store-card-all')).queryByText('0원')).toBeNull();
+  fireEvent.press(screen.getByText('확인하기'));
+  expect(mockSelectStoreScope).toHaveBeenCalledWith('b', 'payroll');
+});
+
+it('연도별은 올해를 작년 같은 기간과 비교한다', async () => {
+  await rendered();
+  fireEvent.press(screen.getByLabelText('연도별'));
+  await waitFor(() => expect(screen.getByText('2026년')).toBeTruthy());
+  const months = mockGrid.mock.calls.at(-1)![1] as string[];
+  expect(months).toContain('2025-11');
+  expect(months).toContain('2025-12');
+  await waitFor(() => expect(screen.getAllByText(/작년 같은 기간/).length).toBeGreaterThan(0));
+  expect(screen.getByLabelText('다음 기간').props.accessibilityState.disabled).toBe(true);
+});
+
+it('이번 달 뒤로는 못 가고 이전 달로는 간다', async () => {
+  await rendered();
+  expect(screen.getByLabelText('다음 기간').props.accessibilityState.disabled).toBe(true);
+  fireEvent.press(screen.getByLabelText('이전 기간'));
+  expect(mockSetMonth).toHaveBeenCalledWith('2026-10');
+});
+
+it('매출 기록이 없는 매장은 기록 없음으로 쓰고 합계에서 뺀다', async () => {
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => Object.fromEntries(stores.map(s => [s.id, Object.fromEntries(months.map(month => [month,
+    s.id === 'b' && month === '2026-11' ? { revenue: 0, profit: -3_040_000 } : { revenue: 5_000_000, profit: 1_000_000 }]))])));
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('1,000,000원')).toBeTruthy());
+  expect(screen.getByLabelText('망원점 기록 없음, 카드로 넘기기')).toBeTruthy();
+  expect(within(screen.getByTestId('store-card-b')).getByText('11월에는 매출 기록이 없어요.')).toBeTruthy();
+});
+
+it('매장이 6곳 이상이면 점 대신 카드 머리의 숫자로만 위치를 보인다', async () => {
+  mockStores = ['가', '나', '다', '라', '마', '바'].map((name, i) => store(String(i), `${name}점`));
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(screen.getByText('1 / 7')).toBeTruthy());
+  expect(screen.queryByLabelText('매장 고르기')).toBeNull();
+});
+
+it('불러오지 못하면 다시 불러오기를 보인다', async () => {
+  mockGrid.mockRejectedValue(new Error('network'));
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(screen.getByText('매장 손익을 불러오지 못했어요')).toBeTruthy(), { timeout: 10_000 });
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, () => 1_000_000));
+  await act(async () => { fireEvent.press(screen.getByText('다시 불러오기')); });
+  await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('2,000,000원')).toBeTruthy());
+});
+
+it('사장님이 아니면 손익을 부르지 않고 매장 홈으로 가기를 보인다', () => {
+  mockOwner = false;
+  render(<AdminDashboardScreen embedded />);
+  expect(screen.getByText('전체 매장 손익은 사장님만 볼 수 있어요')).toBeTruthy();
+  fireEvent.press(screen.getByText('매장 홈으로 가기'));
+  expect(mockSetHomeMode).toHaveBeenCalledWith('store');
+  expect(mockGrid).not.toHaveBeenCalled();
+});
