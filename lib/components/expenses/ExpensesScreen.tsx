@@ -45,9 +45,23 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const editor = useRef<ExpenseEditorHandle>(null);
+  // 하루 시트를 닫으며 다른 시트(비용 적기·고치기)를 열 때는 하루 시트가 완전히 내려간 뒤에 연다(iOS는 닫히는 중인 모달 위에 새 모달을 띄우지 못한다).
+  const dayOpen = useRef(false);
+  dayOpen.current = openDate !== null;
+  const afterDayClose = useRef<(() => void) | null>(null);
+  const closeDayThen = useCallback((next: () => void) => {
+    if (!dayOpen.current) { next(); return; }
+    afterDayClose.current = next;
+    setOpenDate(null);
+  }, []);
+  const onDayDismiss = useCallback(() => {
+    const next = afterDayClose.current;
+    afterDayClose.current = null;
+    next?.();
+  }, []);
 
   useRefreshOnReturn({ active, storeId: store?.id, domains: EXPENSE_SCREEN_DOMAINS });
-  const openEntry = useCallback((entry: ExpenseEntry) => { setOpenDate(null); editor.current?.openEntry(entry); }, []);
+  const openEntry = useCallback((entry: ExpenseEntry) => closeDayThen(() => editor.current?.openEntry(entry)), [closeDayThen]);
   const ledger = useExpenseLedger({ month, today, active, isAdmin, onOpenEntry: openEntry });
   const recurring = useRecurringFixedExpenses(month);
   const idleRules = useMemo(() => (isAdmin ? idleRulesOf(recurring.data, ledger.expenses.expenses, month) : []), [isAdmin, recurring.data, ledger.expenses.expenses, month]);
@@ -60,6 +74,7 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
   }, []);
   function changeMonth(next: string) {
     if (next > today.slice(0, 7)) return;
+    afterDayClose.current = null;
     setOpenDate(null);
     setSelectedMonth(next);
   }
@@ -110,7 +125,8 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
       </ScrollView>
       <LedgerDaySheet date={openDate} today={today} rows={sheet.rows} total={sheet.total} scheduledOnly={sheet.scheduledOnly} what="비용"
         blockedReason={ledger.loading ? '비용을 불러오는 중이에요.' : null}
-        onAdd={date => { setOpenDate(null); editor.current?.openAdd(date); }} onClose={() => setOpenDate(null)} />
+        onAdd={date => closeDayThen(() => editor.current?.openAdd(date))}
+        onClose={() => { afterDayClose.current = null; setOpenDate(null); }} onDismiss={onDayDismiss} />
       <ExpenseEditorSheet ref={editor} yearMonth={month} today={today} isAdmin={isAdmin} ledger={ledger.expenses} recurring={recurring} legacyCarried={legacyCarried}
         onChanged={ledger.refetchAll} onSaved={showToast} />
       <InlineToast message={toast ?? ''} bottom={24} />

@@ -1,7 +1,7 @@
 import { buildMonthBars, compareSpend, comparisonDay, dailyTotals, diffLine, formatManWon, sumUpToDay, summaryTitle } from '../../lib/ledger/spendMonth';
 import { categoryRows, filterPurchases, OTHER_LABEL, purchasesUpToDay, suppliersOf } from '../../lib/purchases/purchaseMonth';
 import {
-  buildExpenseEntries, expenseCalendar, expenseGroups, expenseSubline, legacyCarriedOf, scheduledTotal, spentUpToDay,
+  buildExpenseEntries, emptyCategoryNote, expenseCalendar, expenseGroups, expenseSubline, legacyCarriedOf, scheduledTotal, spentUpToDay,
 } from '../../lib/expenses/expenseMonth';
 import type { Purchase } from '../../types';
 import type { DatedExpense } from '../../lib/types/expenses';
@@ -141,6 +141,13 @@ describe('조사', () => {
     expect(compareSpend(100_000, 101_000, '2026-10', TODAY, '매입')?.lead).toBe('9월과');
     expect(diffLine(100_000, 101_000, '2026-10', TODAY)).toBe('9월과 비슷해요');
     expect(diffLine(100_000, 101_000, '2026-11', TODAY)).toBe('지난달 이때와 비슷해요');
+  });
+
+  it('빈 분류 글은 받침에 따라 "이"/"가"를 쓴다', () => {
+    expect(emptyCategoryNote('2026-12', '공과금')).toBe('12월에 적은 공과금이 없어요');
+    expect(emptyCategoryNote('2026-12', '마케팅')).toBe('12월에 적은 마케팅이 없어요');
+    expect(emptyCategoryNote('2026-12', '고정비')).toBe('12월에 적은 고정비가 없어요');
+    expect(emptyCategoryNote('2026-09', '시설보수')).toBe('9월에 적은 시설보수가 없어요');
   });
 });
 

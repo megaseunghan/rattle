@@ -8,10 +8,11 @@ import { Spacing } from '../../../constants/designTokens';
 import { AppIcon } from '../../icons/AppIcon';
 import { SheetModal } from './SheetModal';
 
-export function TitledSheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
+/** onDismiss: 시트가 완전히 닫힌 뒤(iOS는 모달이 내려간 뒤) 한 번. 닫자마자 다른 시트를 열면 iOS가 새 모달을 띄우지 못하므로 그때 연다. */
+export function TitledSheet({ visible, title, onClose, onDismiss, children }: { visible: boolean; title: string; onClose: () => void; onDismiss?: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  return <SheetModal visible={visible} onRequestClose={onClose}>
+  return <SheetModal visible={visible} onRequestClose={onClose} onDismiss={onDismiss}>
     <View style={s.overlay}>
       <Pressable style={s.backdrop} accessibilityRole="button" accessibilityLabel="닫기" onPress={onClose} />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>

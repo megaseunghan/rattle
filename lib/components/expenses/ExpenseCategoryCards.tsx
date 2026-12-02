@@ -9,7 +9,7 @@ import { CardStyle } from '../../../constants/designTokens';
 import { Fonts } from '../../../constants/fonts';
 import type { ExpenseCategory } from '../../../types';
 import { formatWon } from '../../calendar/monthGrid';
-import { canEditCategory, expenseIconOf, type ExpenseEntry, type ExpenseGroup } from '../../expenses/expenseMonth';
+import { canEditCategory, emptyCategoryNote, expenseIconOf, type ExpenseEntry, type ExpenseGroup } from '../../expenses/expenseMonth';
 import { LedgerIcon, LedgerRow, type LedgerRowItem } from '../ledger/LedgerRow';
 import { NumericText } from '../ui/NumericText';
 import { Skeleton, SkeletonGroup } from '../skeleton';
@@ -43,7 +43,6 @@ export function ExpenseCategoryCards({ groups, loading, month, isAdmin, rowItem,
     </SkeletonGroup>;
   }
   if (!groups) return null;
-  const monthNumber = Number(month.slice(5, 7));
   return <View style={s.stack}>
     <Text style={s.section} accessibilityRole="header">분류별</Text>
     {groups.map(group => {
@@ -66,7 +65,7 @@ export function ExpenseCategoryCards({ groups, loading, month, isAdmin, rowItem,
         {group.entries.length > 0
           ? group.entries.map((entry, index) => <LedgerRow key={entry.key} item={rowItem(entry, true)} divider={index > 0} />)
           : <View style={s.empty}>
-            <Text style={s.emptyText}>{monthNumber}월에 적은 {group.category}가 없어요</Text>
+            <Text style={s.emptyText}>{emptyCategoryNote(month, group.category)}</Text>
             {editable && <Pressable onPress={() => onAdd(group.category)} accessibilityRole="button" accessibilityLabel={`${group.category} 적기`} style={s.emptyAction}>
               <Text style={s.emptyActionText}>적기</Text>
             </Pressable>}

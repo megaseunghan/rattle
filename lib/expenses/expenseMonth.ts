@@ -138,6 +138,13 @@ export function expenseIconOf(category: ExpenseCategory): { name: string; tone: 
   }
 }
 
+/** 빈 분류 카드 글: '12월에 적은 공과금이 없어요' / '12월에 적은 고정비가 없어요'(받침에 따라 이/가). */
+export function emptyCategoryNote(month: string, category: ExpenseCategory): string {
+  const last = category.charCodeAt(category.length - 1) - 0xac00;
+  const particle = last >= 0 && last <= 11171 && last % 28 !== 0 ? '이' : '가';
+  return `${Number(month.slice(5, 7))}월에 적은 ${category}${particle} 없어요`;
+}
+
 /** 고정비는 사장·점장만 고친다. 정규직은 마케팅·공과금·시설보수만 적고 고친다. */
 export function canEditCategory(category: ExpenseCategory, isAdmin: boolean): boolean {
   return category !== '고정비' || isAdmin;

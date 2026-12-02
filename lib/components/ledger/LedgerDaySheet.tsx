@@ -24,13 +24,15 @@ export interface LedgerDaySheetProps {
   blockedReason?: string | null;
   onAdd: (date: string) => void;
   onClose: () => void;
+  /** 시트가 완전히 닫힌 뒤. 시트에서 다른 시트(비용 적기)를 열 때 쓴다. */
+  onDismiss?: () => void;
 }
 
-export function LedgerDaySheet({ date, today, rows, total, scheduledOnly, what, blockedReason, onAdd, onClose }: LedgerDaySheetProps) {
+export function LedgerDaySheet({ date, today, rows, total, scheduledOnly, what, blockedReason, onAdd, onClose, onDismiss }: LedgerDaySheetProps) {
   const isToday = date === today;
   const future = !!date && date > today;
   const title = date ? `${formatDayLabel(date)}${isToday ? ' · 오늘' : ''}` : '';
-  return <TitledSheet visible={!!date} title={title} onClose={onClose}>
+  return <TitledSheet visible={!!date} title={title} onClose={onClose} onDismiss={onDismiss}>
     <View style={s.body} testID="ledger-day-sheet">
       {rows.length > 0 && <Text style={s.sum}>
         {scheduledOnly ? '나갈 예정' : '합계'} <NumericText style={s.sumValue}>{formatWon(total)}</NumericText>

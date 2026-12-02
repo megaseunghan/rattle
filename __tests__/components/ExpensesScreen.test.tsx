@@ -16,9 +16,18 @@ jest.mock('@react-native-community/datetimepicker', () => ({ onChange, testID }:
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'fixed-rule' }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => (visible ? children : null) }));
-jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, children }: any) => {
+// 실제 iOS처럼 시트가 닫힌 '뒤에' onDismiss를 부른다. mockHoldDismiss면 닫힘 애니메이션 중인 상태로 멈춰 둔다.
+let mockHoldDismiss = false;
+let mockPendingDismiss: (() => void) | null = null;
+jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, onClose, onDismiss, children }: any) => {
+  const React = require('react');
   const { Text, View } = require('react-native');
-  return visible ? <View testID="day-sheet"><Text>{title}</Text>{children}</View> : null;
+  const was = React.useRef(visible);
+  React.useEffect(() => {
+    if (was.current && !visible && onDismiss) { if (mockHoldDismiss) mockPendingDismiss = onDismiss; else onDismiss(); }
+    was.current = visible;
+  }, [visible, onDismiss]);
+  return visible ? <View testID="day-sheet"><Text>{title}</Text><Text onPress={onClose}>시트 닫기</Text>{children}</View> : null;
 } }));
 jest.mock('../../lib/query/useRefreshOnReturn', () => ({ useRefreshOnReturn: jest.fn() }));
 
@@ -58,6 +67,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.spyOn(Date, 'now').mockReturnValue(NOW);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  mockHoldDismiss = false; mockPendingDismiss = null;
   mockAuth = owner; mockExpenses = {}; mockCarried = {}; mockSchedule = {}; mockScheduleError = null;
   mockRecurringData = { rules: [], occurrences: [], adoptedSourceIds: [] };
   mockRefetch.mockResolvedValue(undefined);
@@ -224,4 +234,25 @@ it('이미 오늘 뒤 날짜로 적힌 비용은 날짜를 그대로 두고 금�
   await act(async () => { fireEvent.press(screen.getByLabelText('비용 저장')); });
   expect(mockUpdate).toHaveBeenCalledWith('선결제', { name: '선결제', amount: 60_000, occurred_on: '2026-11-30' });
   expect(screen.queryByText('오늘 이후 날짜에는 적을 수 없어요.')).toBeNull();
+});
+
+it('하루 시트의 비용 추가하기는 하루 시트가 다 닫힌 뒤에 적기 시트를 연다(iOS 모달 겹침 방지)', async () => {
+  await renderScreen();
+  mockHoldDismiss = true;
+  fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+  fireEvent.press(screen.getByText('비용 추가하기'));
+  expect(screen.queryByTestId('day-sheet')).toBeNull();
+  expect(screen.queryByTestId('expense-editor')).toBeNull();
+  expect(mockPendingDismiss).not.toBeNull();
+  act(() => { mockPendingDismiss?.(); });
+  expect(screen.getByTestId('expense-editor')).toBeTruthy();
+  expect(screen.getByText('11월 5일(목)')).toBeTruthy();
+});
+
+it('하루 시트를 그냥 닫으면 적기 시트를 열지 않는다', async () => {
+  await renderScreen();
+  fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+  fireEvent.press(screen.getByText('시트 닫기'));
+  expect(screen.queryByTestId('day-sheet')).toBeNull();
+  expect(screen.queryByTestId('expense-editor')).toBeNull();
 });
