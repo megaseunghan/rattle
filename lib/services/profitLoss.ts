@@ -1,6 +1,7 @@
 import { readAllRows } from './readAllRows';
 import { supabase } from '../supabase';
 import { ProfitLoss, PurchaseCategory, Employee, Payroll, Purchase, WageHistory } from '../../types';
+import type { ProfitLossDetail } from '../types/profitLossDetail';
 import type { DatedExpense as Expense } from '../types/expenses';
 import { getPurchasesByMonth, getPurchasesInRange } from './purchases';
 import { getExpensesByMonth, getExpensesForMonths, getEffectiveFixedExpenses } from './expenses';
@@ -92,7 +93,7 @@ export async function getYearlyProfitLoss(
   year: number,
   closingTime: string,
   asOf = new Date(),
-): Promise<{ month: number; data: ProfitLoss }[]> {
+): Promise<{ month: number; data: ProfitLossDetail }[]> {
   const today = koreanDate(asOf);
   const currentYear = Number(today.slice(0, 4));
   const currentMonth = Number(today.slice(5, 7));
@@ -117,16 +118,18 @@ export async function getYearlyProfitLoss(
     getStoreIndustrialAccidentRates(storeId, yearMonths),
   ]);
 
-  const results: { month: number; data: ProfitLoss }[] = [];
+  const results: { month: number; data: ProfitLossDetail }[] = [];
   for (let i = 0; i < yearMonths.length; i += 2) {
     const batch = await Promise.all(yearMonths.slice(i, i + 2).map(async (yearMonth) => {
       const [orders, effectiveFixed] = await Promise.all([
         readMonthOrders(storeId, yearMonth, closingTime, asOf),
         getEffectiveFixedExpenses(storeId, yearMonth),
       ]);
+      const monthManualSales = manualSales.filter(r => r.date.slice(0, 7) === yearMonth);
       const data = computeProfitLoss(yearMonth, asOf, {
         orders,
-        manualSalesTotals: sumManualSales(manualSales.filter(r => r.date.slice(0, 7) === yearMonth)),
+        manualSalesTotals: sumManualSales(monthManualSales),
+        manualSalesCount: monthManualSales.length,
         purchases: purchases.filter(p => p.date.slice(0, 7) === yearMonth),
         expenses: expenses.filter(e => e.year_month === yearMonth),
         effectiveFixed,
@@ -159,7 +162,7 @@ export async function getProfitLossByMonth(
   yearMonth: string,
   closingTime: string,
   asOf = new Date(),
-): Promise<ProfitLoss> {
+): Promise<ProfitLossDetail> {
   const { error: accessError } = await supabase.rpc('assert_store_finance_access', { p_store_id: storeId });
   if (accessError) throw accessError;
 
@@ -195,6 +198,8 @@ export async function getProfitLossByMonth(
 interface MonthSources {
   orders: { total_amount: number | null; card_amount: number | null; cash_amount: number | null }[];
   manualSalesTotals: { cardRevenue: number; cashRevenue: number; total: number };
+  /** 직접 입력 매출 행 수. 모르면(월 합계만 받은 경우) 합계가 0이 아닌지로 기록 여부를 본다. */
+  manualSalesCount?: number;
   purchases: Purchase[];
   expenses: Expense[];
   effectiveFixed: Expense[];
@@ -206,7 +211,7 @@ interface MonthSources {
 }
 
 /** 한 달 손익 계산. 월별·연간 조회가 같은 계산을 쓰도록 자료 조회와 분리했다. */
-function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): ProfitLoss {
+function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): ProfitLossDetail {
   const { manualSalesTotals, purchases, expenses, effectiveFixed, wageHistory, dailyLaborRows, accidentRate } = src;
   const year = Number(yearMonth.slice(0, 4));
   const month = Number(yearMonth.slice(5, 7));
@@ -223,10 +228,14 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
   }, 0) + manualSalesTotals.total;
 
   const purchaseByCategory: Partial<Record<PurchaseCategory, number>> = Object.create(null);
+  const purchaseByCategorySupplier: Record<string, Record<string, number>> = Object.create(null);
   for (const purchase of purchases) {
     const amounts = purchase.category_amounts ?? { [purchase.category]: purchase.amount };
+    const supplier = purchase.supplier?.trim() || '거래처 미분류';
     for (const [category, amount] of Object.entries(amounts)) {
       purchaseByCategory[category] = (purchaseByCategory[category] ?? 0) + amount;
+      const bySupplier = purchaseByCategorySupplier[category] ??= Object.create(null) as Record<string, number>;
+      bySupplier[supplier] = (bySupplier[supplier] ?? 0) + Number(amount);
     }
   }
   const purchaseCost = purchases.reduce((s, p) => s + p.amount, 0);
@@ -239,6 +248,8 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     throw new UserFacingError('저장된 급여 금액을 확인하지 못했어요. 인건비에서 명세를 확인해주세요.');
   }
   let regularGross = 0, regularWithholding = 0;
+  const regularPeople = new Set<string>();
+  const partTimePeople = new Set<string>();
   const missingWageEmployeeIds: string[] = [];
   let partTimeGross = 0, partTimeWithholding = 0;
 
@@ -265,7 +276,7 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     const applicableStart = [monthStart, e.joined_at ?? monthStart].sort().at(-1)!;
     if (applicableStart > applicableEnd) continue;
     const history = historyByEmp[e.id] ?? [];
-    try { regularGross += accruedRegularPayroll(e as Employee, history, undefined, yearMonth, asOf, probationDayFactor(e)); }
+    try { regularGross += accruedRegularPayroll(e as Employee, history, undefined, yearMonth, asOf, probationDayFactor(e)); regularPeople.add(e.id); }
     catch { missingWageEmployeeIds.push(e.id); }
   }
 
@@ -275,6 +286,7 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     const employee = employees.find(e => e.id === p.employee_id);
     // Detached slips follow the same current/past/future month rule as linked slips and the summary RPC.
     regularGross += accruedRegularPayroll(employee as Employee | undefined, employee ? historyByEmp[employee.id] ?? [] : [], p as Payroll, yearMonth, asOf, employee ? probationDayFactor(employee) : 1);
+    regularPeople.add(p.employee_id ?? p.id);
     const withholding = Number(p.withholding_tax ?? 0) > 0
       ? Number(p.withholding_tax)
       : Number(p.national_pension ?? 0) + Number(p.health_insurance ?? 0) +
@@ -288,6 +300,7 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     if (empTypes[p.employee_id] !== 'part_time' && p.applied_hourly_wage == null && p.daily_work_snapshot == null && p.work_source !== 'legacy_attendance') continue;
     if (yearMonth > todayKst.slice(0, 7)) continue;
     partTimeGross += Number(p.gross);
+    partTimePeople.add(p.employee_id ?? p.id);
     partTimeWithholding += Number(p.gross) - Number(p.net_pay ?? p.gross);
   }
 
@@ -350,5 +363,10 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     operatingProfit,
     taxReserve: 0,
     netProfit,
+    hasRevenueRecords: orders.length > 0 || (src.manualSalesCount ?? (manualSalesTotals.total !== 0 ? 1 : 0)) > 0,
+    manualRevenue: { ...manualSalesTotals },
+    purchaseByCategorySupplier,
+    regularHeadcount: regularPeople.size,
+    partTimeHeadcount: partTimePeople.size,
   };
 }
