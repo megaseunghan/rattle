@@ -66,6 +66,13 @@ it('금융 권한이 없는 역할은 모든 구간에서 재무 기능을 숨�
   expect(screen.queryByLabelText(/^하루 매출 확인하기/)).toBeNull();
   expect(screen.queryByLabelText(/^비용 기록하기/)).toBeNull();
 });
+it('재무 바로가기는 못 쓰고 매출만 볼 수 있으면(공유받은 파트타이머) 마감 구간에서 매출 확인만 보인다(2026-12-02)', () => {
+  render(<DailyOperationsHome {...props} canUseFinancialTabs={false} canViewSales />);
+  fireEvent.press(screen.getByRole('tab', { name: '마감' }));
+  expect(screen.queryByLabelText(/^비용 기록하기/)).toBeNull();
+  fireEvent.press(screen.getByLabelText(/^하루 매출 확인하기/));
+  expect(mockTab).toHaveBeenCalledWith('sales');
+});
 it('체크 조회 오류를 0건·완료로 바꾸지 않으며 체크 타일이 있는 구간에서만 재시도한다', () => {
   mockSummary = { data: undefined, isError: true, refetch: jest.fn() };
   render(<DailyOperationsHome {...props} />);

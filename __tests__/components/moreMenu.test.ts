@@ -9,8 +9,12 @@ it('바로가기는 사장·점장 6개, 손익을 보는 정규직 5개(인건�
   expect(visibleShortcuts(manager)).toHaveLength(6);
   expect(visibleShortcuts(regular)).toEqual(['sales', 'purchases', 'expenses', 'stock', 'recipes']);
   expect(visibleShortcuts({ ...regular, canReadFinancials: false })).toEqual(['stock', 'recipes']);
-  // 손익을 공유받은 파트타이머도 지금 경로 허용 범위대로 손익 화면은 열지 않는다.
-  expect(visibleShortcuts({ ...regular, storeRole: 'part_timer' })).toEqual(['stock', 'recipes']);
+});
+
+it('파트타이머 매출은 손익 공유를 따르고, 매입·비용·인건비는 공유돼도 열지 않는다(사용자 결정 2026-12-02)', () => {
+  const partTimer = { ...regular, storeRole: 'part_timer' };
+  expect(visibleShortcuts(partTimer)).toEqual(['sales', 'stock', 'recipes']);
+  expect(visibleShortcuts({ ...partTimer, canReadFinancials: false })).toEqual(['stock', 'recipes']);
 });
 
 it('3칸 격자의 마지막 줄은 남은 칸끼리 폭을 나눈다', () => {

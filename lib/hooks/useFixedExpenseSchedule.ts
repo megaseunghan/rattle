@@ -6,7 +6,7 @@ import { STALE_TIME } from '../query/staleTimes';
 import { getFixedExpenseSchedule, type FixedExpenseSchedule } from '../services/fixedExpenseSchedule';
 import { getErrorMessage } from '../utils/error';
 
-/** 파트타이머는 반복 고정비 발생분을 받지 않는다(정책 미정 — 예전 화면처럼 월 단위 고정비 기록만 본다, 의도 문서 「권한」). */
+/** 파트타이머는 반복 고정비 발생분을 받지 않는다. 매입·비용 화면은 파트타이머에게 경로·서버 쓰기 모두 막혀 있어(2026-12-02) 방어용 분기다. */
 const NO_SCHEDULE: FixedExpenseSchedule = { occurrences: [], adoptedSourceIds: [] };
 const skipRefetch = async (): Promise<void> => undefined;
 

@@ -8,15 +8,32 @@ import { Spacing } from '../../../constants/designTokens';
 import { AppIcon } from '../../icons/AppIcon';
 import { SheetModal } from './SheetModal';
 
-/** onDismiss: 시트가 완전히 닫힌 뒤(iOS는 모달이 내려간 뒤) 한 번. 닫자마자 다른 시트를 열면 iOS가 새 모달을 띄우지 못하므로 그때 연다. */
-export function TitledSheet({ visible, title, onClose, onDismiss, children }: { visible: boolean; title: string; onClose: () => void; onDismiss?: () => void; children: ReactNode }) {
+/** 시트 최대 높이(창 높이 대비). 키보드가 뜨면 이보다 더 줄어든다. */
+const MAX_SHEET_RATIO = 0.88;
+/** 상태 표시줄 아래 최소 간격 */
+const TOP_GAP = 8;
+
+export interface TitledSheetProps {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  /** 시트가 완전히 닫힌 뒤(iOS는 모달이 내려간 뒤) 한 번. 닫자마자 다른 시트를 열면 iOS가 새 모달을 띄우지 못하므로 그때 연다. */
+  onDismiss?: () => void;
+  children: ReactNode;
+}
+
+/**
+ * 키보드 회피 뷰가 덮개 전체를 맡고(위쪽은 상태 표시줄만큼 비움) 시트는 남은 공간에 맞춰 줄어든다.
+ * 예전에는 시트 높이를 창의 88%로 고정한 채 키보드 높이만큼 밀어 올려, 작은 화면(SE 667pt)에서 제목·닫기가 화면 밖으로 나갔다.
+ */
+export function TitledSheet({ visible, title, onClose, onDismiss, children }: TitledSheetProps) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   return <SheetModal visible={visible} onRequestClose={onClose} onDismiss={onDismiss}>
-    <View style={s.overlay}>
+    <KeyboardAvoidingView testID="titled-sheet-overlay" style={[s.overlay, { paddingTop: insets.top + TOP_GAP }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={s.backdrop} accessibilityRole="button" accessibilityLabel="닫기" onPress={onClose} />
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[s.sheet, { maxHeight: height * 0.88, paddingBottom: Math.max(insets.bottom, 16) }]}>
+      <View testID="titled-sheet" style={[s.sheet, { maxHeight: height * MAX_SHEET_RATIO, paddingBottom: Math.max(insets.bottom, 16) }]}>
         <View style={s.handle} />
         <View style={s.header}>
           <Text style={s.title} accessibilityRole="header" numberOfLines={2}>{title}</Text>
@@ -24,17 +41,17 @@ export function TitledSheet({ visible, title, onClose, onDismiss, children }: { 
             <AppIcon name="close" size={24} color={Colors.black} />
           </Pressable>
         </View>
-        <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>{children}</ScrollView>
+        <ScrollView testID="titled-sheet-body" style={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>{children}</ScrollView>
       </View>
-      </KeyboardAvoidingView>
-    </View>
+    </KeyboardAvoidingView>
   </SheetModal>;
 }
 
 const s = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: Colors.overlaySheet, justifyContent: 'flex-end' },
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingHorizontal: Spacing.screenX },
+  sheet: { flexShrink: 1, backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingHorizontal: Spacing.screenX },
+  body: { flexGrow: 0, flexShrink: 1 },
   handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, alignSelf: 'center', marginBottom: 12 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, marginBottom: 8 },
   title: { flex: 1, fontFamily: Fonts.wantedBold, fontSize: 20, lineHeight: 28, color: Colors.black },
