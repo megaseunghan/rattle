@@ -113,6 +113,9 @@ await rejects(as(users.manager, "UPDATE public.payroll SET employee_id=$1, year_
 await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=false, settled_at=NULL, gross=gross+1 WHERE employee_id=$1', [emp.manager]), 'unsettle with amount change');
 await ok(as(users.manager, 'SELECT public.qa_unsettle($1)', [emp.manager]), 'server unsettles manager self');
 check((await db.query('SELECT is_settled, gross::int AS gross FROM public.payroll WHERE employee_id=$1', [emp.manager])).rows[0], { is_settled: false, gross: 3000000 }, 'unsettled only');
+// 점장이 직접 보내는 정산 풀기(이미 정산 완료인 행, 금액 그대로)는 허용한다 — 사용자 확인 대기 중인 의도된 예외(노션 질문함 S05).
+await ok(as(users.owner, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'owner settles manager again');
+await ok(as(users.manager, 'UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1', [emp.manager]), 'manager direct unsettle allowed (documented)');
 // 본인 정산 완료는 막는다.
 await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'manager self settle');
 // 다른 직원 명세는 점장이 계산·정산할 수 있다.
@@ -160,6 +163,11 @@ for (const table of ['employees', 'employee_wage_history', 'payroll']) {
   const first = (await db.query(`SELECT tgname FROM pg_trigger WHERE tgrelid=$1::regclass AND NOT tgisinternal ORDER BY tgname LIMIT 1`, [`public.${table}`])).rows[0].tgname;
   check(first, 'a_manager_self_pay_guard', `guard runs first on ${table}`);
 }
+await db.exec(`CREATE FUNCTION public.qa_noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+  CREATE TRIGGER "A_early" BEFORE UPDATE ON public.payroll FOR EACH ROW EXECUTE FUNCTION public.qa_noop();`);
+await assert.rejects(db.exec(sql), e => /MANAGER_SELF_PAY_GUARD_ORDER/.test(String(e.message)), 'earlier BEFORE trigger stops the migration'); checks++;
+await db.exec('ROLLBACK').catch(() => {});
+await db.exec('DROP TRIGGER "A_early" ON public.payroll');
 const later = (await readdir(dir)).filter(name => name.endsWith('.sql') && name > MIGRATION);
 for (const name of later) {
   const text = await migration(name);

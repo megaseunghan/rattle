@@ -10,7 +10,8 @@
 --       정산 완료 풀기는 이미 정산 완료인 행에서만 허용하며, 점장이 직접 보내도 통과한다(금액은 못 바꿈. QR 정정 요청으로도 풀 수 있는 것과 같은 수준).
 -- 적용 순서(중요): 앱 PR #181(인건비 화면 본인 줄 잠금)·#182(급여 마감 화면 본인 행 제외)가 production에 발행된 뒤 적용한다.
 --       그 전 설치본의 '전체 정산 확정'은 점장 본인 행을 함께 보내 문장 전체가 거절된다.
---       적용 전 원격 pg_trigger에서 이 세 표에 이름이 'a_manager_self_pay_guard'보다 앞서는 BEFORE 트리거가 없는지 읽기 전용으로 확인한다.
+--       발행 뒤에도 앱을 다시 열지 않은 기기는 예전 화면을 쓰므로, 적용 전 점장이 지정된 매장 수를 읽기 전용으로 확인하고 해당 점장에게 앱을 다시 열도록 안내한다.
+--       이 세 표에 가드보다 먼저 도는 BEFORE 트리거가 있으면 아래 DO 블록이 적용을 멈춘다(정산 풀기 비교가 어긋나지 않게).
 -- 자료: 기존 행을 바꾸지 않는다. 트리거·함수만 만든다. 재실행해도 같은 결과(CREATE OR REPLACE, DROP TRIGGER IF EXISTS).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -67,6 +68,15 @@ DO $$DECLARE t text; BEGIN
   EXECUTE format('DROP TRIGGER IF EXISTS a_manager_self_pay_guard ON public.%I',t);
   EXECUTE format('CREATE TRIGGER a_manager_self_pay_guard BEFORE INSERT OR UPDATE OR DELETE ON public.%I FOR EACH ROW EXECUTE FUNCTION private.guard_manager_self_pay()',t);
  END LOOP;
+END $$;
+
+-- 가드보다 이름이 앞서 먼저 도는 BEFORE 행 트리거가 있으면 멈춘다(트리거는 이름의 바이트 순서로 실행).
+DO $$DECLARE bad text; BEGIN
+ SELECT string_agg(c.relname||'.'||t.tgname, ', ') INTO bad FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
+  JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE n.nspname='public' AND c.relname IN ('employees','employee_wage_history','payroll') AND NOT t.tgisinternal
+   AND (t.tgtype & 3)=3 AND t.tgname COLLATE "C" < 'a_manager_self_pay_guard' COLLATE "C";
+ IF bad IS NOT NULL THEN RAISE EXCEPTION 'MANAGER_SELF_PAY_GUARD_ORDER: %', bad; END IF;
 END $$;
 
 REVOKE ALL ON FUNCTION private.is_manager_self_row(uuid,uuid), private.guard_manager_self_pay() FROM PUBLIC,anon,authenticated,service_role;
