@@ -29,5 +29,6 @@ describe('매출 금액 입력 줄', () => {
   it('상자는 읽기 도구에 따로 잡히지 않고 입력칸 하나로 읽힌다', () => {
     render(<AmountField label="카드" value="" onChange={jest.fn()} editable />);
     expect(screen.getByTestId('amount-box-카드').props.accessible).toBe(false);
+    expect(screen.getByTestId('amount-box-카드').props.focusable).toBe(false);
   });
 });

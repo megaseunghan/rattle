@@ -20,7 +20,7 @@ export function AmountField({ label, value, onChange, editable }: { label: strin
   const input = useRef<TextInput>(null);
   return <View style={f.row}>
     <Text style={f.label}>{label}</Text>
-    <Pressable testID={`amount-box-${label}`} style={f.box} accessible={false} disabled={!editable} onPress={() => input.current?.focus()}>
+    <Pressable testID={`amount-box-${label}`} style={f.box} accessible={false} focusable={false} disabled={!editable} onPress={() => input.current?.focus()}>
       <TextInput ref={input} style={f.input} value={value ? Number(value).toLocaleString('ko-KR') : ''} onChangeText={text => onChange(digitsOnly(text))}
         editable={editable} keyboardType="number-pad" placeholder="금액" placeholderTextColor={Colors.gray400}
         accessibilityLabel={`${label} 금액, 원`} />

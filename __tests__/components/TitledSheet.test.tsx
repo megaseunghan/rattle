@@ -37,6 +37,11 @@ describe('제목 있는 아래 시트', () => {
     expect(screen.getByTestId('titled-sheet-body')).toHaveStyle({ flexShrink: 1 });
   });
 
+  it('키보드가 떠 있어도 시트 안 버튼·입력 상자는 첫 터치에 눌린다(본문 스크롤이 터치를 가로채지 않음)', () => {
+    renderSheet();
+    expect(screen.getByTestId('titled-sheet-body').props.keyboardShouldPersistTaps).toBe('handled');
+  });
+
   it('시트가 완전히 닫힌 뒤 알림(onDismiss)을 모달에 그대로 넘긴다(#171 연속 시트 열기)', () => {
     const onDismiss = jest.fn();
     render(<TitledSheet visible title="12월 2일" onClose={jest.fn()} onDismiss={onDismiss}><Text>본문</Text></TitledSheet>);
