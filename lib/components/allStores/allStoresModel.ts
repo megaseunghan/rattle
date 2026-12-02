@@ -1,6 +1,6 @@
 /**
  * S09 전체 매장(B안) 계산 모음. 화면과 떨어진 순수 함수만 둔다.
- * - 기간: 월(6달 막대) / 연(3년 막대). 올해는 작년 같은 기간(1월~이번 달)과 비교한다(질문함 #15).
+ * - 기간: 월(6달 막대) / 연(3년 막대). 올해는 작년 같은 기간과 비교하되(질문함 #15) 진행 중인 이번 달은 양쪽에서 빼고 1월~지난달끼리 본다(1월이면 미룸, allStoresView).
  * - 매출이 0원인 매장·기간은 '기록 없음'으로 보고 합계·비교에서 뺀다(S27 '매출 기록 없음'과 같은 기준).
  * - 인건비를 모르면 이익은 null('확인 필요'). 0원으로 채우지 않는다(sumKnown).
  * - 글 안내는 한 카드에 2문장까지(질문함 #16).
@@ -48,7 +48,7 @@ export function monthsOfYear(year: number, currentMonth: string): string[] {
 function monthNo(month: string): number { return Number(month.slice(5)); }
 
 export function periodName(period: DashboardPeriod, currentMonth: string): string {
-  if (period.kind === 'year') return period.year === Number(currentMonth.slice(0, 4)) ? `${period.year}년(1~${monthNo(currentMonth)}월)` : `${period.year}년`;
+  if (period.kind === 'year') return period.year === Number(currentMonth.slice(0, 4)) ? `${period.year}년(${monthNo(currentMonth) === 1 ? '1월' : `1~${monthNo(currentMonth)}월`})` : `${period.year}년`;
   return period.month.slice(0, 4) === currentMonth.slice(0, 4) ? `${monthNo(period.month)}월` : `${period.month.slice(0, 4)}년 ${monthNo(period.month)}월`;
 }
 
@@ -183,7 +183,7 @@ export function totalSentences(stores: StoreCells[], total: Cell, word: string, 
     const top = known[0];
     lines.push([{ t: top.name, tone: 'b' }, { t: `${josa(top.name, '이', '가')} ${manWon(top.current.profit!)}으로 가장 많이 남겼어요.` }]);
   }
-  const drops = inProgress ? [] : stores.filter(store => store.now.hasRevenue && store.now.profit != null && store.previous.hasRevenue && store.previous.profit != null)
+  const drops = inProgress ? [] : stores.filter(store => store.current.profit != null && store.now.hasRevenue && store.now.profit != null && store.previous.hasRevenue && store.previous.profit != null)
     .map(store => ({ store, delta: store.now.profit! - store.previous.profit! }))
     .filter(item => item.delta <= -SIMILAR_WON)
     .sort((a, b) => a.delta - b.delta);

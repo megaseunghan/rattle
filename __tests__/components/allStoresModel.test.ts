@@ -136,10 +136,23 @@ describe('화면 자료', () => {
     expect(view.pages[1].bars[1].cell.profit).toBe(101_000_000);
   });
   it('1월에 연도별 올해를 보면 아직 비교하지 않는다', () => {
-    const grid: SummaryGrid = { a: { '2025-01': { revenue: 1, profit: 9_000_000 }, '2027-01': { revenue: 1, profit: 100_000 } } };
+    const grid: SummaryGrid = { a: { '2026-01': { revenue: 1_000_000, profit: 900_000 }, '2027-01': { revenue: 1_000_000, profit: 100_000 } } };
     const view = buildDashboardView(grid, [{ id: 'a', name: '연남점' }], { kind: 'year', year: 2027 }, '2027-01');
     expect(text(view.pages[1].comparison)).toBe('이번 달이 끝나면 작년 같은 기간과 비교해요');
-    expect(view.pages[1].sentences.map(text).join('')).not.toMatch(/줄/);
+    expect(view.pages[1].sentences.map(text)).toEqual(['매출 100만원 중 10%가 남았어요.']);
+    expect(periodName({ kind: 'year', year: 2027 }, '2027-01')).toBe('2027년(1월)');
+  });
+  it('올해 이익을 모르면(이번 달만 몰라도) 비교 줄도 숫자로 내지 않는다', () => {
+    const grid: SummaryGrid = { a: {}, b: {} };
+    for (let m = 1; m <= 11; m++) {
+      const key = String(m).padStart(2, '0');
+      grid.a[`2025-${key}`] = { revenue: 1, profit: 1_000_000 }; grid.b[`2025-${key}`] = { revenue: 1, profit: 2_000_000 };
+      grid.a[`2026-${key}`] = { revenue: 1, profit: m === 11 ? null : 1_100_000 }; grid.b[`2026-${key}`] = { revenue: 1, profit: 1_000_000 };
+    }
+    const view = buildDashboardView(grid, [{ id: 'a', name: '연남점' }, { id: 'b', name: '망원점' }], { kind: 'year', year: 2026 }, '2026-11');
+    expect(text(view.pages[1].comparison)).toBe('급여 명세를 다 쓰면 작년 같은 기간(1~10월)과 비교해요');
+    expect(text(view.pages[0].comparison)).toBe('급여 명세를 다 쓰면 작년 같은 기간(1~10월)과 비교해요');
+    expect(view.pages[0].sentences.map(text)).toEqual(['급여 명세를 확인할 매장이 있어 이익을 아직 몰라요.', '망원점은 작년 같은 기간(1~10월)보다 1,000만원 덜 남겼어요.']);
   });
   it('지난 해 연도별은 12달 전체끼리 비교한다', () => {
     const grid: SummaryGrid = { a: {} };

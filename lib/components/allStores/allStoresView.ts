@@ -43,14 +43,14 @@ export function buildDashboardView(grid: SummaryGrid | null, stores: StoreRef[],
   const barsOf = (storeId: string | null) => series.map(item => ({ item, cell: at(storeId, monthsOfPeriod(item.period, currentMonth)) }));
 
   const totalPage: CarouselPage = {
-    key: 'all', name: '전체 매장', cell: total, comparison: grid ? compareLine(inProgress ? total : both.length ? totalNow : thisYear ? at(null, nowMonths) : total, totalBefore, word, inProgress, excluded) : null,
+    key: 'all', name: '전체 매장', cell: total, comparison: grid ? compareLine(inProgress || total.profit == null ? total : both.length ? totalNow : thisYear ? at(null, nowMonths) : total, totalBefore, word, inProgress, excluded) : null,
     bars: barsOf(null), sentences: grid ? totalSentences(storeCells, total, word, inProgress) : [],
   };
   const storePages: CarouselPage[] = storeCells.map(store => {
     const bars = barsOf(store.id);
     const streak = period.kind === 'month' && !inProgress ? profitStreak(bars.map(bar => bar.cell)) : 0;
     return {
-      key: store.id, name: store.name, cell: store.current, comparison: grid ? compareLine(inProgress ? store.current : store.now, store.previous, word, inProgress) : null,
+      key: store.id, name: store.name, cell: store.current, comparison: grid ? compareLine(inProgress || store.current.profit == null ? store.current : store.now, store.previous, word, inProgress) : null,
       bars, sentences: grid ? storeSentences(store.current, store.previous, word, periodName(period, currentMonth), streak, inProgress, store.now) : [],
     };
   });
