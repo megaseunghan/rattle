@@ -1,12 +1,12 @@
 // Local PGlite only: no environment credentials or remote writes. QA-20261202-ledger-write.
-// 20261202120000_ledger_write_roles.sql을 실제 매입 쓰기 함수 본문(마이그레이션 파일에서 함수 이름으로 잘라 옴)에 적용해,
+// 20261202130000_ledger_write_roles.sql을 실제 매입 쓰기 함수 본문(마이그레이션 파일에서 함수 이름으로 잘라 옴)에 적용해,
 // 손익을 공유받은 파트타이머는 매입·비용을 직접(테이블·SECURITY DEFINER 함수) 쓰지 못하고, 사장·점장·정규직은 그대로 쓰며,
 // 읽기·함수 권한·소유자·인자·반환형은 그대로인지 확인한다. 이후 마이그레이션이 이 함수들을 다시 정의해 가드를 빠뜨리지 않는지도 본다.
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 
-const MIGRATION = '20261202120000_ledger_write_roles.sql';
+const MIGRATION = '20261202130000_ledger_write_roles.sql';
 const GUARDED = ['create_purchase_entry', 'create_purchase_with_amounts', 'create_purchase_with_evidence', 'create_purchase_with_items', 'update_purchase_item_amount'];
 const dir = new URL('../supabase/migrations/', import.meta.url);
 const migration = name => readFile(new URL(name, dir), 'utf8');

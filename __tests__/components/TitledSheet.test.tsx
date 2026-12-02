@@ -6,7 +6,8 @@ import { TitledSheet } from '../../lib/components/ui/TitledSheet';
 // 레이아웃 자체는 Jest가 계산하지 않으므로, 시트가 '키보드를 뺀 남은 공간'에 맞춰 줄어드는 구조인지 고정한다.
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 20, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => (visible ? children : null) }));
+const mockSheetModalProps = jest.fn();
+jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: (props: any) => { mockSheetModalProps(props); return props.visible ? props.children : null; } }));
 jest.mock('react-native/Libraries/Utilities/useWindowDimensions', () => ({ __esModule: true, default: () => ({ width: 375, height: 667, scale: 2, fontScale: 1 }) }));
 
 function renderSheet(onClose = jest.fn()) {
@@ -34,6 +35,12 @@ describe('제목 있는 아래 시트', () => {
     // 제목·닫기는 스크롤 밖(늘 보이는 머리)에 있고 본문만 스크롤 안에 있다.
     expect(screen.getByRole('header', { name: '11월 5일(목)' })).toBeTruthy();
     expect(screen.getByTestId('titled-sheet-body')).toHaveStyle({ flexShrink: 1 });
+  });
+
+  it('시트가 완전히 닫힌 뒤 알림(onDismiss)을 모달에 그대로 넘긴다(#171 연속 시트 열기)', () => {
+    const onDismiss = jest.fn();
+    render(<TitledSheet visible title="12월 2일" onClose={jest.fn()} onDismiss={onDismiss}><Text>본문</Text></TitledSheet>);
+    expect(mockSheetModalProps).toHaveBeenLastCalledWith(expect.objectContaining({ onDismiss }));
   });
 
   it('닫기를 누르면 onClose를 부른다', () => {

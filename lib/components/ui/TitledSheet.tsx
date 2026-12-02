@@ -17,6 +17,8 @@ export interface TitledSheetProps {
   visible: boolean;
   title: string;
   onClose: () => void;
+  /** 시트가 완전히 닫힌 뒤(iOS는 모달이 내려간 뒤) 한 번. 닫자마자 다른 시트를 열면 iOS가 새 모달을 띄우지 못하므로 그때 연다. */
+  onDismiss?: () => void;
   children: ReactNode;
 }
 
@@ -24,10 +26,10 @@ export interface TitledSheetProps {
  * 키보드 회피 뷰가 덮개 전체를 맡고(위쪽은 상태 표시줄만큼 비움) 시트는 남은 공간에 맞춰 줄어든다.
  * 예전에는 시트 높이를 창의 88%로 고정한 채 키보드 높이만큼 밀어 올려, 작은 화면(SE 667pt)에서 제목·닫기가 화면 밖으로 나갔다.
  */
-export function TitledSheet({ visible, title, onClose, children }: TitledSheetProps) {
+export function TitledSheet({ visible, title, onClose, onDismiss, children }: TitledSheetProps) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  return <SheetModal visible={visible} onRequestClose={onClose}>
+  return <SheetModal visible={visible} onRequestClose={onClose} onDismiss={onDismiss}>
     <KeyboardAvoidingView testID="titled-sheet-overlay" style={[s.overlay, { paddingTop: insets.top + TOP_GAP }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={s.backdrop} accessibilityRole="button" accessibilityLabel="닫기" onPress={onClose} />

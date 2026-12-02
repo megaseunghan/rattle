@@ -21,6 +21,8 @@ export interface AmountCalendarProps {
   dashed: ReadonlySet<string>;
   /** 짙은 파랑으로 채울 이 달 최고 금액인 날 */
   best?: ReadonlySet<string>;
+  /** 미래 날이지만 누를 수 있는 날(예: 매달 나갈 고정비가 잡힌 날, S06 비용). 기본은 미래 날 모두 막힘. */
+  openFuture?: ReadonlySet<string>;
   loading: boolean;
   legend?: string;
   /** 최고 금액 칸 설명(최고 날이 있을 때만 보인다) */
@@ -36,15 +38,18 @@ interface CellProps {
   amount: string | undefined;
   dashed: boolean;
   best: boolean;
+  /** 미래 날이어도 누를 수 있음 */
+  open: boolean;
   loading: boolean;
   label: string;
   onSelect: (date: string) => void;
 }
 
-const Cell = memo(function Cell({ day, amount, dashed, best, loading, label, onSelect }: CellProps) {
+const Cell = memo(function Cell({ day, amount, dashed, best, open, loading, label, onSelect }: CellProps) {
   const hint = amount ?? (day.isToday ? '오늘' : '');
-  return <Pressable onPress={() => onSelect(day.date)} disabled={day.isFuture || loading} accessibilityRole="button"
-    accessibilityLabel={label} accessibilityState={{ disabled: day.isFuture }}
+  const blocked = day.isFuture && !open;
+  return <Pressable onPress={() => onSelect(day.date)} disabled={blocked || loading} accessibilityRole="button"
+    accessibilityLabel={label} accessibilityState={{ disabled: blocked }}
     style={({ pressed }) => [s.cell, dashed && s.dashed, best && s.best, pressed && (best ? s.bestPressed : s.pressed)]}>
     <NumericText style={[s.day, day.isToday && s.todayText, day.isFuture && s.futureText, best && s.bestText]}>{day.day}</NumericText>
     {loading ? <Skeleton width="70%" height={10} radius={2} />
@@ -55,12 +60,12 @@ const Cell = memo(function Cell({ day, amount, dashed, best, loading, label, onS
   </Pressable>;
 });
 
-export function AmountCalendar({ month, today, amounts, dashed, best = NO_BEST, loading, legend, bestLegend, describe, onSelect, testID }: AmountCalendarProps) {
+export function AmountCalendar({ month, today, amounts, dashed, best = NO_BEST, openFuture = NO_BEST, loading, legend, bestLegend, describe, onSelect, testID }: AmountCalendarProps) {
   const grid = useMemo(() => buildMondayGrid(month, today), [month, today]);
   const body = grid.map((week, row) => <View key={row} style={s.week}>
     {week.map((day, column) => day
       ? <Cell key={day.date} day={day} amount={amounts.get(day.date)} dashed={!loading && dashed.has(day.date)}
-        best={!loading && best.has(day.date)} loading={loading}
+        best={!loading && best.has(day.date)} open={openFuture.has(day.date)} loading={loading}
         label={describe(day)} onSelect={onSelect} />
       : <View key={`blank-${column}`} style={s.blank} />)}
   </View>);

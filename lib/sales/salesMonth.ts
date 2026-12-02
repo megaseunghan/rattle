@@ -54,7 +54,8 @@ export interface MonthComparison {
   lead: string;
   /** '12,000원 많아요' 같은 강조 부분 */
   emphasis: string;
-  direction: 'up' | 'down' | 'same';
+  /** up은 초록 강조(매출이 늘었어요). 매입·비용(쓴 돈)은 늘어도 좋은 일이 아니라 neutral(회색 강조)을 쓴다. */
+  direction: 'up' | 'down' | 'same' | 'neutral';
 }
 
 /**
