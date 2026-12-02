@@ -161,7 +161,8 @@ function compareCore(current: Cell, previous: Cell, word: string): Sentence {
   return [{ t: `${word}보다 ` }, { t: `${manWon(Math.abs(delta))} ${delta > 0 ? '늘었어요' : '줄었어요'}`, tone: delta > 0 ? 'pos' : 'neg' }];
 }
 
-export interface StoreCells { id: string; name: string; current: Cell; previous: Cell }
+/** current: 화면에 보이는 기간, now: 비교에 쓰는 기간(올해 연도별은 진행 중인 이번 달을 뺀 1월~지난달), previous: 앞 기간 같은 달들 */
+export interface StoreCells { id: string; name: string; current: Cell; now: Cell; previous: Cell }
 
 function marginSentence(cell: Cell): Sentence {
   if (cell.profit == null) return [];
@@ -182,8 +183,8 @@ export function totalSentences(stores: StoreCells[], total: Cell, word: string, 
     const top = known[0];
     lines.push([{ t: top.name, tone: 'b' }, { t: `${josa(top.name, '이', '가')} ${manWon(top.current.profit!)}으로 가장 많이 남겼어요.` }]);
   }
-  const drops = inProgress ? [] : known.filter(store => store.previous.hasRevenue && store.previous.profit != null)
-    .map(store => ({ store, delta: store.current.profit! - store.previous.profit! }))
+  const drops = inProgress ? [] : stores.filter(store => store.now.hasRevenue && store.now.profit != null && store.previous.hasRevenue && store.previous.profit != null)
+    .map(store => ({ store, delta: store.now.profit! - store.previous.profit! }))
     .filter(item => item.delta <= -SIMILAR_WON)
     .sort((a, b) => a.delta - b.delta);
   if (drops.length) {
@@ -206,12 +207,12 @@ export function profitStreak(cells: Cell[]): number {
 }
 
 /** 매장 카드 글 안내: 앞 기간보다 이익(과 매출) 변화 + 3달 넘게 연속 증가. */
-export function storeSentences(current: Cell, previous: Cell, word: string, period: string, streak: number, inProgress = false): Sentence[] {
+export function storeSentences(current: Cell, previous: Cell, word: string, period: string, streak: number, inProgress = false, now: Cell = current): Sentence[] {
   if (!current.hasRevenue) return [[{ t: `${period}에는 매출 기록이 없어요.` }]];
   if (current.profit == null) return [[{ t: '급여 명세를 확인할 직원이 있어 이익을 아직 몰라요.' }]];
   const lines: Sentence[] = [];
-  if (!inProgress && previous.hasRevenue && previous.profit != null) {
-    const delta = current.profit - previous.profit, revenueDelta = current.revenue - previous.revenue;
+  if (!inProgress && now.hasRevenue && now.profit != null && previous.hasRevenue && previous.profit != null) {
+    const delta = now.profit - previous.profit, revenueDelta = now.revenue - previous.revenue;
     const profitPart: Segment = Math.abs(delta) < SIMILAR_WON ? { t: '비슷해요.' }
       : { t: `${manWon(Math.abs(delta))} ${delta > 0 ? '늘었어요.' : '줄었어요.'}`, tone: delta > 0 ? 'pos' : 'neg' };
     lines.push(Math.abs(revenueDelta) < SIMILAR_WON

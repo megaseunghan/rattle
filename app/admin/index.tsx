@@ -3,7 +3,7 @@
  * 기간 한 줄 → 좌우로 넘기는 카드(전체 → 매장별) → 매장 카드일 때 바로 가기 → 인건비 확인 안내 → 매장별 추이.
  * 의도: docs/intent/전체매장-대시보드.md
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -27,14 +27,15 @@ export function AdminDashboardScreen({ embedded = false }: { embedded?: boolean 
   const { canViewOwnerDashboard, switchStore } = useAuth();
   const { selectStoreScope, selectedMonth, setSelectedMonth, setHomeMode } = useTabPager();
   const data = useAllStoresDashboard(selectedMonth, setSelectedMonth);
-  const [pageIndex, setPageIndex] = useState(0);
+  const [position, setPosition] = useState({ key: '', index: 0 });
   const [metric, setMetric] = useState<TrendMetric>('profit');
   const [refreshing, setRefreshing] = useState(false);
   const carousel = useRef<StoreCarouselHandle>(null);
   const { ownedStores, period, currentMonth } = data;
   const storeKey = ownedStores.map(store => store.id).join(',');
-  // 매장 목록이 바뀌면 카드 위치를 처음으로 되돌린다(순번이 다른 매장을 가리키지 않게).
-  useEffect(() => { setPageIndex(0); }, [storeKey]);
+  // 매장 목록이 바뀌면 카드 위치를 처음으로 본다(순번이 다른 매장을 가리키지 않게, 그리는 중에 바로).
+  const pageIndex = position.key === storeKey ? position.index : 0;
+  const setPageIndex = useCallback((index: number) => setPosition({ key: storeKey, index }), [storeKey]);
 
   const view = useMemo(() => buildDashboardView(data.grid, ownedStores, period, currentMonth),
     [data.grid, ownedStores, period.kind, period.kind === 'month' ? period.month : period.year, currentMonth]);
@@ -57,7 +58,8 @@ export function AdminDashboardScreen({ embedded = false }: { embedded?: boolean 
   // 권한 거절을 '기록 없음'으로 보이지 않게, 서버가 거절했거나 볼 매장이 없으면 권한 안내를 보인다.
   if (!canViewOwnerDashboard || data.denied || !data.enabled) {
     return <SafeAreaView style={[styles.container, embedded && styles.embedded]} edges={embedded ? ['left', 'right'] : undefined}>
-      <NoPermission onHome={() => { if (embedded) setHomeMode('store'); else router.replace('/(tabs)'); }} />
+      <NoPermission onHome={() => { if (embedded) setHomeMode('store'); else router.replace('/(tabs)'); }}
+        onRetry={data.denied ? () => { void data.refetch(); } : undefined} />
     </SafeAreaView>;
   }
 

@@ -61,7 +61,10 @@ export function useAllStoresDashboard(selectedMonth: string | undefined, setSele
     setKind(next);
   }, [month, currentMonth, setSelectedMonth]);
 
-  const denied = isAccessDenied(query.error);
+  // 세션 만료(JWT·PGRST30x·401)는 권한이 없는 게 아니므로 '다시 불러오기'로 보낸다.
+  const failure = query.error as { code?: string; status?: number; message?: string } | null;
+  const sessionError = /^PGRST30/.test(failure?.code ?? '') || failure?.status === 401 || /JWT expired/i.test(failure?.message ?? '');
+  const denied = isAccessDenied(query.error) && !sessionError;
   return {
     ownedStores, period, currentMonth, canGoNext,
     grid: !enabled || denied ? null : query.data ?? null,

@@ -75,7 +75,7 @@ export const StoreCarousel = forwardRef<StoreCarouselHandle, Props>(function Sto
     </ScrollView>
     {storeCount <= DOTS_MAX_STORES && pages.length > 1 && <View style={styles.dots} accessibilityRole="tablist" accessibilityLabel="매장 고르기">
       {pages.map((page, i) => <Pressable key={page.key} accessibilityRole="tab" accessibilityLabel={page.name} accessibilityState={{ selected: i === index }}
-        hitSlop={{ top: 8, bottom: 8, left: 11, right: 11 }} onPress={() => { target.current = i; onIndex(i); scroll.current?.scrollTo({ x: i * width, animated: true }); }} style={styles.dotButton}>
+        onPress={() => { target.current = i; onIndex(i); scroll.current?.scrollTo({ x: i * width, animated: true }); }} style={styles.dotButton}>
         <View style={[styles.dot, i === index && styles.dotOn]} />
       </Pressable>)}
     </View>}
@@ -145,7 +145,7 @@ const styles = StyleSheet.create({
   say: { marginTop: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: Colors.hairline, gap: 2 },
   sayText: { fontFamily: Fonts.wantedRegular, fontSize: 13.5, lineHeight: 21, color: Colors.gray600 },
   dots: { flexDirection: 'row', justifyContent: 'center', marginTop: 4 },
-  dotButton: { width: 22, height: 28, alignItems: 'center', justifyContent: 'center' },
+  dotButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.gray300 },
   dotOn: { width: 16, backgroundColor: Colors.gray600 },
 });

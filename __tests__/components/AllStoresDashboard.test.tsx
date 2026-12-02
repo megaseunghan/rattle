@@ -100,7 +100,9 @@ it('연도별은 올해를 작년 같은 기간(1~11월)과 비교하고 작년 
   await rendered('2,200,000원');
   fireEvent.press(screen.getByLabelText('연도별'));
   await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('24,200,000원')).toBeTruthy());
-  expect(within(screen.getByTestId('store-card-all')).getByText('220만원 늘었어요')).toBeTruthy();
+  // 진행 중인 11월은 빼고 1~10월끼리: 2,200만 − 2,000만
+  expect(within(screen.getByTestId('store-card-all')).getByText('200만원 늘었어요')).toBeTruthy();
+  expect(within(screen.getByTestId('store-card-all')).getByText('작년 같은 기간(1~10월)보다 ')).toBeTruthy();
   expect(screen.getByLabelText('다음 기간').props.accessibilityState.disabled).toBe(true);
 });
 
@@ -113,11 +115,50 @@ it('카드를 손으로 넘기면 그 매장의 바로 가기가 나온다', asy
   expect(screen.queryByLabelText('연남점 홈으로 가기')).toBeNull();
 });
 
-it('서버가 권한을 거절하면 기록 없음 대신 권한 안내를 보인다', async () => {
+it('서버가 권한을 거절하면 기록 없음 대신 권한 안내와 다시 불러오기를 보인다', async () => {
   mockGrid.mockRejectedValue({ code: '42501', message: 'permission denied' });
   render(<AdminDashboardScreen embedded />);
-  await waitFor(() => expect(screen.getByText('전체 매장 손익은 사장님만 볼 수 있어요')).toBeTruthy(), { timeout: 10_000 });
+  await waitFor(() => expect(screen.getByText('전체 매장 손익은 사장님만 볼 수 있어요')).toBeTruthy());
   expect(screen.queryByText('기록 없음')).toBeNull();
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, () => 1_000_000));
+  await act(async () => { fireEvent.press(screen.getByText('다시 불러오기')); });
+  await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('2,000,000원')).toBeTruthy());
+});
+
+it('세션이 만료돼 거절되면 권한 안내가 아니라 다시 불러오기를 보인다', async () => {
+  mockGrid.mockRejectedValue({ code: 'PGRST303', message: 'JWT expired' });
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(screen.getByText('매장 손익을 불러오지 못했어요')).toBeTruthy());
+  expect(screen.queryByText('전체 매장 손익은 사장님만 볼 수 있어요')).toBeNull();
+});
+
+it('지난 달에 새로 연 매장은 합계 비교에서 빼고 그 사실을 밝힌다', async () => {
+  mockMonth = '2026-10';
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => Object.fromEntries(stores.map(s => [s.id, Object.fromEntries(months.map(month => [month,
+    s.id === 'b' && month < '2026-10' ? { revenue: 0, profit: 0 } : { revenue: 5_000_000, profit: 1_000_000 }]))])));
+  render(<AdminDashboardScreen embedded />);
+  await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('2,000,000원')).toBeTruthy());
+  expect(within(screen.getByTestId('store-card-all')).getByText(' · 망원점 빼고 비교')).toBeTruthy();
+  expect(within(screen.getByTestId('store-card-all')).getByText('지난달과 비슷해요')).toBeTruthy();
+});
+
+it('연도별 인건비 안내의 월별로 보기는 인건비를 모르는 달로 간다', async () => {
+  mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, (id, month) => id === 'b' && month === '2026-03' ? null : 1_000_000));
+  await rendered('2,000,000원');
+  fireEvent.press(screen.getByLabelText('연도별'));
+  await waitFor(() => expect(screen.getByText('월별로 보기')).toBeTruthy());
+  fireEvent.press(screen.getByText('월별로 보기'));
+  expect(mockSetMonth).toHaveBeenCalledWith('2026-03');
+});
+
+it('매장 목록이 바뀌면 첫 카드로 돌아가 다른 매장 바로 가기를 보이지 않는다', async () => {
+  const view = await rendered();
+  fireEvent.press(screen.getByLabelText('망원점 411만원, 카드로 넘기기'));
+  expect(screen.getByLabelText('망원점 홈으로 가기')).toBeTruthy();
+  mockStores = [store('a', '연남점'), store('c', '합정점')];
+  view.rerender(<AdminDashboardScreen embedded />);
+  expect(screen.queryByLabelText('합정점 홈으로 가기')).toBeNull();
+  expect(screen.queryByLabelText('망원점 홈으로 가기')).toBeNull();
 });
 
 it('이번 달 뒤로는 못 가고 이전 달로는 간다', async () => {
@@ -146,7 +187,7 @@ it('매장이 6곳 이상이면 점 대신 카드 머리의 숫자로만 위치�
 it('불러오지 못하면 다시 불러오기를 보인다', async () => {
   mockGrid.mockRejectedValue(new Error('network'));
   render(<AdminDashboardScreen embedded />);
-  await waitFor(() => expect(screen.getByText('매장 손익을 불러오지 못했어요')).toBeTruthy(), { timeout: 10_000 });
+  await waitFor(() => expect(screen.getByText('매장 손익을 불러오지 못했어요')).toBeTruthy());
   mockGrid.mockImplementation(async (stores: Store[], months: string[]) => gridFor(stores, months, () => 1_000_000));
   await act(async () => { fireEvent.press(screen.getByText('다시 불러오기')); });
   await waitFor(() => expect(within(screen.getByTestId('store-card-all')).getByText('2,000,000원')).toBeTruthy());

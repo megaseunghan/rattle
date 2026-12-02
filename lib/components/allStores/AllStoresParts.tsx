@@ -48,12 +48,13 @@ export function FailCard({ onRetry }: { onRetry: () => void }) {
   </View>;
 }
 
-export function NoPermission({ onHome }: { onHome: () => void }) {
+export function NoPermission({ onHome, onRetry }: { onHome: () => void; onRetry?: () => void }) {
   return <View style={styles.noperm}>
     <View style={styles.lock}><AppIcon name="lock-closed-outline" size={26} color={Colors.gray500} accessible={false} /></View>
     <Text style={styles.nopermTitle}>전체 매장 손익은 사장님만 볼 수 있어요</Text>
     <Text style={styles.nopermText}>매장 손익은 손익 공유 설정에 따라{'\n'}각 매장 홈에서 볼 수 있어요</Text>
     <Pressable accessibilityRole="button" onPress={onHome} style={styles.homeButton}><Text style={styles.homeButtonText}>매장 홈으로 가기</Text></Pressable>
+    {onRetry && <Pressable accessibilityRole="button" onPress={onRetry} style={styles.retryLink} hitSlop={8}><Text style={styles.retryLinkText}>다시 불러오기</Text></Pressable>}
   </View>;
 }
 
@@ -90,6 +91,8 @@ const styles = StyleSheet.create({
   nopermText: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, lineHeight: 20, color: Colors.gray500, textAlign: 'center' },
   homeButton: { marginTop: 16, minHeight: 48, paddingHorizontal: 20, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.action },
   homeButtonText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.white },
+  retryLink: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+  retryLinkText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.sm, color: Colors.gray600 },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 14 },
   linkBody: { flex: 1, minWidth: 0, gap: 2 },
   linkTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.black },
