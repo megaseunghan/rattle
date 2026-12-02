@@ -27,7 +27,8 @@ jest.mock('expo-image-picker', () => ({
   UIImagePickerPreferredAssetRepresentationMode: { Current: 'current' },
   launchImageLibraryAsync: (...a: unknown[]) => mockLibrary(...a),
 }));
-jest.mock('expo-crypto', () => ({ randomUUID: () => 'draft-id' }));
+let mockUuid = 0;
+jest.mock('expo-crypto', () => ({ randomUUID: () => `uuid-${++mockUuid}` }));
 jest.mock('expo-image', () => ({ Image: 'Image' }));
 jest.mock('expo-file-system', () => ({ Paths: { cache: { uri: 'file:///cache' } }, File: jest.fn().mockImplementation(() => ({ delete: mockCacheDelete, size: 100 })) }));
 jest.mock('../../lib/hooks/useStorePermissions', () => ({ useStorePermissions: () => ({ canManageStock: true }) }));
@@ -52,8 +53,8 @@ const mockBypass = jest.fn();
 jest.mock('../../lib/hooks/useConfirmLeave', () => ({ useConfirmLeave: (warn: boolean, options: typeof mockLeaveOptions) => { mockShouldWarn = warn; mockLeaveOptions = options; return mockBypass; } }));
 jest.mock('react-native-safe-area-context', () => ({ ...jest.requireActual('react-native-safe-area-context'), useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 let mockTempDrafts: unknown[] = [];
-const mockTempSave = jest.fn(), mockTempRemove = jest.fn();
-jest.mock('../../lib/hooks/usePurchaseTempDrafts', () => ({ usePurchaseTempDrafts: () => ({ drafts: mockTempDrafts, loaded: true, reload: jest.fn(), save: mockTempSave, remove: mockTempRemove }) }));
+const mockTempSave = jest.fn(), mockTempRemove = jest.fn(), mockCheckIngredients = jest.fn();
+jest.mock('../../lib/hooks/usePurchaseTempDrafts', () => ({ usePurchaseTempDrafts: () => ({ drafts: mockTempDrafts, loaded: true, reload: jest.fn(), save: mockTempSave, remove: mockTempRemove, checkIngredients: mockCheckIngredients }) }));
 let mockCanAddRecurring = true;
 const mockRecurringAdd = jest.fn();
 jest.mock('../../lib/hooks/usePurchaseRecurringExpense', () => ({ usePurchaseRecurringExpense: () => ({ canAdd: mockCanAddRecurring, add: mockRecurringAdd }) }));
@@ -76,7 +77,7 @@ const photo = { uri: 'file:///cache/receipt.jpg', fileName: '영수증.jpg', fil
 let alertSpy: jest.SpyInstance;
 beforeEach(() => {
   jest.clearAllMocks(); jest.mocked(router.canGoBack).mockReturnValue(true); mockMode = 'self';
-  mockTempDrafts = []; mockTempSave.mockResolvedValue(undefined); mockTempRemove.mockResolvedValue(undefined); mockCanAddRecurring = true; mockRecurringAdd.mockResolvedValue('rule');
+  mockTempDrafts = []; mockTempSave.mockResolvedValue(undefined); mockTempRemove.mockResolvedValue(undefined); mockCheckIngredients.mockImplementation(async (ids: string[]) => new Set(ids)); mockCanAddRecurring = true; mockRecurringAdd.mockResolvedValue('rule');
   mockLeaveOptions = undefined; mockShouldWarn = false;
   mockCategories = { categories: ['식자재', '비품', '소모품'], loading: false, refetch: mockCategoryRefetch }; mockQuickCreate.mockReset(); mockStoreId = 'store'; mockWrite.mockReset(); mockLedger = []; 
   mockLibrary.mockResolvedValue({ canceled: false, assets: [photo] });
@@ -318,7 +319,7 @@ it('증빙이 있으면 매입을 한 번 저장하고 사진을 다 올린 뒤 
   await save(view);
   await waitFor(() => expect(mockUploadEvidence).toHaveBeenCalledTimes(1));
   expect(view.getByText('사진 올리는 중 1/1')).toBeTruthy();
-  expect(mockReserveEvidence).toHaveBeenCalledWith({ kind: 'purchase', id: 'saved-purchase', storeId: 'store' }, expect.objectContaining({ id: 'draft-id' }));
+  expect(mockReserveEvidence).toHaveBeenCalledWith({ kind: 'purchase', id: 'saved-purchase', storeId: 'store' }, expect.objectContaining({ id: expect.stringMatching(/^uuid-/) }));
   expect(router.back).not.toHaveBeenCalled();
   await act(async () => finish());
   await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
@@ -513,7 +514,7 @@ describe('S29 v2 확정 시안', () => {
     expect(view.getByText(/고른 사진은 남지 않아요/)).toBeTruthy();
     await act(async () => { fireEvent.press(view.getByText('임시 저장하고 나가기')); });
     expect(mockTempSave).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'draft-id', date: '2026-10-01', supplier: '가상 거래처', mode: 'items', repeatDay: null,
+      id: expect.stringMatching(/^uuid-/), date: '2026-10-01', supplier: '가상 거래처', mode: 'items', repeatDay: null,
       rows: [expect.objectContaining({ amount: '20000', quantity: '2', ingredient: { id: 'rice', name: '쌀', unit: 'kg' } })],
     }));
     expect(JSON.stringify(mockTempSave.mock.calls[0][0])).not.toContain('receipt.jpg');
@@ -552,7 +553,9 @@ describe('S29 v2 확정 시안', () => {
     mockWrite.mockRejectedValueOnce(new PurchaseWriteError('unknown', 'lost'));
     const filled = await filledPurchase();
     await save(filled);
-    expect(mockLeaveOptions?.onConfirm).toBeUndefined();
+    act(() => mockLeaveOptions?.onConfirm?.(jest.fn()));
+    expect(filled.queryByText('적던 매입을 임시 저장할까요?')).toBeNull();
+    expect(alertSpy).toHaveBeenLastCalledWith('저장됐는지 아직 몰라요', '매입 내역에서 먼저 확인해 주세요.', expect.any(Array));
   });
 
   it('열 때 적다 만 매입을 보여 주고, 이어서 적으면 그 내용으로 채운 뒤 저장하면 그 임시 저장을 지운다', async () => {
@@ -596,7 +599,9 @@ describe('S29 v2 확정 시안', () => {
     expect(view.getByLabelText('매달 나가는 날 말일, 눌러서 바꾸기')).toBeTruthy();
     mockWrite.mockResolvedValue({ purchaseId: 'saved' });
     await save(view);
-    expect(mockRecurringAdd).toHaveBeenCalledWith({ ruleId: 'draft-id', purchaseDate: '2026-10-01', supplier: '가상 거래처', amount: 20000, day: 31 });
+    expect(mockRecurringAdd).toHaveBeenCalledWith({ ruleId: expect.stringMatching(/^uuid-/), purchaseDate: '2026-10-01', supplier: '가상 거래처', amount: 20000, day: 31, now: expect.any(Date) });
+    // 규칙 ID는 임시 저장 ID와 따로 만든다.
+    expect(mockRecurringAdd.mock.calls[0][0].ruleId).not.toBe(mockTempSave.mock.calls[0]?.[0]?.id ?? 'none');
     expect(mockWrite.mock.invocationCallOrder[0]).toBeLessThan(mockRecurringAdd.mock.invocationCallOrder[0]);
     await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
   });
@@ -604,13 +609,16 @@ describe('S29 v2 확정 시안', () => {
   it('고정 지출만 못 넣으면 매입은 저장됐다고 알리고, 다시 넣기는 같은 규칙 ID로 다시 보낸다', async () => {
     mockRecurringAdd.mockRejectedValueOnce(new Error('network'));
     const view = await filledPurchase();
+    const nowCheck = () => mockRecurringAdd.mock.calls.map(call => call[0].now.getTime());
     fireEvent.press(view.getByRole('switch', { name: '고정 지출에 추가' }));
     mockWrite.mockResolvedValue({ purchaseId: 'saved' });
     await save(view);
-    expect(alertSpy).toHaveBeenCalledWith('매입은 저장했어요', '고정 지출에는 넣지 못했어요. 다시 넣을까요?', expect.any(Array), { cancelable: false });
+    expect(alertSpy).toHaveBeenCalledWith('매입은 저장했어요', '고정 지출에 넣었는지 확인하지 못했어요. 다시 넣을까요?', expect.any(Array), { cancelable: false });
     await act(async () => { pressAlert('매입은 저장했어요', '다시 넣기'); });
     await waitFor(() => expect(mockRecurringAdd).toHaveBeenCalledTimes(2));
     expect(mockRecurringAdd.mock.calls[1][0].ruleId).toBe(mockRecurringAdd.mock.calls[0][0].ruleId);
+    // 다시 넣을 때도 처음 시각으로 시작 월을 정한다(그사이 달이 바뀌어도 같은 규칙).
+    expect(new Set(nowCheck()).size).toBe(1);
     expect(mockWrite).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
   });
@@ -618,7 +626,7 @@ describe('S29 v2 확정 시안', () => {
   it('정규직에게는 고정 지출 대신 회색 안내 한 줄만 보이고 넣지 않는다', async () => {
     mockCanAddRecurring = false;
     const view = await filledPurchase();
-    expect(view.getByText('고정 지출에 추가는 사장·점장만 할 수 있어요')).toBeTruthy();
+    expect(view.getByText('고정 지출은 사장·점장이 넣을 수 있어요')).toBeTruthy();
     expect(view.queryByRole('switch')).toBeNull();
     mockWrite.mockResolvedValue({ purchaseId: 'saved' });
     await save(view);
@@ -653,5 +661,74 @@ describe('S29 v2 확정 시안', () => {
     fireEvent.press(failed.getByText('다시 불러오기'));
     expect(mockCategoryRefetch).toHaveBeenCalled();
     expect(failed.getByLabelText('매입 저장').props.accessibilityState).toMatchObject({ disabled: true });
+  });
+});
+
+describe('S29 교차검증 후속', () => {
+  const resumable = (patch: Record<string, unknown> = {}) => ({
+    id: 'temp-1', savedAt: new Date(2026, 9, 2, 9, 12).toISOString(), date: '2026-09-28', supplier: '이어 적던 거래처', mode: 'items', type: '수기',
+    rows: [{ name: '', inputName: '쌀', amount: '30000', quantity: '3', ingredient: { id: 'rice', name: '쌀', unit: 'kg' } }], amounts: {}, repeatDay: null, ...patch,
+  });
+
+  it('이어서 적은 재고 품목이 매장에서 지워졌으면 목록 크기와 상관없이 ID로 확인해 연결을 풀고 이름만 남긴다', async () => {
+    mockCheckIngredients.mockResolvedValue(new Set());
+    mockTempDrafts = [resumable()];
+    const view = render(<NewPurchaseScreen />);
+    fireEvent.press(view.getByLabelText('이어 적던 거래처 · 9월 28일 이어서 적기'));
+    await waitFor(() => expect(mockCheckIngredients).toHaveBeenCalledWith(['rice']));
+    mockWrite.mockResolvedValue({ purchaseId: 'saved' });
+    await save(view);
+    const row = mockWrite.mock.calls[0][0].rows[0];
+    expect(row.ingredient_id ?? null).toBeNull();
+    expect(row.name).toBe('쌀');
+  });
+
+  it('재고 확인에 실패하면 연결을 그대로 둔다(서버가 다시 확인한다)', async () => {
+    mockCheckIngredients.mockRejectedValue(new Error('offline'));
+    mockTempDrafts = [resumable()];
+    const view = render(<NewPurchaseScreen />);
+    fireEvent.press(view.getByLabelText('이어 적던 거래처 · 9월 28일 이어서 적기'));
+    await waitFor(() => expect(mockCheckIngredients).toHaveBeenCalled());
+    mockWrite.mockResolvedValue({ purchaseId: 'saved' });
+    await save(view);
+    expect(mockWrite.mock.calls[0][0].rows[0]).toEqual(expect.objectContaining({ ingredient_id: 'rice' }));
+  });
+
+  it('저장 결과를 모르는 동안 나가려 하면 저장 안 됨으로 단정하지 않고 내역 확인을 먼저 권한다', async () => {
+    mockWrite.mockRejectedValueOnce(new PurchaseWriteError('unknown', 'lost'));
+    mockTempDrafts = [resumable()];
+    const view = render(<NewPurchaseScreen />);
+    fireEvent.press(view.getByLabelText('이어 적던 거래처 · 9월 28일 이어서 적기'));
+    await save(view);
+    const leave = jest.fn();
+    act(() => mockLeaveOptions?.onConfirm?.(leave));
+    expect(alertSpy).toHaveBeenLastCalledWith('저장됐는지 아직 몰라요',
+      '매입 내역에서 먼저 확인해 주세요. 이어서 적던 임시 저장은 남아 있어요. 내역에 있으면 임시 저장을 지워 주세요.', expect.any(Array));
+    expect(view.queryByText('적던 매입을 임시 저장할까요?')).toBeNull();
+    pressAlert('저장됐는지 아직 몰라요', '나가기');
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(mockBypass).toHaveBeenCalled();
+  });
+
+  it('사진만 고르고 적은 내용이 없으면 임시 저장 대신 기본 확인으로 묻는다', async () => {
+    const view = render(<NewPurchaseScreen />);
+    await stageReceipt(view);
+    expect(mockShouldWarn).toBe(true);
+    expect(mockLeaveOptions?.onConfirm).toBeUndefined();
+  });
+
+  it('서버가 고정 지출을 거절하면 다시 넣기 없이 이유만 알린다', async () => {
+    const { UserFacingError } = jest.requireActual('../../lib/utils/error');
+    mockRecurringAdd.mockRejectedValueOnce(new UserFacingError('같은 이름의 고정비가 있어요.'));
+    const view = await filledPurchase();
+    fireEvent.press(view.getByRole('switch', { name: '고정 지출에 추가' }));
+    mockWrite.mockResolvedValue({ purchaseId: 'saved' });
+    await save(view);
+    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith('매입은 저장했어요', '고정 지출에는 넣지 못했어요. 같은 이름의 고정비가 있어요.', expect.any(Array), { cancelable: false }));
+    const buttons = alertSpy.mock.calls.find(([title, body]) => title === '매입은 저장했어요' && String(body).startsWith('고정 지출에는'))![2] as { text: string }[];
+    expect(buttons.map(b => b.text)).toEqual(['확인']);
+    await act(async () => { pressAlert('매입은 저장했어요', '확인'); });
+    expect(mockRecurringAdd).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
   });
 });

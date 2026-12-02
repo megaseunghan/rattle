@@ -140,16 +140,20 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
     clearErrors();
     setEdits(previous => ({ ...previous, [id]: { ...previous[id], ...patch } }));
   }
-  // 이어서 적은 재고 품목이 그사이 지워졌으면 연결을 풀고 이름만 남긴다(전체 목록을 받은 뒤에만 판단).
-  const reconciled = useRef(!draft);
+  // 이어서 적은 재고 품목이 그사이 지워졌으면 연결을 풀고 이름만 남긴다. 재고 목록은 나눠 받으므로 ID로 따로 묻는다.
+  // 확인에 실패하면 그대로 둔다(저장할 때 서버가 다시 확인한다).
+  const { checkIngredients } = temp;
   useEffect(() => {
-    if (reconciled.current || inventory.loading || inventory.hasMore || inventory.error) return;
-    reconciled.current = true;
-    const known = new Set(inventory.data.map(item => item.id));
-    const gone = manual.filter(row => row.ingredient && !known.has(row.ingredient.id));
-    if (gone.length) setManual(previous => previous.map(row => row.ingredient && !known.has(row.ingredient.id)
-      ? { ...row, ingredient: undefined, inputName: row.ingredient.name } : row));
-  }, [inventory.loading, inventory.hasMore, inventory.error, inventory.data, manual]);
+    const ids = (draft?.rows ?? []).flatMap(row => row.ingredient ? [row.ingredient.id] : []);
+    if (!ids.length) return;
+    let active = true;
+    checkIngredients(ids).then(known => {
+      if (!active || ids.every(id => known.has(id))) return;
+      setManual(previous => previous.map(row => row.ingredient && !known.has(row.ingredient.id)
+        ? { ...row, ingredient: undefined, inputName: row.ingredient.name, unit: row.unit ?? row.ingredient.unit } : row));
+    }).catch(() => { /* 서버 저장 때 다시 확인한다 */ });
+    return () => { active = false; };
+  }, [draft, checkIngredients]);
 
   // 밀어서 뺀 품목은 잠깐 되돌릴 수 있다. 확인 창 대신 되돌리기로 실수를 막는다.
   const [undo, setUndo] = useState<{ id: string; message: string } | null>(null);
@@ -207,6 +211,8 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   const hasDraft = stagedEvidence.length > 0 || contentKey(buildTempDraft()) !== baseline;
   useEffect(() => { if (hasDraft) typing.current = true; }, [hasDraft, typing]);
 
+  // 거래처·품목·금액 중 하나라도 적었을 때만 임시 저장을 권한다(사진만·날짜만 바꾼 것은 빈 임시 저장이 된다).
+  const hasTempContent = !!supplier.trim() || entryCount('items', merged.filter(row => !row.removed), {}) > 0 || entryCount('amounts', [], amounts) > 0;
   const [leavePrompt, setLeavePrompt] = useState<{ leave: () => void } | null>(null);
   const [tempSaving, setTempSaving] = useState(false);
   const afterLeaveSheet = useRef<(() => void) | null>(null);
@@ -214,8 +220,17 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   const bypassLeaveGuard = useConfirmLeave((hasDraft && saveState !== 'done') || pickingEvidence, {
     blockLeave: saveState === 'saving' || pickingEvidence,
     message: saveState === 'uploading' ? '매입은 저장했어요. 지금 나가면 아직 못 올린 사진은 다시 골라야 해요.' : '지금 나가면 입력한 매입 내용과 고른 사진이 사라져요.',
-    onConfirm: canAskTempSave ? leave => { Keyboard.dismiss(); setLeavePrompt({ leave }); } : undefined,
+    onConfirm: saveState === 'locked' ? askLeaveWhileUnknown
+      : canAskTempSave && hasTempContent ? leave => { Keyboard.dismiss(); setLeavePrompt({ leave }); } : undefined,
   });
+  /** 저장 결과를 모를 때는 '저장 안 됨'으로 단정하지 않고 내역 확인을 먼저 권한다. 이어서 적던 임시 저장은 지우지 않는다. */
+  function askLeaveWhileUnknown(leave: () => void) {
+    Keyboard.dismiss();
+    Alert.alert('저장됐는지 아직 몰라요', `매입 내역에서 먼저 확인해 주세요.${draft ? ' 이어서 적던 임시 저장은 남아 있어요. 내역에 있으면 임시 저장을 지워 주세요.' : ''}`, [
+      { text: '나가기', style: 'destructive', onPress: () => leaveNow(leave) },
+      { text: '내역 확인', onPress: openMonthCheck },
+    ]);
+  }
   function closeLeaveSheet(then?: () => void) {
     afterLeaveSheet.current = then ?? null;
     setLeavePrompt(null);
@@ -270,14 +285,23 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   async function afterPurchaseSaved(): Promise<void> {
     if (draft) void temp.remove(tempId).catch(() => { /* 남아도 다음에 지우기로 정리할 수 있다. */ });
     if (repeatDay === null || !recurring.canAdd) return;
+    // 다시 넣을 때도 처음 시각으로 시작 월을 정해 같은 규칙 ID가 같은 내용이 되게 한다.
+    const now = new Date();
     for (;;) {
       try {
-        await recurring.add({ ruleId, purchaseDate: isoDate(date), supplier, amount: total, day: repeatDay });
+        await recurring.add({ ruleId, purchaseDate: isoDate(date), supplier, amount: total, day: repeatDay, now });
         return;
       } catch (error) {
         if (!alive.current) return;
-        const reason = error instanceof UserFacingError ? `${error.message} ` : '';
-        const again = await new Promise<boolean>(resolve => Alert.alert('매입은 저장했어요', `고정 지출에는 넣지 못했어요. ${reason}다시 넣을까요?`, [
+        if (error instanceof UserFacingError) {
+          // 서버가 거절한 것: 다시 보내도 같으므로 이유만 알린다.
+          await new Promise<void>(resolve => Alert.alert('매입은 저장했어요', `고정 지출에는 넣지 못했어요. ${error.message}`, [
+            { text: '확인', onPress: () => resolve() },
+          ], { cancelable: false }));
+          return;
+        }
+        // 응답이 끊긴 것: 들어갔을 수도 있다. 같은 규칙 ID로 다시 넣어도 두 번 생기지 않는다.
+        const again = await new Promise<boolean>(resolve => Alert.alert('매입은 저장했어요', '고정 지출에 넣었는지 확인하지 못했어요. 다시 넣을까요?', [
           { text: '넘어가기', style: 'cancel', onPress: () => resolve(false) },
           { text: '다시 넣기', onPress: () => resolve(true) },
         ], { cancelable: false }));

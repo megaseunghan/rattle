@@ -25,7 +25,7 @@ export function PurchaseRecurringCard({ canAdd, day, defaultDay, startMonthLabel
 }) {
   const [sheet, setSheet] = useState(false);
   useEffect(() => { if (disabled) setSheet(false); }, [disabled]);
-  if (!canAdd) return <LedgerNote text="고정 지출에 추가는 사장·점장만 할 수 있어요" />;
+  if (!canAdd) return <LedgerNote text="고정 지출은 사장·점장이 넣을 수 있어요" />;
   const on = day !== null;
   return <View style={styles.card} accessibilityLabel="고정 지출에 추가">
     <TouchableOpacity accessibilityRole="switch" accessibilityState={{ checked: on, disabled }} accessibilityLabel="고정 지출에 추가"
@@ -66,7 +66,7 @@ function RepeatDaySheet({ visible, value, startMonthLabel, onClose, onDone }: {
         const blocked = d > 29;
         const selected = !blocked && picked === d;
         return <TouchableOpacity key={d} accessibilityRole="button" accessibilityLabel={blocked ? `${d}일, 고를 수 없어요` : `${d}일`}
-          accessibilityState={{ selected, disabled: blocked }} disabled={blocked} onPress={() => setPicked(d)}
+          accessibilityState={{ selected, disabled: blocked }} disabled={blocked} onPress={() => setPicked(d)} hitSlop={CELL_SLOP}
           style={[styles.cell, size, selected && styles.cellOn, blocked && styles.cellBlocked]}>
           <Text style={[styles.cellText, selected && styles.cellTextOn, blocked && styles.cellTextBlocked]}>{d}</Text>
         </TouchableOpacity>;
@@ -83,7 +83,9 @@ function RepeatDaySheet({ visible, value, startMonthLabel, onClose, onDone }: {
   </TitledSheet>;
 }
 
-const CELL_GAP = 6;
+// 칸 사이 간격을 좁히고 간격 절반만큼 눌리는 범위를 넓혀 320pt에서도 칸마다 약 40pt를 누를 수 있게 한다(375pt 이상은 칸 자체가 44pt).
+const CELL_GAP = 4;
+const CELL_SLOP = { left: CELL_GAP / 2, right: CELL_GAP / 2, top: CELL_GAP / 2, bottom: CELL_GAP / 2 };
 const styles = StyleSheet.create({
   card: { backgroundColor: Colors.white, borderRadius: 20, padding: 12, marginBottom: 16 },
   row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2 },
