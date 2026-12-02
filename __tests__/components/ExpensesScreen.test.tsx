@@ -249,10 +249,37 @@ it('하루 시트의 비용 추가하기는 하루 시트가 다 닫힌 뒤에 �
   expect(screen.getByText('11월 5일(목)')).toBeTruthy();
 });
 
-it('하루 시트를 그냥 닫으면 적기 시트를 열지 않는다', async () => {
+it('예약된 열기는 다음에 그냥 닫는 하루 시트로 새지 않는다', async () => {
   await renderScreen();
+  mockHoldDismiss = true;
   fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+  fireEvent.press(screen.getByText('비용 추가하기'));
+  const stale = mockPendingDismiss;
+  // 닫힘 신호가 오기 전에 다시 하루 시트를 열었다가 X로 닫으면, 예전 예약은 버린다.
+  fireEvent.press(screen.getByLabelText('11월 6일 기록 없음'));
   fireEvent.press(screen.getByText('시트 닫기'));
+  act(() => { stale?.(); mockPendingDismiss?.(); });
   expect(screen.queryByTestId('day-sheet')).toBeNull();
   expect(screen.queryByTestId('expense-editor')).toBeNull();
+});
+
+it('하루 시트의 줄을 누르면 하루 시트가 다 닫힌 뒤에 고치기 시트를 연다', async () => {
+  mockExpenses = { '2026-11': [expense('광고', '마케팅', 150_000, '2026-11-03')] };
+  await renderScreen();
+  mockHoldDismiss = true;
+  fireEvent.press(screen.getByLabelText(/^11월 3일 비용 /));
+  fireEvent.press(within(screen.getByTestId('day-sheet')).getByRole('button', { name: /^광고, / }));
+  expect(screen.queryByTestId('day-sheet')).toBeNull();
+  expect(screen.queryByTestId('expense-editor')).toBeNull();
+  act(() => { mockPendingDismiss?.(); });
+  expect(screen.getByTestId('expense-editor')).toBeTruthy();
+  expect(screen.getByLabelText('광고 지우기')).toBeTruthy();
+});
+
+it('하루 시트가 없을 때 분류 카드 줄은 바로 고치기 시트를 연다', async () => {
+  mockExpenses = { '2026-11': [expense('광고', '마케팅', 150_000, '2026-11-03')] };
+  await renderScreen();
+  mockHoldDismiss = true;
+  fireEvent.press(within(screen.getByTestId('expense-group-마케팅')).getByRole('button', { name: /^광고, / }));
+  expect(screen.getByTestId('expense-editor')).toBeTruthy();
 });

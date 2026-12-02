@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { ScrollView } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { PurchasesScreen } from '../../app/purchases/index';
 
@@ -170,4 +171,13 @@ it('지난 달의 빈 카테고리는 "이번 달 아직 없어요" 대신 그 �
   await renderScreen();
   expect(screen.getAllByText('10월엔 없었어요').length).toBeGreaterThan(0);
   expect(screen.queryByText('이번 달 아직 없어요')).toBeNull();
+});
+
+it('카테고리 줄을 누르면 거르기 안내가 보이게 맨 위로 올린다', async () => {
+  const scrollTo = jest.spyOn(ScrollView.prototype as any, 'scrollTo').mockImplementation(() => {});
+  mockByMonth = { '2026-10': [p('a', '2026-10-02', 1_000)] };
+  await renderScreen();
+  fireEvent.press(screen.getByRole('button', { name: /^식자재 1,000원/ }));
+  expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: true });
+  scrollTo.mockRestore();
 });
