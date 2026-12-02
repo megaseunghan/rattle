@@ -29,6 +29,18 @@ export async function getExpensesByMonth(
   return (data ?? []) as Expense[];
 }
 
+/** 등록 월 범위(양끝 포함)의 비용. getExpensesByMonth와 같은 순서이며 연간 손익이 한 번에 받는다. */
+export async function getExpensesForMonths(storeId: string, fromMonth: string, toMonth: string): Promise<Expense[]> {
+  const data = await readAllRows((start, end) => supabase
+    .from('expenses')
+    .select('*')
+    .eq('store_id', storeId)
+    .gte('year_month', fromMonth)
+    .lte('year_month', toMonth)
+    .order('created_at', { ascending: true }).order('id').range(start, end));
+  return (data ?? []) as Expense[];
+}
+
 /**
  * 손익 반영용 "유효 고정비": 해당 월에 등록된 고정비가 있으면 그대로,
  * 없으면 직전 가장 최근 등록 월의 고정비를 이어받는다(carry-forward).
