@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
+import { ScrollView } from 'react-native';
 import { PosScreen } from '../../app/pos';
 import { queryClient } from '../../lib/query';
 import { kstDate, shiftMonth } from '../../lib/work/dates';
@@ -66,6 +67,14 @@ describe('역할별 하루 시트', () => {
     mockAuth = { ...mockAuth, canManageStore: true, storeRole: 'manager' };
     await openToday();
     expect(screen.getByLabelText('카드 금액, 원')).toBeTruthy();
+  });
+
+  it('하루 시트를 품은 화면 스크롤은 키보드가 떠 있어도 시트 안 첫 터치를 가로채지 않는다(실기기 2026-12-02)', async () => {
+    mockAuth = { ...mockAuth, canManageStore: true, storeRole: 'owner' };
+    await openToday();
+    const holders = screen.UNSAFE_getAllByType(ScrollView).filter(view => within(view).queryByTestId('day-sheet'));
+    expect(holders.length).toBeGreaterThan(0);
+    for (const holder of holders) expect(holder.props.keyboardShouldPersistTaps).toBe('handled');
   });
 
   it('파트타이머에게는 빈 달 카드에 입력 버튼이 없다', async () => {

@@ -229,7 +229,8 @@ export function PosScreen({ active = true }: { active?: boolean }) {
   return (
     <SafeAreaView style={[styles.container, tabScope && styles.transparent]} edges={tabScope ? ['left', 'right'] : ['top', 'left', 'right', 'bottom']}>
       {!tabScope && <GlassBackdrop />}
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      {/* 하루 시트(모달)가 이 스크롤 안에 그려져서, 기본값이면 키보드가 떠 있을 때 시트 안 첫 터치를 이 스크롤이 가로채 키보드만 내린다. */}
+      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(-1)} onNext={() => changeMonth(1)} tabs={TABS} activeTab={tab} onTab={setTab} />
         {statusError && <View style={styles.notice}>
