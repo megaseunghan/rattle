@@ -23,8 +23,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
       JOIN public.employees e ON e.store_id = s.id AND e.user_id = auth.uid() AND e.is_active AND e.employment_type = 'regular'
       WHERE s.id = p_store_id AND s.deleted_at IS NULL)));
 $$;
+-- 판정 함수는 아래 SECURITY DEFINER 함수 안에서만 쓴다. 클라이언트가 아무 매장 ID로 권한 여부를 떠보지 못하게 실행 권한을 주지 않는다.
 REVOKE ALL ON FUNCTION public.can_read_fixed_expense_schedule(uuid) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.can_read_fixed_expense_schedule(uuid) TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.get_fixed_expense_schedule(p_store_id uuid, p_year_month text) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$

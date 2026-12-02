@@ -112,7 +112,8 @@ check((await schedule(users.owner, store, month)).occurrences.length, 3, 'sharin
 
 const grants = await db.query(`SELECT has_function_privilege('anon', 'public.get_fixed_expense_schedule(uuid,text)', 'EXECUTE') AS anon,
   has_function_privilege('authenticated', 'public.get_fixed_expense_schedule(uuid,text)', 'EXECUTE') AS auth,
-  has_function_privilege('anon', 'public.can_read_fixed_expense_schedule(uuid)', 'EXECUTE') AS helper_anon`);
-check(grants.rows[0], { anon: false, auth: true, helper_anon: false }, 'function grants');
+  has_function_privilege('anon', 'public.can_read_fixed_expense_schedule(uuid)', 'EXECUTE') AS helper_anon,
+  has_function_privilege('authenticated', 'public.can_read_fixed_expense_schedule(uuid)', 'EXECUTE') AS helper_auth`);
+check(grants.rows[0], { anon: false, auth: true, helper_anon: false, helper_auth: false }, 'function grants (helper is internal only)');
 
 console.log(`fixed expense schedule reader SQL: ${checks} checks passed`);
