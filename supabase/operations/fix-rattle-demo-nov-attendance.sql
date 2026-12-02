@@ -2,8 +2,8 @@
 --
 -- 목적: 2026-12-01 내 근무 탭 QA(QA-20261201-MYWORK)에서 가상 파트타이머 정지우의 2026-11-21 '퇴근 추가' 정정을
 --   승인했는데, 그날 출근 기록이 없어 짝이 맞지 않는다. QR 인건비 반영이 실패(ATTENDANCE_WORK_PAIR_REQUIRED)로 남아
---   get_financial_summaries_v2의 missing_daily(미해결 출퇴근 반영)가 11월 인건비를 '확인 필요'로 만들고,
---   홈 손익의 2026년 합계도 정해지지 않는다(화면 계산은 null 규칙대로 맞음).
+--   get_financial_summaries_v2의 missing_daily(미해결 출퇴근 반영)가 11월 인건비·영업이익을 '확인 필요'로 만든다
+--   (화면 계산은 null 규칙대로 맞음). 2026-12-02 읽기 조회 기준 11월을 미확인으로 만드는 조건은 이 1건뿐이다.
 -- 정책: AGENTS.md 「DB·서버」 원본 기록은 수정하지 않고 새 행(source='correction')으로 정정한다.
 --   앱의 정정 승인(review_attendance_correction)의 '무효(void)' 경로와 같은 행을 만든 뒤,
 --   같은 서버 함수(private.refresh_attendance_daily_work)로 그날 인건비 반영을 다시 계산한다.
@@ -13,11 +13,15 @@
 -- 범위(가상 자료만): 래틀 데모 매장(id·이름·setup_request_id·소유자 확인)의 가상 직원 정지우, 근무일 2026-11-21.
 --   - attendance_punches: 대상 퇴근 정정 1행을 무효로 하는 정정 1행 추가(원본 행은 그대로).
 --   - private.attendance_work_sync(2026-11-21): failed → completed(ATTENDANCE_WORK_SOURCE_REMOVED, 반영 근무 없음).
---   - 이 날짜의 '인건비를 확인해주세요' 앱 안 알림은 같은 트리거가 해결 처리한다(푸시·메일 없음).
+--   - 같은 트리거가 정지우의 출퇴근 앱 안 알림을 다시 평가한다(앱 정정 승인과 같은 동작, 푸시·메일 없음).
+--     이 날짜의 '인건비를 확인해주세요' 알림은 해결되고, 다른 미처리 출퇴근이 있으면 그 알림이 생기거나 다시 열릴 수 있다.
 --   급여 명세(payroll, 11월 52,000원)·일별 근무·다른 날짜 출퇴근·정정 요청 기록·급여 조건은 바꾸지 않는다.
---   11월 명세는 이미 정산 해제 상태(is_settled=false)라 함수의 정산 해제 UPDATE는 바꾸는 행이 없다.
+--   11월 명세는 정산 해제 상태(is_settled=false)여야 한다(가드). 그래서 함수의 정산 해제 UPDATE는 바꾸는 행이 없다.
+--   앱의 무효 승인과 달리 정정 요청 행(attendance_correction_requests)은 만들지 않는다. 출처는 무효 행 메모의 실행 ID로 남는다.
 -- 남는 것(이 보정으로 풀리지 않음): 진행 중인 달(12월)은 재직 파트타이머(정지우·최유진)의 급여 명세·승인된 일별 근무가
 --   아직 없어 그 달 인건비가 '확인 필요'다. 실제 매장과 같은 정상 동작이며 이 파일 범위 밖이다.
+--   홈 손익의 '올해'(2026년) 인건비·영업이익 합계는 12월까지 더하므로 이 보정 뒤에도 '확인 필요'로 남는다.
+--   이 보정으로 풀리는 것은 11월 월별 인건비·영업이익이다.
 --
 -- 입력: owner_email에 래틀 데모 매장 소유자 계정 이메일을 넣는다(비우면 중단). 이 파일에 이메일을 저장·커밋하지 않는다.
 -- 안전장치: 아래 중 하나라도 어긋나면 RAISE EXCEPTION으로 전체를 되돌린다.
@@ -25,7 +29,9 @@
 --   직원 출퇴근 잠금(앱 정정·스캔과 같은 advisory lock) / 대상 행이 정지우·2026-11-21·퇴근·정정·무효 아님·
 --   후속 정정 없음·QA-20261201-MYWORK 메모 / 그날 유효한 출퇴근이 대상 1행뿐이고 짝이 없음 /
 --   그날 반영 상태가 failed·ATTENDANCE_WORK_PAIR_REQUIRED / 그날 일별 근무 없음 / 대상에 대한 대기 정정 요청 없음 /
---   보정 뒤 그날 반영 completed·반영 근무 없음, 매장 11월 미해결 반영 0건, 대상 알림 미해결 0건.
+--   정지우 11월 명세 정산 확정 아님 /
+--   보정 뒤 그날 반영 completed·반영 근무 없음, 대상 알림 미해결 0건, 11월 인건비 미확인 조건 0건
+--   (get_financial_summaries_v2의 missing_daily·missing_wages와 같은 조건, 20261127122000 기준).
 -- 재실행: 이미 보정된 상태(대상이 이 실행 ID 메모의 무효 정정으로 대체되고 그날 반영 completed)면 NOTICE만 내고 끝낸다.
 --   보정 전도 후도 아닌 상태면 중단한다(수동 확인 필요).
 -- 적용: 작성·검토만 했다. 원격 적용은 사용자 승인 후 Supabase SQL Editor에서 전체 실행.
@@ -95,6 +101,10 @@ BEGIN
              WHERE r.employee_id = emp.id AND r.status = 'pending' AND r.target_punch_id = target.id) THEN
     RAISE EXCEPTION '대상 퇴근에 대기 중인 정정 요청이 있습니다. 앱에서 먼저 처리하세요.';
   END IF;
+  -- 다시 계산하면 그달 정산 확정이 풀린다. 확정된 명세는 건드리지 않는다.
+  IF EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = emp.id AND p.year_month = to_char(target_day, 'YYYY-MM') AND p.is_settled) THEN
+    RAISE EXCEPTION '정지우 % 급여 명세가 정산 확정 상태입니다. 수동 확인이 필요합니다.', to_char(target_day, 'YYYY-MM');
+  END IF;
 
   -- 앱 정정 승인의 void 경로와 같은 행: 같은 시각·근무일, 원래 순번 상속, 원본 행은 그대로.
   INSERT INTO public.attendance_punches(store_id, employee_id, kind, punched_at, work_date, source, is_void, supersedes_id, flags, note, created_by, event_order)
@@ -110,12 +120,37 @@ BEGIN
   IF sync.state IS DISTINCT FROM 'completed' OR sync.source_snapshot IS DISTINCT FROM '[]'::jsonb OR sync.daily_work_id IS NOT NULL THEN
     RAISE EXCEPTION '보정 뒤 % 인건비 반영 상태가 완료(반영 근무 없음)가 아닙니다.', target_day;
   END IF;
-  IF EXISTS (SELECT 1 FROM private.attendance_work_sync x WHERE x.store_id = sid
-             AND x.work_date >= '2026-11-01' AND x.work_date < '2026-12-01' AND x.state <> 'completed') THEN
-    RAISE EXCEPTION '보정 뒤에도 11월 미해결 출퇴근 반영이 남아 있습니다.';
-  END IF;
   IF EXISTS (SELECT 1 FROM public.notifications nt WHERE nt.attendance_punch_id = target.id AND nt.resolved_at IS NULL) THEN
     RAISE EXCEPTION '보정 뒤에도 대상 퇴근의 미해결 알림이 남아 있습니다.';
+  END IF;
+  -- 11월 인건비를 미확인으로 만드는 조건이 남았는지 손익 함수(get_financial_summaries_v2, 20261127122000)와 같은 기준으로 본다.
+  -- (함수는 로그인 사용자 권한 검사를 하므로 SQL Editor에서 직접 부르지 않고 조건만 옮겼다.)
+  IF EXISTS (SELECT 1 FROM private.attendance_work_sync x WHERE x.store_id = sid
+             AND x.work_date >= '2026-11-01' AND x.work_date < '2026-12-01' AND x.state <> 'completed')
+    OR EXISTS (
+      SELECT 1 FROM public.employees e WHERE e.store_id = sid AND e.employment_type = 'part_time'
+        AND coalesce(e.joined_at, '2026-11-01') <= '2026-11-30'
+        AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.store_id = sid AND p.employee_id = e.id AND p.year_month = '2026-11')
+        AND (e.is_active
+          OR EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id AND d.work_date >= '2026-11-01' AND d.work_date < '2026-12-01')
+          OR EXISTS (SELECT 1 FROM private.attendance_work_sync x WHERE x.employee_id = e.id AND x.work_date >= '2026-11-01' AND x.work_date < '2026-12-01'))
+        AND (NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id AND d.store_id = sid
+               AND d.work_date >= '2026-11-01' AND d.work_date < '2026-12-01' AND d.status = 'approved'
+               AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date
+                 AND x.state = 'completed' AND x.source_snapshot = '[]'::jsonb))
+          OR EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id
+               AND d.work_date >= '2026-11-01' AND d.work_date < '2026-12-01' AND d.status <> 'approved'
+               AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync x WHERE x.employee_id = d.employee_id AND x.work_date = d.work_date
+                 AND x.state = 'completed' AND x.source_snapshot = '[]'::jsonb))
+          OR EXISTS (SELECT 1 FROM private.attendance_work_sync x WHERE x.employee_id = e.id
+               AND x.work_date >= '2026-11-01' AND x.work_date < '2026-12-01' AND x.state = 'failed')))
+    OR EXISTS (
+      SELECT 1 FROM public.employees e WHERE e.store_id = sid AND e.is_active AND e.employment_type <> 'part_time'
+        AND greatest('2026-11-01'::date, coalesce(e.joined_at, '2026-11-01')) <= '2026-11-30'
+        AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.store_id = sid AND p.year_month = '2026-11' AND p.employee_id = e.id)
+        AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history h WHERE h.store_id = sid AND h.employee_id = e.id
+          AND h.effective_date <= greatest('2026-11-01'::date, coalesce(e.joined_at, '2026-11-01')))) THEN
+    RAISE EXCEPTION '보정 뒤에도 11월 인건비를 미확인으로 만드는 조건이 남아 있습니다. 수동 확인이 필요합니다.';
   END IF;
   RAISE NOTICE '정지우 %의 짝 없는 퇴근 정정을 무효로 하고 인건비 반영을 완료로 바꿨습니다.', target_day;
 END $fix$;
