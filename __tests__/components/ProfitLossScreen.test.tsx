@@ -162,7 +162,8 @@ it('일별 자료를 못 받으면 막대 칸이 계속 불러오는 중으로 �
   await waitFor(() => expect(screen.getByText('이익 계산')).toBeTruthy());
   fireEvent.press(screen.getByRole('tab', { name: '매출' }));
   fireEvent.press(screen.getByRole('tab', { name: '일' }));
-  await waitFor(() => expect(screen.getAllByText('일별 자료를 불러오지 못했어요').length).toBeGreaterThan(0));
+  await waitFor(() => expect(screen.getByTestId('pl-hero-empty')).toHaveTextContent('막대를 그릴 자료가 없어요'));
+  expect(screen.getByText('일별 자료를 불러오지 못했어요')).toBeTruthy();
 });
 
 it('?yearMonth 달의 자료가 오기 전에 다른 달로 옮기면 손익계산서를 나중에 저절로 열지 않는다', async () => {

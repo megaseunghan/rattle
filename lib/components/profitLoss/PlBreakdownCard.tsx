@@ -29,11 +29,11 @@ export function PlProfitCalcCard({ lines }: { lines: ProfitCalcLine[] }) {
     {lines.map(line => {
       const result = line.key === 'profit';
       return <View key={line.key} style={[styles.row, result && styles.resultRow]} accessible
-        accessibilityLabel={`${line.label.replace(/^[−=] /, result ? '영업이익 ' : '빼기 ')} ${wonText(line.value)}${line.percent != null ? `, 매출의 ${line.percent}%` : ''}`}>
+        accessibilityLabel={`${line.label.startsWith('− ') ? `빼기 ${line.label.slice(2)}` : line.label.replace(/^= /, '')} ${wonText(line.value)}${line.percent != null ? `, 매출의 ${line.percent}%` : ''}`}>
         <View style={styles.rowTop}>
           <View style={styles.name}>
             <Text style={[styles.label, result && styles.labelStrong]} numberOfLines={1}>{line.label}</Text>
-            {line.percent != null && <NumericText style={[styles.chip, result && styles.chipTop]}>{line.percent}%</NumericText>}
+            {line.percent != null && <NumericText style={[styles.chip, result && line.percent >= 0 && styles.chipTop]}>{line.percent}%</NumericText>}
           </View>
           <NumericText style={[styles.amount, line.value.amount == null && styles.amountMissing,
             result && line.value.amount != null && line.value.amount < 0 && styles.negative]}>{wonText(line.value)}</NumericText>

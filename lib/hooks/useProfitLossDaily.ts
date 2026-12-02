@@ -45,12 +45,12 @@ export function useProfitLossDaily(month: string, needSameDay: boolean, needSeri
   const admin = !!store && canManageStore;
   const isCurrent = month === currentMonth;
   const main = useQuery({
-    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', financialPeriod(asOf).date, store?.closing_time, canManageStore),
+    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', financialPeriod(asOf).date, store?.closing_time, canManageStore, isCurrent ? 'live' : 'closed'),
     queryFn: () => getHomeFinancialTimeline(storeId, closing, asOf),
     enabled: admin && (needSameDay || needSeries), staleTime: isCurrent ? STALE_TIME.financialCurrent : STALE_TIME.financialPast,
   }, queryClient);
   const before = useQuery({
-    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', financialPeriod(previousAsOf).date, store?.closing_time, canManageStore),
+    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', financialPeriod(previousAsOf).date, store?.closing_time, canManageStore, 'closed'),
     queryFn: () => getHomeFinancialTimeline(storeId, closing, previousAsOf),
     enabled: admin && needSeries, staleTime: STALE_TIME.financialPast,
   }, queryClient);

@@ -84,7 +84,8 @@ describe('비교 줄을 두지 않는 경우', () => {
     const bars = weekBars(daily, '2026-11-30', '2026-12-02', 'revenue');
     const last = bars.at(-1)!;
     expect(last.partial).toBe(true);
-    expect(last.label).toBe('11/30~30');
+    expect(last.label).toBe('11/30');
+    expect(last.name).toBe('11월 30일');
     expect(last.value.amount).toBe(10_000);
     expect(comparisonFor({ period: 'week', bars, index: bars.length - 1, metric: 'revenue', sameDay: null, weekBase: null }).hidden).toBe(true);
   });

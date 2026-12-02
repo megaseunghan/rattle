@@ -142,8 +142,11 @@ export function weekBars(daily: ReadonlyMap<string, HomeValues>, endDate: string
     if (amount === undefined) break;
     const current = index === 0 && endDate === today;
     const partial = !current && through !== addDays(start, 6);
-    bars.unshift({ key: start, label: current ? '이번 주' : partial ? `${shortDate(start)}~${Number(through.slice(8))}` : shortDate(start),
-      name: current ? '이번 주' : partial ? `${dayName(start)}~${Number(through.slice(8))}일` : `${dayName(start)} 주`,
+    const single = partial && through === start;
+    const partialLabel = single ? shortDate(start) : `${shortDate(start)}~${Number(through.slice(8))}`;
+    const partialName = single ? dayName(start) : `${dayName(start)}~${Number(through.slice(8))}일`;
+    bars.unshift({ key: start, label: current ? '이번 주' : partial ? partialLabel : shortDate(start),
+      name: current ? '이번 주' : partial ? partialName : `${dayName(start)} 주`,
       value: amount == null ? missing('unknown') : known(amount), current, partial });
   }
   return bars;

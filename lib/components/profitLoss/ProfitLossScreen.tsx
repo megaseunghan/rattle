@@ -166,7 +166,7 @@ export function ProfitLossScreen() {
             <PlHeroCard metric={metric} period={view} monthOnly={monthOnly} onPeriod={next => { setPeriod(next); setSelectedBar(null); }}
               title={periodTitle(bar, view, daily.today)} value={bar?.value ?? null} share={share}
               comparison={comparison} comparisonLabel={label} comparisonLoading={view === 'month' && !!bar?.current && daily.loading} comparisonHidden={!!comparisonHidden}
-              emptyText={daily.denied ? '이 매장 손익을 볼 권한이 없어요' : daily.error ? '일별 자료를 불러오지 못했어요' : '이 기간 기록이 없어요'}
+              emptyText={daily.denied ? '이 매장 손익을 볼 권한이 없어요' : daily.error ? '막대를 그릴 자료가 없어요' : '이 기간 기록이 없어요'}
               bars={bars} selected={index} loading={heroLoading}
               onSelectBar={i => { const picked = bars[i]; if (view === 'month' && picked?.month) changeMonth(picked.month); else setSelectedBar(i); }} />
             {view !== 'month' && daily.error && !daily.denied && <PlNotice text="일별 자료를 불러오지 못했어요" action="다시 불러오기" onAction={() => { void daily.refetch(); }} />}

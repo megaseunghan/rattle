@@ -53,7 +53,7 @@ export function PlHeroCard(props: Props) {
         })}
       </View>
     </View>
-    {!loading && !value ? <Text style={styles.empty}>{props.emptyText}</Text>
+    {!loading && !value ? <Text style={styles.empty} testID="pl-hero-empty">{props.emptyText}</Text>
       : loading || !value ? <><Skeleton width="58%" height={30} style={styles.gapTop} /><Skeleton width="46%" height={14} style={styles.gapCompare} /></>
       : value.amount == null ? <Text style={styles.missing} accessibilityLiveRegion="polite">{missingText(value)}</Text>
       : <>
