@@ -26,6 +26,8 @@ export interface PayrollSlipProps {
   isSavingDeductions: boolean;
   onSaveDeductions: (deductions: PayrollDeductions) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
+  /** 점장 본인 줄처럼 권한 때문에 못 바꾸는지(불러오는 중·실패와 구분해 안내한다) */
+  isOwnRow?: boolean;
 }
 
 const won = (value: number) => `${Math.round(value).toLocaleString('ko-KR')}원`;
@@ -50,7 +52,7 @@ function weeklyRestOf(employee: Employee, payroll: Payroll | undefined, yearMont
 }
 
 export function PayrollSlip(props: PayrollSlipProps) {
-  const { employee, yearMonth, payroll, canCalculate, isCalculating, onCalculate, onWorkMinutes, canEditDeductions, isSavingDeductions, onSaveDeductions, onDirtyChange } = props;
+  const { employee, yearMonth, payroll, canCalculate, isCalculating, onCalculate, onWorkMinutes, canEditDeductions, isSavingDeductions, onSaveDeductions, onDirtyChange, isOwnRow = false } = props;
   const month = Number(yearMonth.slice(5, 7));
   const isPart = employee.employment_type === 'part_time' || payroll?.applied_hourly_wage != null || payroll?.daily_work_snapshot != null;
   const mode = deductionMode(employee);
@@ -95,7 +97,7 @@ export function PayrollSlip(props: PayrollSlipProps) {
         onPress={isPart ? onWorkMinutes : onCalculate} style={[s.primary, isCalculating && s.disabled]}>
         {isCalculating ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={s.primaryText}>{isPart ? '근무시간 확인하고 만들기' : '급여 계산하기'}</Text>}
       </Pressable>}
-      {!canCalculate && <Text style={s.note}>이 직원의 급여는 사장님이 작성해요.</Text>}
+      {!canCalculate && <Text style={s.note}>{isOwnRow ? '본인 급여는 사장님이 작성해요.' : '급여를 불러온 뒤 계산할 수 있어요. 화면을 당겨 다시 불러와 주세요.'}</Text>}
     </View>}
   </View>;
 
@@ -128,6 +130,7 @@ export function PayrollSlip(props: PayrollSlipProps) {
     {draft.dirty && <Text style={s.note}>{draft.changedOnServer
       ? '저장된 급여가 바뀌었어요. 적던 값은 보관했어요. 저장된 값으로 되돌린 뒤 다시 확인해 주세요.'
       : payroll.is_settled ? '공제를 저장하면 정산 완료가 풀려요. 다시 확인해 주세요.' : '아직 저장하지 않았어요.'}</Text>}
+    {!canEditDeductions && isOwnRow && <Text style={s.note}>본인 급여와 공제는 사장님이 확인하고 바꿔요.</Text>}
     {canEditDeductions && <View style={s.buttons}>
       {draft.dirty
         ? <Pressable accessibilityRole="button" onPress={draft.reset} disabled={isSavingDeductions} style={s.soft}><Text style={s.softText}>저장된 값으로</Text></Pressable>

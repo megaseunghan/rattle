@@ -98,6 +98,10 @@ function AdminPayroll({ active }: { active: boolean }) {
   const [work, setWork] = useState<{ employeeId: string; submission?: PayrollWorkSubmission } | null>(null);
   const [infoId, setInfoId] = useState<string | null>(null);
   const pending = useRef<Pending | null>(null);
+  const checkVisibleRef = useRef(checkVisible);
+  checkVisibleRef.current = checkVisible;
+  function openPerson(id: string) { pending.current = null; setPersonId(id); setPersonVisible(true); }
+  function openCheck() { pending.current = null; setCheckVisible(true); }
   useEffect(() => {
     setPersonVisible(false); setCheckVisible(false); setSlipId(null); setWork(null); setInfoId(null); pending.current = null;
   }, [workScope]);
@@ -109,7 +113,8 @@ function AdminPayroll({ active }: { active: boolean }) {
   const totals = laborTotals(laborInput);
   const projected = projectedMonthEnd({ ...laborInput, crew: crew.data ?? null, today });
   const listLoading = empLoading || payLoading;
-  const dataError = employeeError ?? payrollError ?? (histError ? '급여 조건 이력을 불러오지 못했어요.' : null);
+  // 급여 조건 이력 실패는 목록을 막지 않는다 — 정규직 금액만 '확인 필요'로 두고 요약 카드에서 다시 불러온다.
+  const dataError = employeeError ?? payrollError ?? null;
   const checkItems = listLoading || dataError ? [] : payrollCheckItems(employees, monthPayrolls);
   const openSubmissions = submissions.loading || submissions.error ? 0 : openSubmissionCount(submissions.rows, monthPayrolls);
   const failureCount = workFailures.loading || workFailures.error ? 0 : workFailures.rows.length;
@@ -193,7 +198,9 @@ function AdminPayroll({ active }: { active: boolean }) {
     payroll={monthPayrolls.find(p => p.employee_id === workEmployee.id)} submission={work?.submission} onDailyApplied={refetchPay}
     onClose={() => setWork(null)} onSave={(input, previous) => saveWork(workEmployee, input, previous)} /> : null;
   const settled = monthPayrolls.filter(p => p.is_settled).length;
-  const showLinks = !listLoading && employees.length > 0;
+  const partPending = rows.filter(row => row.isPart && !row.payroll).length;
+  // 일용근로자·급여 마감 입구는 직원이 없어도 늘 둔다(일용근로자만 쓰는 매장, 퇴사자 명세만 남은 달).
+  const showLinks = !listLoading;
 
   return <View style={styles.container}>
     <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
@@ -214,17 +221,18 @@ function AdminPayroll({ active }: { active: boolean }) {
           onCtaPress={() => router.push('/settings/members')} />
       </View> : <>
         <LaborSummaryCard month={month} isCurrentMonth={isCurrentMonth} loading={listLoading || histLoading} error={!!dataError} onRetry={retryAll}
-          totals={totals} projected={projected} revenue={revenue} />
-        {!listLoading && !dataError && <CheckLine count={checkCount} incomplete={checkIncomplete} onPress={() => setCheckVisible(true)} />}
+          totals={totals} projected={projected} revenue={revenue}
+          partPending={partPending} historyError={!!histError} onRetryHistory={() => { void refetchHist(); }} />
+        {!listLoading && !dataError && <CheckLine count={checkCount} incomplete={checkIncomplete} onPress={openCheck} />}
         <PeopleListCard rows={rows} filter={filter} onFilter={setFilter} yearMonth={yearMonth} isCurrentMonth={isCurrentMonth}
-          loading={listLoading} error={dataError} onRetry={retryAll} onOpen={row => { setPersonId(row.employee.id); setPersonVisible(true); }} />
+          loading={listLoading || histLoading} error={dataError} onRetry={retryAll} onOpen={row => openPerson(row.employee.id)} />
       </>}
 
       {showLinks && <View style={styles.links}>
         <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/payroll/settlement', params: { yearMonth } })} style={({ pressed }) => [styles.link, pressed && styles.pressed]}>
           <View style={styles.linkIcon}><AppIcon name="document-text-outline" size={18} color={Colors.gray600} /></View>
           <View style={styles.linkText}><Text style={styles.linkTitle}>{month}월 급여 마감</Text>
-            <Text style={styles.linkSub}>{dataError ? '정산 현황은 들어가서 확인해요' : `정산 완료 ${settled}/${employees.length}명`}</Text></View>
+            <Text style={styles.linkSub}>{dataError || employees.length === 0 ? '정산 현황은 들어가서 확인해요' : `정산 완료 ${settled}/${employees.length}명`}</Text></View>
           <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
         </Pressable>
         <Pressable accessibilityRole="button" onPress={() => router.push({ pathname: '/payroll/daily-laborers', params: { yearMonth } })} style={({ pressed }) => [styles.link, styles.linkBorder, pressed && styles.pressed]}>
@@ -245,8 +253,12 @@ function AdminPayroll({ active }: { active: boolean }) {
       <PayrollSubmissionReview key={`${store?.id}:${yearMonth}`} yearMonth={yearMonth} active={active && checkVisible}
         employees={employees} payrolls={monthPayrolls} onApply={async (employee, submission) => {
           if (!canChange(employee)) return;
+          const scope = workScopeRef.current;
           await refetchPay();
-          closeThen({ kind: 'work', employeeId: employee.id, submission }, () => setCheckVisible(false));
+          if (workScopeRef.current !== scope) return;
+          // 기다리는 동안 시트를 직접 닫았으면 대기 동작으로 남기지 않고 바로 연다(다음 시트 닫힘에 엉뚱하게 실행되지 않게).
+          if (checkVisibleRef.current) closeThen({ kind: 'work', employeeId: employee.id, submission }, () => setCheckVisible(false));
+          else setWork({ employeeId: employee.id, submission });
         }} />
       <AttendanceWorkIssuesNotice rows={workFailures.rows.map(row => ({
         id: `${row.employee_id}:${row.work_date}`, employeeId: row.employee_id, employeeName: row.employee_name,
@@ -264,7 +276,7 @@ function AdminPayroll({ active }: { active: boolean }) {
       canCalculate={canChange(slipEmployee) && !payLoading && !payrollError} isCalculating={calculating === slipEmployee.id}
       onCalculate={() => calculateFor(slipEmployee)}
       onWorkMinutes={canChange(slipEmployee) && !payLoading && !payrollError ? () => setWork({ employeeId: slipEmployee.id }) : undefined}
-      canEditDeductions={!payLoading && !payrollError} isSavingDeductions={savingDeductions !== null} onSaveDeductions={saveFor(slipEmployee.id)}
+      canEditDeductions={canChange(slipEmployee) && !payLoading && !payrollError} isOwnRow={!canChange(slipEmployee)} isSavingDeductions={savingDeductions !== null} onSaveDeductions={saveFor(slipEmployee.id)}
       overlay={workForm} />}
     {!slipEmployee && workForm}
 

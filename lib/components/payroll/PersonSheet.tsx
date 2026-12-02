@@ -43,7 +43,9 @@ function HistoryList({ row, history }: { row: LaborRow; history: Props['history'
   return <View>
     <Text style={s.histHint}>적용일 기준이에요. 지난 손익은 그때 급여로 계산해요.</Text>
     {history.rows.map((item, index) => {
-      const amount = row.isPart ? `시급 ${won(Number(item.hourly_wage ?? 0))}` : `월급 ${won(Number(item.base_salary))}`;
+      const amount = row.isPart
+        ? (item.hourly_wage == null ? '시급 확인 필요' : `시급 ${won(Number(item.hourly_wage))}`)
+        : `월급 ${won(Number(item.base_salary))}`;
       return <View key={item.id} style={[s.histRow, index > 0 && s.histBorder]}>
         <Text style={[s.histDate, payrollText.num]}>{item.effective_date}</Text>
         <View style={s.histBody}>
@@ -86,7 +88,7 @@ export function PersonSheet({ row, visible, yearMonth, isCurrentMonth, canChange
         <MenuRow icon="cash-outline" title={`${month}월 급여 명세`} detail={slipDetail} onPress={() => onAction('slip')} />
         {row.isPart && canChange && <MenuRow icon="time-outline" title="근무시간"
           detail={payroll?.worked_minutes != null ? `${durationText(Number(payroll.worked_minutes))} · 날짜별로 고치기` : '아직 입력하지 않았어요'} onPress={() => onAction('work')} />}
-        <MenuRow icon="calendar-outline" title="급여 조건 바꾸기" detail={`${condition(row)} · 적용일과 함께`} onPress={() => onAction('wage')} />
+        {canChange && <MenuRow icon="calendar-outline" title="급여 조건 바꾸기" detail={`${condition(row)} · 적용일과 함께`} onPress={() => onAction('wage')} />}
         <MenuRow icon="time-outline" title="급여 조건 이력" accessibilityLabel="급여 조건 이력"
           detail={history.loading ? '불러오는 중' : history.error ? '불러오지 못했어요' : `${history.rows.length}건`} onPress={() => setMode('history')} />
         <MenuRow icon="person-outline" title="직원 정보" detail="입사일·세금·수습·계좌" onPress={() => onAction('info')} last />

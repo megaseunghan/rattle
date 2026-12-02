@@ -2,7 +2,8 @@
  * 인건비 관리자 화면(S05 v2 A안) — 요약 카드·인건비율 권한·글자 탭·사람 시트·직원 안내.
  * 서버는 부르지 않는다(모든 자료 훅을 가짜로 바꾼다). 실제 화면 확인은 시뮬레이터에서 따로 한다.
  */
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import { Modal } from 'react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { TabPagerContext } from '../../lib/contexts/TabPagerContext';
 import type { Employee, Payroll } from '../../types';
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
@@ -134,4 +135,55 @@ it('불러오기에 실패하면 0원 대신 다시 불러오기를 보인다', 
   expect(screen.getByText('인건비를 불러오지 못했어요.')).toBeTruthy();
   expect(screen.queryByText('0원')).toBeNull();
   expect(within(screen.root).queryByLabelText(/정산 전 확인할 것/)).toBeNull();
+});
+
+/** iOS는 시트가 다 내려간 뒤 Modal onDismiss가 온다 — 테스트에서는 직접 부른다. */
+function dismissSheets() {
+  act(() => { screen.UNSAFE_queryAllByType(Modal).forEach(node => node.props.onDismiss?.()); });
+}
+
+it('사람 시트에서 급여 명세를 고르면 시트가 내려간 뒤 명세 화면이 열린다', () => {
+  renderScreen();
+  fireEvent.press(screen.getByLabelText(/^윤채원,/));
+  fireEvent.press(screen.getByLabelText('11월 급여 명세, 검토 필요 · 예상 실수령 193,400원'));
+  dismissSheets();
+  expect(screen.getByText('윤채원 · 11월 급여 명세')).toBeTruthy();
+});
+
+it('급여 조건 이력만 실패하면 목록은 그대로 두고 정규직 금액만 확인 필요로 둔다', () => {
+  mocked('../../lib/hooks/useStoreWageHistory', 'useStoreWageHistory').mockReturnValue({ map: {}, loading: false, error: 'failed', refetch: jest.fn() });
+  renderScreen();
+  expect(screen.getByText(/급여 조건 이력을 불러오지 못했어요/)).toBeTruthy();
+  expect(screen.queryByText('인건비를 불러오지 못했어요.')).toBeNull();
+  expect(screen.getByLabelText(/^오민재, 정규직, 확인 필요/)).toBeTruthy();
+  fireEvent.press(screen.getByLabelText(/^윤채원,/));
+  expect(screen.getByText('근무시간')).toBeTruthy();
+});
+
+it('직원이 없어도 급여 마감·일용근로자 급여대장 입구는 남는다', () => {
+  mocked('../../lib/hooks/useEmployees', 'useEmployees').mockReturnValue({ employees: [], loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() });
+  mocked('../../lib/hooks/usePayroll', 'usePayroll').mockReturnValue({ payrolls: [], loading: false, error: null, calculating: null, savingDeductions: null,
+    refetch: jest.fn(), calculate: jest.fn(), saveWork: jest.fn(), saveDeductions: jest.fn(), remove: jest.fn() });
+  renderScreen();
+  expect(screen.getByText('아직 직원이 없어요')).toBeTruthy();
+  expect(screen.getByText('일용근로자 급여대장')).toBeTruthy();
+  expect(screen.getByText('11월 급여 마감')).toBeTruthy();
+});
+
+it('명세 없는 파트타이머가 있으면 요약의 파트 금액에 작성 전 인원을 알린다', () => {
+  const second = { ...part, id: 'p2', name: '한도윤', user_id: 'u-p2' } as Employee;
+  mocked('../../lib/hooks/useEmployees', 'useEmployees').mockReturnValue({ employees: [regular, part, second], loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() });
+  renderScreen();
+  expect(screen.getByText('작성 전 1명 빼고')).toBeTruthy();
+});
+
+it('점장 본인 명세는 공제를 고칠 수 없고 급여 조건 바꾸기도 숨긴다', () => {
+  auth({ access: { is_owner: false, employee_id: 'p' }, user: { id: 'u-p' } });
+  renderScreen();
+  fireEvent.press(screen.getByLabelText(/^윤채원,/));
+  expect(screen.queryByText('급여 조건 바꾸기')).toBeNull();
+  fireEvent.press(screen.getByLabelText('11월 급여 명세, 검토 필요 · 예상 실수령 193,400원'));
+  dismissSheets();
+  expect(screen.getByText('본인 급여와 공제는 사장님이 확인하고 바꿔요.')).toBeTruthy();
+  expect(screen.queryByText('공제 저장')).toBeNull();
 });
