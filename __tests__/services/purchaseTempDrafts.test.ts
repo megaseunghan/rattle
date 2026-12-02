@@ -87,3 +87,15 @@ it('사용자나 매장이 비면 저장하지 않고 거절한다', async () =>
   await expect(savePurchaseTempDraft('u', '', draft('a'), NOW)).rejects.toThrow();
   expect(await listPurchaseTempDrafts('', 's', NOW)).toEqual([]);
 });
+
+describe('겹친 쓰기', () => {
+  it('연달아 지우면 앞의 삭제가 되살아나지 않는다', async () => {
+    const draft = (id: string, minute: number) => ({ id, savedAt: new Date(2026, 11, 2, 9, minute).toISOString(), date: '2026-12-02', supplier: id, mode: 'items' as const, type: '수기', rows: [], amounts: {}, repeatDay: null });
+    const now = new Date(2026, 11, 2, 10);
+    await savePurchaseTempDraft('u', 's', draft('a', 1), now);
+    await savePurchaseTempDraft('u', 's', draft('b', 2), now);
+    await savePurchaseTempDraft('u', 's', draft('c', 3), now);
+    await Promise.all([removePurchaseTempDraft('u', 's', 'a'), removePurchaseTempDraft('u', 's', 'b')]);
+    expect((await listPurchaseTempDrafts('u', 's', now)).map(item => item.id)).toEqual(['c']);
+  });
+});

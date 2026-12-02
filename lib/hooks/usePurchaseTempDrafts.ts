@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { listPurchaseTempDrafts, removePurchaseTempDraft, savePurchaseTempDraft } from '../services/purchaseTempDrafts';
+import { findExistingIngredientIds } from '../services/ingredients';
 import type { PurchaseTempDraft } from '../types/purchaseTempDrafts';
 
 /**
@@ -36,6 +37,9 @@ export function usePurchaseTempDrafts() {
     if (scope.current === requested) setState({ identity: requested, drafts, loaded: true });
   }, [identity, userId, storeId]);
 
+  /** 이어서 적는 매입의 재고 품목이 이 매장에 아직 있는지 ID로 확인한다(재고 목록을 다 받지 않아도 된다). 실패는 던진다. */
+  const checkIngredients = useCallback((ids: readonly string[]) => findExistingIngredientIds(storeId, ids), [storeId]);
+
   const current = state.identity === identity;
-  return { drafts: current ? state.drafts : [], loaded: current && state.loaded, reload, save, remove };
+  return { drafts: current ? state.drafts : [], loaded: current && state.loaded, reload, save, remove, checkIngredients };
 }

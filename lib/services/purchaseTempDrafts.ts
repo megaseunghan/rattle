@@ -19,6 +19,14 @@ const DIGITS = /^\d{0,17}$/;
 const QUANTITY = /^[\d.]{0,20}$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+// 읽고 고쳐 쓰는 저장·삭제가 겹치면 나중 쓰기가 앞의 변경을 덮으므로 하나씩 차례로 한다.
+let writeChain: Promise<unknown> = Promise.resolve();
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  const run = writeChain.then(task, task);
+  writeChain = run.catch(() => undefined);
+  return run;
+}
+
 function key(userId: string, storeId: string): string {
   return `${KEY_PREFIX}${userId}:${storeId}`;
 }
@@ -96,24 +104,30 @@ export async function savePurchaseTempDraft(userId: string, storeId: string, dra
   if (!userId || !storeId) throw new Error('PURCHASE_TEMP_DRAFT_SCOPE_REQUIRED');
   const clean = readDraft(draft);
   if (!clean) throw new Error('PURCHASE_TEMP_DRAFT_INVALID');
-  const others = (await listPurchaseTempDrafts(userId, storeId, now)).filter(item => item.id !== clean.id);
-  const next = [clean, ...others].slice(0, PURCHASE_TEMP_DRAFT_LIMIT);
-  await AsyncStorage.setItem(key(userId, storeId), JSON.stringify(next));
-  return next;
+  return serialized(async () => {
+    const others = (await listPurchaseTempDrafts(userId, storeId, now)).filter(item => item.id !== clean.id);
+    const next = [clean, ...others].slice(0, PURCHASE_TEMP_DRAFT_LIMIT);
+    await AsyncStorage.setItem(key(userId, storeId), JSON.stringify(next));
+    return next;
+  });
 }
 
 export async function removePurchaseTempDraft(userId: string, storeId: string, id: string): Promise<PurchaseTempDraft[]> {
   if (!userId || !storeId) return [];
-  const next = (await listPurchaseTempDrafts(userId, storeId)).filter(item => item.id !== id);
-  if (next.length) await AsyncStorage.setItem(key(userId, storeId), JSON.stringify(next));
-  else await AsyncStorage.removeItem(key(userId, storeId));
-  return next;
+  return serialized(async () => {
+    const next = (await listPurchaseTempDrafts(userId, storeId)).filter(item => item.id !== id);
+    if (next.length) await AsyncStorage.setItem(key(userId, storeId), JSON.stringify(next));
+    else await AsyncStorage.removeItem(key(userId, storeId));
+    return next;
+  });
 }
 
 /** 로그아웃 때 그 사용자의 모든 매장 임시 저장을 지운다. 다른 사용자·다른 설정 값은 건드리지 않는다. */
 export async function clearPurchaseTempDraftsForUser(userId: string): Promise<void> {
   if (!userId) return;
   const prefix = `${KEY_PREFIX}${userId}:`;
-  const keys = (await AsyncStorage.getAllKeys()).filter(item => item.startsWith(prefix));
-  if (keys.length) await AsyncStorage.multiRemove(keys);
+  await serialized(async () => {
+    const keys = (await AsyncStorage.getAllKeys()).filter(item => item.startsWith(prefix));
+    if (keys.length) await AsyncStorage.multiRemove(keys);
+  });
 }
