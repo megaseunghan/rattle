@@ -72,22 +72,40 @@ export async function loadPayrollExportSources(storeId: string): Promise<Payroll
   return { employees, payrolls, dailyWork, laborers, laborEntries, laborPayments };
 }
 
-/** CSV 파일을 만들어 공유 시트를 연다. 공유를 닫아도 오류로 보지 않는다. */
-export async function sharePayrollCsv(storeId: string, storeName: string): Promise<void> {
+/**
+ * 한 달 기록만 남긴다(S22 급여 마감 '이번 달만 CSV'). 월 급여는 대상 월, 파트 일별 근무·일용 근무는 그 달 근무일,
+ * 일용 지급은 그 달 근무 기록에 연결된 지급 묶음만 남긴다(다음 달에 준 지급도 그 달 근무분이면 넣는다).
+ */
+export function filterExportSourcesByMonth(sources: PayrollExportSources, yearMonth: string): PayrollExportSources {
+  const inMonth = (date: string) => date.slice(0, 7) === yearMonth;
+  const laborEntries = sources.laborEntries.filter(e => inMonth(e.work_date));
+  const paymentIds = new Set(laborEntries.flatMap(e => (e.payment_id ? [e.payment_id] : [])));
+  return {
+    ...sources,
+    payrolls: sources.payrolls.filter(p => p.year_month === yearMonth),
+    dailyWork: sources.dailyWork.filter(d => inMonth(d.work_date)),
+    laborEntries,
+    laborPayments: sources.laborPayments.filter(p => paymentIds.has(p.id)),
+  };
+}
+
+/** CSV 파일을 만들어 공유 시트를 연다. yearMonth를 주면 그 달 기록만 담는다. 공유를 닫아도 오류로 보지 않는다. */
+export async function sharePayrollCsv(storeId: string, storeName: string, yearMonth?: string): Promise<void> {
+  if (yearMonth !== undefined && !/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) throw new UserFacingError('대상 월을 확인해 주세요.');
   let sources: PayrollExportSources;
   try { sources = await loadPayrollExportSources(storeId); }
   catch { throw new UserFacingError('기록을 불러오지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.'); }
-  const csv = buildPayrollCsv(sources);
+  const csv = buildPayrollCsv(yearMonth ? filterExportSourcesByMonth(sources, yearMonth) : sources);
   // Android 공유 시트는 파일을 붙이지 못한다. 급여 원문이 대화에 남지 않게 본문 공유는 하지 않는다.
   if (Platform.OS !== 'ios') throw new UserFacingError('지금은 iPhone에서만 내려받을 수 있어요.');
   const safeName = storeName.replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 40) || 'store';
-  const file = new File(Paths.cache, `rattle-payroll-${safeName}-${koreanDate()}.csv`);
+  const file = new File(Paths.cache, `rattle-payroll-${safeName}-${yearMonth ?? koreanDate()}.csv`);
   try {
     if (file.exists) file.delete();
     file.create();
     file.write(csv);
   } catch { throw new UserFacingError('파일을 만들지 못했어요. 저장 공간을 확인하고 다시 시도해 주세요.'); }
   // 급여가 담긴 파일을 캐시에 남기지 않는다.
-  try { await Share.share({ url: file.uri, title: `${storeName} 급여·근무 기록` }); }
+  try { await Share.share({ url: file.uri, title: `${storeName} ${yearMonth ? `${Number(yearMonth.slice(5, 7))}월 ` : ''}급여·근무 기록` }); }
   finally { try { file.delete(); } catch { /* 이미 정리됐으면 무시 */ } }
 }

@@ -50,7 +50,7 @@ function RootNavigator() {
 
   useEffect(() => {
     if (!loading && !permissionsPending && user && store && (financialRouteBlocked ||
-      (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) router.replace('/(tabs)');
+      (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/payroll/settlement') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) router.replace('/(tabs)');
   }, [loading, user?.id, store?.id, financialRouteBlocked, currentRole, pathname, permissionsPending]);
 
   // 브라우저 OAuth 콜백 딥링크 처리 (카카오·Google)
@@ -71,7 +71,7 @@ function RootNavigator() {
   }, []);
 
   if (!loading && user && store && (financialRouteBlocked ||
-    (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) return null;
+    (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/payroll/settlement') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) return null;
 
   return (
     <>
