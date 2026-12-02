@@ -68,6 +68,8 @@ export interface PlBar {
   current: boolean;
   /** 월 막대면 그 달(YYYY-MM) */
   month?: string;
+  /** 끝난 달의 마지막 주처럼 한 주를 다 채우지 못한 막대. 온전한 주와 비교하지 않는다. */
+  partial?: boolean;
 }
 
 const monthNumber = (month: string) => Number(month.slice(5, 7));
@@ -135,11 +137,14 @@ export function weekBars(daily: ReadonlyMap<string, HomeValues>, endDate: string
   const lastWeek = weekStart(endDate);
   for (let index = 0; index < count; index++) {
     const start = addDays(lastWeek, -7 * index);
-    const amount = sumDays(daily, start, index === 0 ? endDate : addDays(start, 6), metric);
+    const through = index === 0 ? endDate : addDays(start, 6);
+    const amount = sumDays(daily, start, through, metric);
     if (amount === undefined) break;
     const current = index === 0 && endDate === today;
-    bars.unshift({ key: start, label: current ? '이번 주' : shortDate(start), name: current ? '이번 주' : `${dayName(start)} 주`,
-      value: amount == null ? missing('unknown') : known(amount), current });
+    const partial = !current && through !== addDays(start, 6);
+    bars.unshift({ key: start, label: current ? '이번 주' : partial ? `${shortDate(start)}~${Number(through.slice(8))}` : shortDate(start),
+      name: current ? '이번 주' : partial ? `${dayName(start)}~${Number(through.slice(8))}일` : `${dayName(start)} 주`,
+      value: amount == null ? missing('unknown') : known(amount), current, partial });
   }
   return bars;
 }
@@ -150,7 +155,8 @@ export function previousWeekSameDays(daily: ReadonlyMap<string, HomeValues>, tod
   return sumDays(daily, start, addDays(today, -7), metric) ?? null;
 }
 
-export interface PlComparison { comparison: Comparison | null; label: string | null }
+/** hidden = 비교 줄을 아예 두지 않음(정의가 다른 값끼리이거나 기간 길이가 달라 오해를 부르는 경우). */
+export interface PlComparison { comparison: Comparison | null; label: string | null; hidden?: boolean }
 
 /**
  * 비교 한 줄. 이번 달 막대는 지난달 같은 날까지(sameDay), 진행 중인 주는 지난주 같은 요일까지,
@@ -163,6 +169,9 @@ export function comparisonFor(params: {
   const { period, bars, index, metric, sameDay, weekBase } = params;
   const bar = bars[index];
   if (!bar || bar.value.amount == null) return { comparison: null, label: null };
+  // 같은 날 비교는 홈 일별 계산을 쓰는데, 일별 인건비·이익에는 사업주 부담(예상)이 없어 이 화면 금액과 정의가 다르다(교차검증 M1).
+  if (bar.current && period === 'month' && (metric === 'labor' || metric === 'profit')) return { comparison: null, label: null, hidden: true };
+  if (bar.partial || bars[index - 1]?.partial) return { comparison: null, label: null, hidden: true };
   if (bar.current && period === 'month' && bar.month) {
     return { comparison: sameDay ? compareAmounts(sameDay.now, sameDay.base, metric) : null,
       label: `${monthNumber(shiftMonth(bar.month, -1))}월 같은 날보다` };

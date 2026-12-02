@@ -69,17 +69,19 @@ export function ProfitLossScreen() {
   const yearData = useProfitLossYear(year, true, currentYear);
   const rows = useMemo(() => yearData.rows ?? [], [yearData.rows]);
   const data = rows.find(row => row.month === monthNo)?.data;
-  const daily = useProfitLossDaily(month, view === 'month' && month === currentMonth, view !== 'month');
+  const daily = useProfitLossDaily(month, view === 'month' && month === currentMonth && !monthOnly, view !== 'month');
   const fixed = useFixedExpenseMonth(month, metric === 'expense');
 
-  const opened = useRef<string | null>(null);
+  // ?yearMonth로 들어오면 그 달 손익계산서를 화면당 한 번만 연다. 자료가 오기 전에 다른 달로 옮기면 열지 않는다
+  // (나중에 돌아왔을 때 저절로 열리거나 달 바꾸기 시트가 닫히는 순간 겹쳐 뜨지 않게, 교차검증 L3).
+  const opened = useRef(false);
   useEffect(() => {
-    if (!requested || !data || month !== requested) return;
-    const key = `${scope}:${store?.id}:${requested}`;
-    if (opened.current === key) return;
-    opened.current = key;
+    if (!requested || opened.current) return;
+    if (month !== requested) { opened.current = true; return; }
+    if (!data) return;
+    opened.current = true;
     setStatement(true);
-  }, [requested, data, month, scope, store?.id]);
+  }, [requested, data, month]);
 
   const changeMonth = useCallback((next: string) => {
     if (next > currentMonth) return;
@@ -109,7 +111,7 @@ export function ProfitLossScreen() {
   const share = metric !== 'profit' && metric !== 'revenue' && bar?.value.amount != null && revenue ? Math.round(bar.value.amount / revenue * 100) : null;
   const sameDay = daily.sameDay ? { now: daily.sameDay.now?.[metric] ?? null, base: daily.sameDay.base?.[metric] ?? null } : null;
   const weekBase = view === 'week' && bar?.current ? previousWeekSameDays(daily.daily, daily.today, metric) : null;
-  const { comparison, label } = comparisonFor({ period: view, bars, index, metric, sameDay, weekBase });
+  const { comparison, label, hidden: comparisonHidden } = comparisonFor({ period: view, bars, index, metric, sameDay, weekBase });
   const heroLoading = view === 'month' ? yearData.loading && !rows.length : daily.loading && !bars.length;
   const periodName = data ? periodTitle(monthBars(rows, month, currentMonth, 'revenue').find(item => item.month === month), 'month', daily.today) : `${monthNo}월`;
 
@@ -126,8 +128,10 @@ export function ProfitLossScreen() {
 
   const refresh = async () => { await Promise.all([yearData.refetch(), daily.refetch(), metric === 'expense' ? fixed.refetch() : Promise.resolve()]); };
   const minYear = Math.min(currentYear, Number((store?.created_at ?? '').slice(0, 4)) || currentYear - 5);
+  const firstMonth = year <= minYear && monthNo === 1;
   const fixedSplit = fixed.rows && fixed.rules ? splitFixed(fixed.rows, fixed.rules, month) : null;
   const laborMissing = data && data.laborCost == null && (metric === 'labor' || metric === 'profit');
+  const employerMissing = data && data.laborCost != null && data.employerInsurance === null && (metric === 'labor' || metric === 'profit');
   const noRevenue = data && !data.hasRevenueRecords && view === 'month' && (metric === 'profit' || metric === 'revenue');
 
   return <View style={styles.root}>
@@ -142,8 +146,9 @@ export function ProfitLossScreen() {
         </View>
       </View>
       <View style={styles.monthNav}>
-        <Pressable onPress={() => changeMonth(shiftMonth(month, -1))} disabled={year <= minYear && monthNo === 1} accessibilityRole="button" accessibilityLabel="이전 달" style={styles.arrow}>
-          <AppIcon name="chevron-back" size={20} color={Colors.gray700} />
+        <Pressable onPress={() => changeMonth(shiftMonth(month, -1))} disabled={firstMonth} accessibilityRole="button" accessibilityLabel="이전 달"
+          accessibilityState={{ disabled: firstMonth }} style={styles.arrow}>
+          <AppIcon name="chevron-back" size={20} color={firstMonth ? Colors.gray300 : Colors.gray700} />
         </Pressable>
         <Pressable onPress={() => setMonthSheet(true)} accessibilityRole="button" accessibilityLabel={`${year === currentYear ? '' : `${year}년 `}${monthNo}월, 달 바꾸기`} style={styles.monthButton}>
           <NumericText style={styles.monthText}>{year === currentYear ? '' : `${year}년 `}{monthNo}월</NumericText>
@@ -160,17 +165,19 @@ export function ProfitLossScreen() {
           <View style={styles.cards} accessibilityHint="좌우로 밀면 항목을 바꿔요">
             <PlHeroCard metric={metric} period={view} monthOnly={monthOnly} onPeriod={next => { setPeriod(next); setSelectedBar(null); }}
               title={periodTitle(bar, view, daily.today)} value={bar?.value ?? null} share={share}
-              comparison={comparison} comparisonLabel={label} comparisonLoading={view === 'month' && !!bar?.current && daily.loading}
+              comparison={comparison} comparisonLabel={label} comparisonLoading={view === 'month' && !!bar?.current && daily.loading} comparisonHidden={!!comparisonHidden}
+              emptyText={daily.denied ? '이 매장 손익을 볼 권한이 없어요' : daily.error ? '일별 자료를 불러오지 못했어요' : '이 기간 기록이 없어요'}
               bars={bars} selected={index} loading={heroLoading}
               onSelectBar={i => { const picked = bars[i]; if (view === 'month' && picked?.month) changeMonth(picked.month); else setSelectedBar(i); }} />
             {view !== 'month' && daily.error && !daily.denied && <PlNotice text="일별 자료를 불러오지 못했어요" action="다시 불러오기" onAction={() => { void daily.refetch(); }} />}
             {laborMissing && <PlNotice text={`급여 명세나 조건이 없는 직원이 ${data.missingWageEmployeeIds?.length ?? 0}명 있어 인건비와 이익을 아직 몰라요`}
               action="확인하기" onAction={() => openWithMonth('/payroll', month)} />}
+            {employerMissing && <PlNotice text={`${monthNo}월 사업주 부담 4대보험 요율을 확인하지 못해 인건비와 이익을 아직 몰라요`} />}
             {noRevenue && <PlNotice text={`${monthNo}월은 매출 기록이 없어 ${metric === 'profit' ? '이익을 볼 수 없어요' : '매출을 보여 줄 수 없어요'}`}
               action="매출 적기" onAction={() => openWithMonth('/pos', month)} />}
             {!data ? <PlCardSkeleton rows={4} />
               : metric === 'profit' ? <PlProfitCalcCard lines={profitCalc(data)} />
-              : <PlBreakdownCard metric={metric} lines={metric === 'labor' && data.laborCost == null ? [] : breakdownLines(data, metric)}
+              : <PlBreakdownCard metric={metric} periodNote={view === 'month' ? undefined : `${monthNo}월 전체`} lines={metric === 'labor' && data.laborCost == null ? [] : breakdownLines(data, metric)}
                 emptyText={metric === 'labor' && data.laborCost == null ? '급여 명세를 다 쓰면 나눠 볼 수 있어요' : '이 달에는 기록이 없어요'} onPressLine={openLine} />}
             {metric === 'expense' && (fixed.loading ? <PlCardSkeleton rows={2} />
               : fixed.error ? <PlNotice text="고정 지출을 불러오지 못했어요" action="다시 불러오기" onAction={() => { void fixed.refetch(); }} />
@@ -201,7 +208,7 @@ const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 20, paddingBottom: 48, gap: 12 },
   tabsWrap: { backgroundColor: Colors.homeCanvas, marginHorizontal: -20, paddingHorizontal: 20 },
   tabs: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 16 },
-  tab: { minHeight: 48, justifyContent: 'center' },
+  tab: { minHeight: 48, minWidth: 44, alignItems: 'center', justifyContent: 'center' },
   tabText: { fontFamily: Fonts.wantedMedium, fontSize: Type.lg, color: Colors.gray400 },
   tabOn: { fontFamily: Fonts.wantedBold, color: Colors.black },
   monthNav: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },

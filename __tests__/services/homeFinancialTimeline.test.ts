@@ -90,6 +90,14 @@ describe('영업일 합계 RPC 경로', () => {
       p_store_id: 'store', p_start: '2026-11-01', p_end: '2026-11-06', p_closing_minutes: 23 * 60,
       p_from: '2026-11-01T14:00:00.000Z', p_to: '2026-11-05T15:30:00.000Z' }));
   });
+  it('지난 달 말일 끝을 기준으로 받으면 마지막 영업일을 마감 시각까지 다 읽는다', async () => {
+    daily({ '2026-11': [] });
+    const monthEnd = new Date('2026-11-30T23:59:59.999+09:00');
+    await getHomeFinancialTimeline('store', '23:00', monthEnd);
+    const call = (supabase.rpc as jest.Mock).mock.calls.find(([name, args]) => name === 'get_home_daily_sources' && args.p_start === '2026-11-01');
+    expect(call?.[1].p_end).toBe('2026-11-30');
+    expect(Date.parse(call?.[1].p_to)).toBeGreaterThan(monthEnd.getTime());
+  });
   it('금액이 0이어도 기록이 있는 날은 기록 있음으로 남긴다', async () => {
     (getDailyLaborSeries as jest.Mock).mockResolvedValue({ savedMonthlyGross: 0, days: [] });
     (getDailyExpenseSeries as jest.Mock).mockResolvedValue({ monthlyTotal: 0, days: [] });

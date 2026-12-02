@@ -52,11 +52,13 @@ interface BreakdownProps {
   /** 줄이 없을 때 안내 */
   emptyText: string;
   onPressLine: (line: PlLine) => void;
+  /** 막대가 일·주일 때 '11월 전체'처럼 이 카드가 보는 기간 */
+  periodNote?: string;
 }
 
-export function PlBreakdownCard({ metric, lines, emptyText, onPressLine }: BreakdownProps) {
+export function PlBreakdownCard({ metric, lines, emptyText, onPressLine, periodNote }: BreakdownProps) {
   return <View style={styles.card} testID="pl-breakdown">
-    <PlCardHeader title={`${PL_LABELS[metric]} 나눠 보기`} side={lines.length ? (metric === 'revenue' ? '비율은 매출 대비예요' : `비율은 ${PL_LABELS[metric]} 대비예요`) : undefined} />
+    <PlCardHeader title={`${PL_LABELS[metric]} 나눠 보기`} side={[periodNote, lines.length ? `비율은 ${PL_LABELS[metric]} 대비예요` : ''].filter(Boolean).join(' · ') || undefined} />
     {!lines.length && <Text style={styles.empty}>{emptyText}</Text>}
     {lines.map(line => <Pressable key={line.key} onPress={() => onPressLine(line)} accessibilityRole="button"
       accessibilityLabel={`${line.label} ${wonText(line.amount)}${line.percent != null ? `, ${line.percent}%` : ''}${line.estimate ? ', 예상' : ''}, 자세히 보기`}

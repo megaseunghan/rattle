@@ -77,6 +77,27 @@ describe('dayBars·weekBars', () => {
   });
 });
 
+describe('비교 줄을 두지 않는 경우', () => {
+  const daily = new Map<string, HomeValues>();
+  for (let day = 1; day <= 30; day++) daily.set(`2026-11-${String(day).padStart(2, '0')}`, { revenue: 10_000, purchase: 0, labor: 0, expense: 0, profit: 0 } as HomeValues);
+  it('끝난 달 마지막 주가 한 주를 다 채우지 못하면 부분 주로 표시하고 온전한 주와 비교하지 않는다', () => {
+    const bars = weekBars(daily, '2026-11-30', '2026-12-02', 'revenue');
+    const last = bars.at(-1)!;
+    expect(last.partial).toBe(true);
+    expect(last.label).toBe('11/30~30');
+    expect(last.value.amount).toBe(10_000);
+    expect(comparisonFor({ period: 'week', bars, index: bars.length - 1, metric: 'revenue', sameDay: null, weekBase: null }).hidden).toBe(true);
+  });
+  it('이번 달 인건비·영업이익은 일별 정의가 달라 같은 날 비교를 하지 않는다', () => {
+    const rows = [{ month: 12, data: pl({ yearMonth: '2026-12' }) }];
+    for (const metric of ['labor', 'profit'] as const) {
+      const bars = monthBars(rows, '2026-12', '2026-12', metric);
+      const result = comparisonFor({ period: 'month', bars, index: bars.length - 1, metric, sameDay: { now: 1, base: 2 }, weekBase: null });
+      expect(result.hidden).toBe(true);
+    }
+  });
+});
+
 describe('breakdownLines', () => {
   it('매출은 직접 입력을 카드·현금에서 떼어 나눈다', () => {
     const lines = breakdownLines(pl(), 'revenue');

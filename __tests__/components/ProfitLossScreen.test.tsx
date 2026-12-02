@@ -154,3 +154,28 @@ it('카드 영역을 왼쪽으로 충분히 밀면 다음 항목 탭으로 바�
   act(() => mockSwipeEnd?.({ translationX: 80 }));
   expect(screen.getByText('이익 계산')).toBeTruthy();
 });
+
+it('일별 자료를 못 받으면 막대 칸이 계속 불러오는 중으로 남지 않고 안내한다', async () => {
+  mockLoad.mockResolvedValue(annual(100000));
+  mockTimeline.mockRejectedValue(new Error('timeout'));
+  render(<ProfitLossScreen />);
+  await waitFor(() => expect(screen.getByText('이익 계산')).toBeTruthy());
+  fireEvent.press(screen.getByRole('tab', { name: '매출' }));
+  fireEvent.press(screen.getByRole('tab', { name: '일' }));
+  await waitFor(() => expect(screen.getAllByText('일별 자료를 불러오지 못했어요').length).toBeGreaterThan(0));
+});
+
+it('?yearMonth 달의 자료가 오기 전에 다른 달로 옮기면 손익계산서를 나중에 저절로 열지 않는다', async () => {
+  mockParams = { yearMonth: '2026-01' };
+  const pending = new Map<number, (value: unknown) => void>();
+  mockLoad.mockImplementation((_store: string, year: number) => new Promise(resolve => { pending.set(year, resolve); }));
+  render(<ProfitLossScreen />);
+  await waitFor(() => expect(pending.has(2026)).toBe(true));
+  fireEvent.press(screen.getByRole('button', { name: '이전 달' }));
+  await waitFor(() => expect(pending.has(2025)).toBe(true));
+  await act(async () => { pending.get(2025)!([{ month: 12, data: detail(1000, { yearMonth: '2025-12' }) }]); });
+  fireEvent.press(screen.getByRole('button', { name: '다음 달' }));
+  await act(async () => { pending.get(2026)!(annual(123456)); });
+  await waitFor(() => expect(screen.getByText('이익 계산')).toBeTruthy());
+  expect(screen.queryByText('5. 영업이익')).toBeNull();
+});

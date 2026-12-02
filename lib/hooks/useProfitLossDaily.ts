@@ -65,7 +65,7 @@ export function useProfitLossDaily(month: string, needSameDay: boolean, needSeri
   }, [month, main.data, before.data]);
 
   const sameDay = main.data ? { now: main.data.current.at(-1)?.values ?? null, base: main.data.previous.at(-1)?.values ?? null } : null;
-  const queries = needSeries ? [main, before] : [main];
+  const queries = needSeries ? [main, before] : needSameDay ? [main] : [];
   return {
     daily,
     sameDay,
@@ -75,6 +75,7 @@ export function useProfitLossDaily(month: string, needSameDay: boolean, needSeri
     loading: admin && queries.some(query => query.isPending && query.fetchStatus !== 'idle'),
     error: admin && queries.some(query => !!query.error),
     denied: queries.some(query => isAccessDenied(query.error)),
+    /** 켜진 조회만 다시 받는다(꺼진 조회의 refetch는 TanStack v5에서 요청을 보낸다). */
     refetch: async () => { await Promise.all(queries.map(query => query.refetch())); },
   };
 }

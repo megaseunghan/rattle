@@ -27,6 +27,9 @@ interface Props {
   comparison: Comparison | null;
   comparisonLabel: string | null;
   comparisonLoading: boolean;
+  comparisonHidden: boolean;
+  /** 막대가 하나도 없을 때(일별 자료 실패·권한 없음 등) 안내 */
+  emptyText: string;
   bars: readonly PlBar[];
   selected: number;
   onSelectBar: (index: number) => void;
@@ -50,7 +53,8 @@ export function PlHeroCard(props: Props) {
         })}
       </View>
     </View>
-    {loading || !value ? <><Skeleton width="58%" height={30} style={styles.gapTop} /><Skeleton width="46%" height={14} style={styles.gapCompare} /></>
+    {!loading && !value ? <Text style={styles.empty}>{props.emptyText}</Text>
+      : loading || !value ? <><Skeleton width="58%" height={30} style={styles.gapTop} /><Skeleton width="46%" height={14} style={styles.gapCompare} /></>
       : value.amount == null ? <Text style={styles.missing} accessibilityLiveRegion="polite">{missingText(value)}</Text>
       : <>
         <NumericText style={styles.amount} accessibilityLiveRegion="polite">
@@ -67,8 +71,8 @@ export function PlHeroCard(props: Props) {
   </View>;
 }
 
-function ComparisonLine({ value, comparison, comparisonLabel, comparisonLoading }: Props) {
-  if (!value || value.amount == null) return null;
+function ComparisonLine({ value, comparison, comparisonLabel, comparisonLoading, comparisonHidden }: Props) {
+  if (!value || value.amount == null || comparisonHidden) return null;
   if (comparisonLoading && comparisonLabel) return <Skeleton width="46%" height={14} style={styles.gapCompare} />;
   if (!comparison || !comparisonLabel) return <Text style={[styles.caption, styles.gapCompare]}>{comparisonLabel ? '비교할 자료가 없어요' : '비교할 앞 기간이 없어요'}</Text>;
   const up = comparison.delta >= 0;
@@ -132,5 +136,6 @@ const styles = StyleSheet.create({
   noneBox: { height: NONE_BOX, borderRadius: 6, borderWidth: 1.5, borderColor: Colors.gray200 },
   label: { fontFamily: Fonts.wantedRegular, fontSize: 12, lineHeight: 16, textAlign: 'center', color: Colors.gray500 },
   labelOn: { fontFamily: Fonts.wantedSemiBold, color: Colors.black },
+  empty: { marginTop: 8, fontFamily: Fonts.wantedMedium, fontSize: Type.md, lineHeight: 24, color: Colors.gray500 },
   hint: { marginTop: 10, fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500 },
 });
