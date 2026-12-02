@@ -46,7 +46,8 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE TABLE private.managers(store_id uuid, user_id uuid);
   CREATE TABLE public.store_taxonomies(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid, domain text, name text, is_active boolean DEFAULT true);
   CREATE TABLE public.ingredients(id uuid PRIMARY KEY, store_id uuid NOT NULL, name text NOT NULL, category text NOT NULL, current_stock numeric NOT NULL DEFAULT 0,
-    unit text NOT NULL DEFAULT '개', min_stock numeric NOT NULL DEFAULT 0, last_price numeric, updated_at timestamptz DEFAULT now());
+    unit text NOT NULL DEFAULT '개', min_stock numeric NOT NULL DEFAULT 0, last_price numeric, updated_at timestamptz DEFAULT now(),
+    is_low_stock boolean GENERATED ALWAYS AS (current_stock <= min_stock) STORED);
   CREATE TABLE public.recipes(id uuid PRIMARY KEY, store_id uuid NOT NULL, name text NOT NULL, category text NOT NULL DEFAULT '미분류', selling_price numeric NOT NULL DEFAULT 0);
   CREATE TABLE storage.buckets(id text PRIMARY KEY, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   CREATE TABLE storage.objects(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), bucket_id text, name text);
@@ -90,6 +91,8 @@ await db.exec(`INSERT INTO public.stores VALUES ('${store}', '${users.owner}', N
     ('${ing.cup}', '${store}', '컵', '비품', 1200, 100), ('${ing.other}', '${otherStore}', '남의 품목', '식자재', 1, 0);
   INSERT INTO public.recipes(id, store_id, name) VALUES ('${recipe}', '${store}', '라테'), ('${otherRecipe}', '${otherStore}', '남의 레시피');`);
 
+// 원격처럼 자동 계산 칸(is_low_stock)이 있으면 원본 트리거는 파트타이머 수량 저장을 막는다 → 보정 파일을 함께 적용.
+await db.exec(await migration('20261202191000_part_time_stock_guard_low_stock.sql'));
 await db.exec(await migration('20261202171000_stock_check_recipe_details.sql'));
 // 재실행해도 깨지지 않는다.
 await db.exec(await migration('20261202171000_stock_check_recipe_details.sql'));
