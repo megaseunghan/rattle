@@ -11,6 +11,7 @@ import { Colors } from '../../constants/colors';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useEmployees } from '../../lib/hooks/useEmployees';
 import { DailyOperationsHome } from '../../lib/components/DailyOperationsHome';
+import { homeFinancialAccess } from '../../lib/utils/homeWorkflow';
 import { useNotifications } from '../../lib/hooks/useNotifications';
 import { useTossSync } from '../../lib/hooks/useTossSync';
 import { useTabPager } from '../../lib/contexts/TabPagerContext';
@@ -128,7 +129,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         {!!myEmployeeId && <HomeAttendanceCard employeeId={myEmployeeId} employee={myEmployee} active={active} refreshKey={refreshKey} />}
         <HomeWeekSchedule active={active} refreshKey={refreshKey} />
         <DailyOperationsHome active={active} refreshKey={refreshKey} isAdmin={canManageStore}
-          canUseFinancialTabs={canReadFinancials && storeRoleAllowsFinancialTabs(canManageStore, storeRole)} />
+          {...homeFinancialAccess({ canReadFinancials, canManageStore, storeRole })} />
         {canReadFinancials && <HomeProfitSection key={`${store?.id}-${user?.id}-${canManageStore}`} active={active} refreshKey={refreshKey}
           onOpenPayroll={() => openSection('payroll')} />}
         <Text style={styles.footerCaption}>{store?.name ?? ''} · {monthLabel}</Text>
@@ -136,11 +137,6 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
       <HomeFillPromptSheet prompt={fillPrompt} />
     </SafeAreaView>
   );
-}
-
-/** 파트타이머는 재무 바로가기(매입·레시피·매출·비용)를 쓰지 않는다(기존 홈과 같음). */
-function storeRoleAllowsFinancialTabs(canManageStore: boolean, role?: string | null): boolean {
-  return canManageStore || role !== 'part_timer';
 }
 
 const styles = StyleSheet.create({

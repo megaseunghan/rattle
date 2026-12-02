@@ -12,7 +12,7 @@ import { openSection } from '../navigation/sections';
 import { useDailyChecklistSummary } from '../hooks/useDailyChecklistSummary';
 import { useHomeWorkflow } from '../hooks/useHomeWorkflow';
 import { homeWorkflowLoadMessage } from '../services/homeWorkflow';
-import { DEFAULT_HOME_WORKFLOW, HOME_ACTIONS } from '../utils/homeWorkflow';
+import { DEFAULT_HOME_WORKFLOW, visibleHomeActionIds } from '../utils/homeWorkflow';
 import { HomeActionId, HomePhase } from '../../types';
 import { HomeWorkflowEditor } from './HomeWorkflowEditor';
 import { Skeleton, SkeletonGroup } from './skeleton';
@@ -29,8 +29,8 @@ const ICONS: Record<HomeActionId, IconName> = {
   sales: 'stats-chart-outline', expenses: 'receipt-outline',
 };
 
-export const DailyOperationsHome = memo(function DailyOperationsHome({ active, refreshKey, canUseFinancialTabs, isAdmin }: {
-  active: boolean; refreshKey: number; canUseFinancialTabs: boolean; isPartTime?: boolean; isAdmin: boolean;
+export const DailyOperationsHome = memo(function DailyOperationsHome({ active, refreshKey, canUseFinancialTabs, canViewSales = false, isAdmin }: {
+  active: boolean; refreshKey: number; canUseFinancialTabs: boolean; canViewSales?: boolean; isPartTime?: boolean; isAdmin: boolean;
 }) {
   const { user, store, currentRole, devPreviewMode } = useAuth();
   const [phase, setPhase] = useState<HomePhase>('open');
@@ -52,7 +52,7 @@ export const DailyOperationsHome = memo(function DailyOperationsHome({ active, r
   };
   // 저장한 구성이 없으면(null) 기본 구성을 쓴다. 처음 불러오기가 실패하면 기본 구성으로 바꾸지 않고 실패를 보인다.
   const configuration = workflow.data ?? (workflow.isError ? null : DEFAULT_HOME_WORKFLOW);
-  const ids = (configuration?.[phase] ?? []).filter(id => canUseFinancialTabs || !HOME_ACTIONS.find(a => a.id === id)?.financial);
+  const ids = visibleHomeActionIds(configuration?.[phase] ?? [], { canUseFinancialTabs, canViewSales });
   const shown = expanded ? ids : ids.slice(0, TASK_PREVIEW_LIMIT);
   const phaseLabel = PHASES.find(item => item.id === phase)!.label;
   const selectPhase = (id: HomePhase) => { setPhase(id); setExpanded(false); };
