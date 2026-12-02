@@ -217,7 +217,8 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   const [tempSaving, setTempSaving] = useState(false);
   const afterLeaveSheet = useRef<(() => void) | null>(null);
   const canAskTempSave = saveState === 'idle' || saveState === 'retry';
-  const bypassLeaveGuard = useConfirmLeave((hasDraft && saveState !== 'done') || pickingEvidence, {
+  // 저장 결과를 모르면(locked) 고친 게 없어도 묻는다: 이어서 적고 바로 저장한 경우 임시 저장이 남아 두 번 들어갈 수 있다.
+  const bypassLeaveGuard = useConfirmLeave((hasDraft && saveState !== 'done') || saveState === 'locked' || pickingEvidence, {
     blockLeave: saveState === 'saving' || pickingEvidence,
     message: saveState === 'uploading' ? '매입은 저장했어요. 지금 나가면 아직 못 올린 사진은 다시 골라야 해요.' : '지금 나가면 입력한 매입 내용과 고른 사진이 사라져요.',
     onConfirm: saveState === 'locked' ? askLeaveWhileUnknown

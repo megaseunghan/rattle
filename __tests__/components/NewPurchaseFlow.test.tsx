@@ -589,6 +589,7 @@ describe('S29 v2 확정 시안', () => {
   });
 
   it('사장·점장은 고정 지출에 추가를 켜고 말일을 골라 매입 저장 뒤 같은 금액으로 넣는다', async () => {
+    const firstUuid = `uuid-${mockUuid + 1}`;
     const view = await filledPurchase();
     fireEvent.press(view.getByRole('switch', { name: '고정 지출에 추가' }));
     expect(view.getByLabelText('매달 나가는 날 1일, 눌러서 바꾸기')).toBeTruthy();
@@ -600,8 +601,8 @@ describe('S29 v2 확정 시안', () => {
     mockWrite.mockResolvedValue({ purchaseId: 'saved' });
     await save(view);
     expect(mockRecurringAdd).toHaveBeenCalledWith({ ruleId: expect.stringMatching(/^uuid-/), purchaseDate: '2026-10-01', supplier: '가상 거래처', amount: 20000, day: 31, now: expect.any(Date) });
-    // 규칙 ID는 임시 저장 ID와 따로 만든다.
-    expect(mockRecurringAdd.mock.calls[0][0].ruleId).not.toBe(mockTempSave.mock.calls[0]?.[0]?.id ?? 'none');
+    // 규칙 ID는 임시 저장 ID(이 화면의 첫 UUID)와 따로 만든다.
+    expect(mockRecurringAdd.mock.calls[0][0].ruleId).not.toBe(firstUuid);
     expect(mockWrite.mock.invocationCallOrder[0]).toBeLessThan(mockRecurringAdd.mock.invocationCallOrder[0]);
     await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
   });
@@ -609,7 +610,6 @@ describe('S29 v2 확정 시안', () => {
   it('고정 지출만 못 넣으면 매입은 저장됐다고 알리고, 다시 넣기는 같은 규칙 ID로 다시 보낸다', async () => {
     mockRecurringAdd.mockRejectedValueOnce(new Error('network'));
     const view = await filledPurchase();
-    const nowCheck = () => mockRecurringAdd.mock.calls.map(call => call[0].now.getTime());
     fireEvent.press(view.getByRole('switch', { name: '고정 지출에 추가' }));
     mockWrite.mockResolvedValue({ purchaseId: 'saved' });
     await save(view);
@@ -618,7 +618,7 @@ describe('S29 v2 확정 시안', () => {
     await waitFor(() => expect(mockRecurringAdd).toHaveBeenCalledTimes(2));
     expect(mockRecurringAdd.mock.calls[1][0].ruleId).toBe(mockRecurringAdd.mock.calls[0][0].ruleId);
     // 다시 넣을 때도 처음 시각으로 시작 월을 정한다(그사이 달이 바뀌어도 같은 규칙).
-    expect(new Set(nowCheck()).size).toBe(1);
+    expect(mockRecurringAdd.mock.calls[1][0].now).toBe(mockRecurringAdd.mock.calls[0][0].now);
     expect(mockWrite).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
   });
@@ -700,6 +700,8 @@ describe('S29 교차검증 후속', () => {
     const view = render(<NewPurchaseScreen />);
     fireEvent.press(view.getByLabelText('이어 적던 거래처 · 9월 28일 이어서 적기'));
     await save(view);
+    // 이어서 열고 고치지 않은 채 저장했어도, 결과를 모르면 나갈 때 반드시 묻는다.
+    expect(mockShouldWarn).toBe(true);
     const leave = jest.fn();
     act(() => mockLeaveOptions?.onConfirm?.(leave));
     expect(alertSpy).toHaveBeenLastCalledWith('저장됐는지 아직 몰라요',
