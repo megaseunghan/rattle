@@ -97,7 +97,7 @@ export function PayrollSlip(props: PayrollSlipProps) {
         onPress={isPart ? onWorkMinutes : onCalculate} style={[s.primary, isCalculating && s.disabled]}>
         {isCalculating ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={s.primaryText}>{isPart ? '근무시간 확인하고 만들기' : '급여 계산하기'}</Text>}
       </Pressable>}
-      {!canCalculate && <Text style={s.note}>{isOwnRow ? '본인 급여는 사장님이 작성해요.' : '급여를 불러온 뒤 계산할 수 있어요. 화면을 당겨 다시 불러와 주세요.'}</Text>}
+      {!canCalculate && <Text style={s.note}>{isOwnRow ? '본인 급여는 사장님이 작성해요.' : '급여를 불러온 뒤 계산할 수 있어요. 잠시 뒤 다시 열어 주세요.'}</Text>}
     </View>}
   </View>;
 

@@ -15,11 +15,13 @@ export interface EmployeeInfoContainerProps {
   /** 급여 변경 뒤 목록·급여 이력을 다시 받는다. 실패해도 변경은 끝난 것으로 본다. */
   refresh: () => Promise<unknown>;
   onClose: () => void;
+  /** 점장 본인 줄: 보기만(급여·정보 변경 시트를 열지 않음) */
+  readOnly?: boolean;
 }
 
-export function EmployeeInfoContainer({ employee, store, canDeactivate, update, deactivate, refresh, onClose }: EmployeeInfoContainerProps) {
+export function EmployeeInfoContainer({ employee, store, canDeactivate, update, deactivate, refresh, onClose, readOnly = false }: EmployeeInfoContainerProps) {
   const part = employee.employment_type === 'part_time';
-  return <EmployeeInfoModal employee={employee} store={store} onClose={onClose}
+  return <EmployeeInfoModal employee={employee} store={store} onClose={onClose} readOnly={readOnly}
     onSave={patch => update(employee.id, patch)}
     onChangeWage={async ({ amount, effectiveDate }) => {
       if (!store) throw new UserFacingError('매장 정보를 다시 확인해 주세요.');

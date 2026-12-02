@@ -162,7 +162,7 @@ function AdminPayroll({ active }: { active: boolean }) {
   }
   function onCheckItem(item: CheckItem) {
     const kind = item.kind === 'joinedAt' ? 'info' : item.kind === 'missingRegular' ? 'slip' : 'work';
-    if (kind !== 'info' && !canChange(item.employee)) return;
+    if (!canChange(item.employee)) return;
     closeThen({ kind, employeeId: item.employee.id }, () => setCheckVisible(false));
   }
 
@@ -198,7 +198,11 @@ function AdminPayroll({ active }: { active: boolean }) {
     payroll={monthPayrolls.find(p => p.employee_id === workEmployee.id)} submission={work?.submission} onDailyApplied={refetchPay}
     onClose={() => setWork(null)} onSave={(input, previous) => saveWork(workEmployee, input, previous)} /> : null;
   const settled = monthPayrolls.filter(p => p.is_settled).length;
-  const partPending = rows.filter(row => row.isPart && !row.payroll).length;
+  const monthLastDay = `${yearMonth}-${String(new Date(Number(yearMonth.slice(0, 4)), month, 0).getDate()).padStart(2, '0')}`;
+  // 그 달 말일 뒤에 입사한 사람은 그 달 '작성 전'으로 세지 않는다.
+  const partPending = rows.filter(row => row.isPart && !row.payroll && (!row.employee.joined_at || row.employee.joined_at <= monthLastDay)).length;
+  const [histRetrying, setHistRetrying] = useState(false);
+  function retryHistory() { setHistRetrying(true); void Promise.resolve(refetchHist()).finally(() => setHistRetrying(false)); }
   // 일용근로자·급여 마감 입구는 직원이 없어도 늘 둔다(일용근로자만 쓰는 매장, 퇴사자 명세만 남은 달).
   const showLinks = !listLoading;
 
@@ -222,7 +226,7 @@ function AdminPayroll({ active }: { active: boolean }) {
       </View> : <>
         <LaborSummaryCard month={month} isCurrentMonth={isCurrentMonth} loading={listLoading || histLoading} error={!!dataError} onRetry={retryAll}
           totals={totals} projected={projected} revenue={revenue}
-          partPending={partPending} historyError={!!histError} onRetryHistory={() => { void refetchHist(); }} />
+          partPending={partPending} historyError={!!histError} historyRetrying={histRetrying} onRetryHistory={retryHistory} />
         {!listLoading && !dataError && <CheckLine count={checkCount} incomplete={checkIncomplete} onPress={openCheck} />}
         <PeopleListCard rows={rows} filter={filter} onFilter={setFilter} yearMonth={yearMonth} isCurrentMonth={isCurrentMonth}
           loading={listLoading || histLoading} error={dataError} onRetry={retryAll} onOpen={row => openPerson(row.employee.id)} />
@@ -256,9 +260,8 @@ function AdminPayroll({ active }: { active: boolean }) {
           const scope = workScopeRef.current;
           await refetchPay();
           if (workScopeRef.current !== scope) return;
-          // 기다리는 동안 시트를 직접 닫았으면 대기 동작으로 남기지 않고 바로 연다(다음 시트 닫힘에 엉뚱하게 실행되지 않게).
+          // 기다리는 동안 시트를 직접 닫았으면 아무것도 열지 않는다(내려가는 시트 위 모달·다른 일로 넘어간 뒤 엉뚱한 창 방지).
           if (checkVisibleRef.current) closeThen({ kind: 'work', employeeId: employee.id, submission }, () => setCheckVisible(false));
-          else setWork({ employeeId: employee.id, submission });
         }} />
       <AttendanceWorkIssuesNotice rows={workFailures.rows.map(row => ({
         id: `${row.employee_id}:${row.work_date}`, employeeId: row.employee_id, employeeName: row.employee_name,
@@ -281,7 +284,7 @@ function AdminPayroll({ active }: { active: boolean }) {
     {!slipEmployee && workForm}
 
     {infoEmployee && <EmployeeInfoContainer key={infoEmployee.id} employee={infoEmployee} store={store}
-      canDeactivate={canChange(infoEmployee)} update={update} deactivate={deactivate}
+      canDeactivate={canChange(infoEmployee)} readOnly={!canChange(infoEmployee)} update={update} deactivate={deactivate}
       refresh={() => Promise.all([refetchEmp(true), refetchHist()])} onClose={() => setInfoId(null)} />}
   </View>;
 }

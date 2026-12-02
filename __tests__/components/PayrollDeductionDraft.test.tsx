@@ -74,7 +74,7 @@ it('명세가 없으면 정규직은 급여 계산하기, 바꿀 수 없는 사�
  view.rerender(<PayrollSlip employee={employee} yearMonth="2026-10" payroll={undefined} isCalculating={false} onCalculate={calc} canCalculate={false} canEditDeductions isSavingDeductions={false} onSaveDeductions={save} />);
  expect(screen.queryByText('급여 계산하기')).toBeNull();
  // 불러오는 중·실패로 못 만드는 것과 본인 줄이라 못 만드는 것을 다르게 안내한다
- expect(screen.getByText('급여를 불러온 뒤 계산할 수 있어요. 화면을 당겨 다시 불러와 주세요.')).toBeTruthy();
+ expect(screen.getByText('급여를 불러온 뒤 계산할 수 있어요. 잠시 뒤 다시 열어 주세요.')).toBeTruthy();
  view.rerender(<PayrollSlip employee={employee} yearMonth="2026-10" payroll={undefined} isCalculating={false} onCalculate={calc} canCalculate={false} isOwnRow canEditDeductions isSavingDeductions={false} onSaveDeductions={save} />);
  expect(screen.getByText('본인 급여는 사장님이 작성해요.')).toBeTruthy();
 });

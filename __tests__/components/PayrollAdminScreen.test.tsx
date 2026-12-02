@@ -19,8 +19,11 @@ jest.mock('../../lib/hooks/useHomeWeekSchedule', () => ({ useHomeWeekSchedule: j
 jest.mock('../../lib/hooks/useMonthRevenue', () => ({ useMonthRevenue: jest.fn() }));
 jest.mock('../../lib/hooks/useConfirmLeave', () => ({ useConfirmLeave: jest.fn() }));
 jest.mock('../../lib/query/useRefreshOnReturn', () => ({ useRefreshOnReturn: jest.fn() }));
-jest.mock('../../lib/components/WorkMinutesForm', () => ({ WorkMinutesForm: () => null }));
-jest.mock('../../lib/components/PayrollSubmissionReview', () => ({ PayrollSubmissionReview: () => null }));
+jest.mock('../../lib/components/WorkMinutesForm', () => ({ WorkMinutesForm: ({ employee }: { employee: { name: string } }) => {
+  const { Text } = require('react-native'); return <Text>{`근무시간 창: ${employee.name}`}</Text>;
+} }));
+const mockReview: { props: { onApply?: (employee: unknown, submission: unknown) => Promise<void> } } = { props: {} };
+jest.mock('../../lib/components/PayrollSubmissionReview', () => ({ PayrollSubmissionReview: (props: never) => { mockReview.props = props; return null; } }));
 jest.mock('../../lib/components/employee/EmployeeInfoContainer', () => ({ EmployeeInfoContainer: () => null }));
 jest.mock('../../lib/components/section/SectionShell', () => ({ SectionShell: ({ children }: { children: unknown }) => children }));
 
@@ -154,6 +157,8 @@ it('급여 조건 이력만 실패하면 목록은 그대로 두고 정규직 �
   mocked('../../lib/hooks/useStoreWageHistory', 'useStoreWageHistory').mockReturnValue({ map: {}, loading: false, error: 'failed', refetch: jest.fn() });
   renderScreen();
   expect(screen.getByText(/급여 조건 이력을 불러오지 못했어요/)).toBeTruthy();
+  fireEvent.press(screen.getByText('다시 불러오기'));
+  expect(mocked('../../lib/hooks/useStoreWageHistory', 'useStoreWageHistory').mock.results.at(-1)?.value.refetch).toHaveBeenCalled();
   expect(screen.queryByText('인건비를 불러오지 못했어요.')).toBeNull();
   expect(screen.getByLabelText(/^오민재, 정규직, 확인 필요/)).toBeTruthy();
   fireEvent.press(screen.getByLabelText(/^윤채원,/));
@@ -175,6 +180,7 @@ it('명세 없는 파트타이머가 있으면 요약의 파트 금액에 작성
   mocked('../../lib/hooks/useEmployees', 'useEmployees').mockReturnValue({ employees: [regular, part, second], loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() });
   renderScreen();
   expect(screen.getByText('작성 전 1명 빼고')).toBeTruthy();
+  expect(screen.getByText('파트타이머 1명은 명세 작성 전이라 빠져 있어요.')).toBeTruthy();
 });
 
 it('점장 본인 명세는 공제를 고칠 수 없고 급여 조건 바꾸기도 숨긴다', () => {
@@ -186,4 +192,30 @@ it('점장 본인 명세는 공제를 고칠 수 없고 급여 조건 바꾸기�
   dismissSheets();
   expect(screen.getByText('본인 급여와 공제는 사장님이 확인하고 바꿔요.')).toBeTruthy();
   expect(screen.queryByText('공제 저장')).toBeNull();
+});
+
+it('근무시간 제출 반영을 기다리는 동안 확인 시트를 닫으면 근무시간 창을 열지 않는다', async () => {
+  let resolve!: () => void;
+  const refetch = jest.fn(() => new Promise<void>(done => { resolve = done; }));
+  mocked('../../lib/hooks/usePayroll', 'usePayroll').mockReturnValue({ payrolls: [partPayroll], loading: false, error: null, calculating: null, savingDeductions: null,
+    refetch, calculate: jest.fn(), saveWork: jest.fn(), saveDeductions: jest.fn(), remove: jest.fn() });
+  renderScreen();
+  fireEvent.press(screen.getByLabelText('정산 전 확인할 것 1건'));
+  let applying!: Promise<void>;
+  act(() => { applying = mockReview.props.onApply!(part, { id: 'sub' }); });
+  fireEvent.press(screen.getAllByLabelText('닫기')[0]);
+  await act(async () => { resolve(); await applying; });
+  dismissSheets();
+  fireEvent.press(screen.getByLabelText(/^윤채원,/));
+  fireEvent.press(screen.getAllByLabelText('닫기')[0]);
+  dismissSheets();
+  expect(screen.queryByText(/근무시간 창/)).toBeNull();
+});
+
+it('확인 시트가 열린 채로 반영하면 시트가 내려간 뒤 그 직원 근무시간 창이 열린다', async () => {
+  renderScreen();
+  fireEvent.press(screen.getByLabelText('정산 전 확인할 것 1건'));
+  await act(async () => { await mockReview.props.onApply!(part, { id: 'sub' }); });
+  dismissSheets();
+  expect(screen.getByText('근무시간 창: 윤채원')).toBeTruthy();
 });

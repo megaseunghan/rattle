@@ -29,6 +29,7 @@ interface Props {
   partPending: number;
   /** 급여 조건 이력만 못 불러왔을 때. 목록은 그대로 두고 여기서만 다시 불러온다 */
   historyError: boolean;
+  historyRetrying: boolean;
   onRetryHistory: () => void;
 }
 
@@ -41,7 +42,7 @@ function RatioText({ amount, revenue }: { amount: number | null; revenue: Revenu
   return <Text style={s.ratio}>매출의 {ratio.toFixed(1)}%</Text>;
 }
 
-export function LaborSummaryCard({ month, isCurrentMonth, loading, error, onRetry, totals, projected, revenue, partPending, historyError, onRetryHistory }: Props) {
+export function LaborSummaryCard({ month, isCurrentMonth, loading, error, onRetry, totals, projected, revenue, partPending, historyError, historyRetrying, onRetryHistory }: Props) {
   const label = `${month}월 인건비 · ${isCurrentMonth ? '오늘까지' : '한 달'}`;
   if (loading) return <View style={s.card}>
     <Text style={s.label}>{label}</Text>
@@ -62,9 +63,11 @@ export function LaborSummaryCard({ month, isCurrentMonth, loading, error, onRetr
       ? <Text style={s.unknown}>확인 필요</Text>
       : <Text style={s.big} accessibilityLabel={`${label} ${won(total)}`}>{Math.round(total).toLocaleString('ko-KR')}<Text style={s.won}>원</Text></Text>}
     {total == null && !historyError && <Text style={s.sub}>급여 조건 이력을 확인할 수 없는 직원이 있어요. 직원 정보를 확인해 주세요.</Text>}
-    {historyError && <Pressable accessibilityRole="button" onPress={onRetryHistory} style={({ pressed }) => [s.retry, pressed && s.pressed]}>
-      <Text style={s.sub}>급여 조건 이력을 불러오지 못했어요. <Text style={s.retryText}>다시 불러오기</Text></Text>
+    {historyError && <Pressable accessibilityRole="button" onPress={onRetryHistory} disabled={historyRetrying} accessibilityState={{ disabled: historyRetrying, busy: historyRetrying }}
+      style={({ pressed }) => [s.retry, pressed && s.pressed]}>
+      <Text style={s.sub}>{historyRetrying ? '급여 조건 이력을 다시 불러오는 중이에요.' : <>급여 조건 이력을 불러오지 못했어요. <Text style={s.retryText}>다시 불러오기</Text></>}</Text>
     </Pressable>}
+    {partPending > 0 && <Text style={s.sub}>파트타이머 {partPending}명은 명세 작성 전이라 빠져 있어요.</Text>}
     {isCurrentMonth && projected != null && <Text style={s.sub}>이번 달을 다 채우면 약 <Text style={[s.subStrong, payrollText.num]}>{won(projected)}</Text>이 될 거예요</Text>}
     {total != null && total > 0 && <View style={s.stack} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {regularShare > 0 && <View style={[s.bar, { flex: regularShare, backgroundColor: Colors.action }]} />}
@@ -83,7 +86,7 @@ export function LaborSummaryCard({ month, isCurrentMonth, loading, error, onRetr
         <View style={[s.swatch, { backgroundColor: Colors.light }]} />
         <Text style={s.rowKey}>파트타이머 {totals.partCount}명</Text>
         <View style={s.rowValue}>
-          <Text style={[s.amount, payrollText.num]}>{won(totals.part)}</Text>
+          <Text style={[s.amount, payrollText.num]}>{partPending > 0 && partPending >= totals.partCount ? '작성 전' : won(totals.part)}</Text>
           {partPending > 0 ? <Text style={s.ratio}>작성 전 {partPending}명 빼고</Text> : <RatioText amount={totals.part} revenue={revenue} />}
         </View>
       </View>

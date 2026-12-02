@@ -72,3 +72,11 @@ it('항목 시트가 열린 채 직원 정보 창을 닫아도 다시 열면 시
   expect(infoTitle()).toBeTruthy();
   expect(screen.queryByLabelText('이름')).toBeNull();
 });
+
+it('보기만(점장 본인) 직원 정보는 항목을 눌러 고칠 수 없고 안내를 보인다', () => {
+  render(<EmployeeInfoModal employee={employee} readOnly onClose={() => undefined}
+    onSave={async () => undefined} onChangeWage={async () => undefined} onReveal={async () => null} />);
+  expect(screen.getByText('본인 정보와 급여는 사장님이 바꿔요.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /^월 기본급/ })).toBeNull();
+  expect(screen.getByLabelText(/^월 기본급/)).toBeTruthy();
+});

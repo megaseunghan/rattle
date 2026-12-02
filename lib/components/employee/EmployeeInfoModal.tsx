@@ -30,11 +30,13 @@ export interface EmployeeInfoModalProps {
   onReveal: () => Promise<string | null>;
   /** 없으면 직원 삭제를 보이지 않는다(권한). */
   onDeactivate?: () => Promise<void>;
+  /** 점장 본인처럼 보기만 할 때. 항목을 눌러 고치는 시트를 열지 않는다(계좌 보기는 유지). */
+  readOnly?: boolean;
 }
 
 const SAVED_TOAST_MS = 1800;
 
-export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWage, onReveal, onDeactivate }: EmployeeInfoModalProps) {
+export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWage, onReveal, onDeactivate, readOnly = false }: EmployeeInfoModalProps) {
   const [current, setCurrent] = useState(employee);
   useEffect(() => { setCurrent(employee); }, [employee]);
   const [sheet, setSheet] = useState<EmployeeSheetKey | null>(null);
@@ -98,7 +100,8 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.title} accessibilityRole="header">{current.name}</Text>
         <Text style={styles.sub}>{current.user_id ? '합류한 계정이 연결돼 있어요.' : '연결된 계정이 없어요.'}</Text>
-        <EmployeeRows employee={current} storeRate={store?.default_probation_rate ?? null} disabled={busy} onOpen={setSheet}
+        {readOnly && <GrayNotice message="본인 정보와 급여는 사장님이 바꿔요." />}
+        <EmployeeRows employee={current} storeRate={store?.default_probation_rate ?? null} disabled={busy} onOpen={readOnly ? null : setSheet}
           revealed={revealed} onReveal={() => void reveal()} />
         {onDeactivate && <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeactivate} style={({ pressed }) => [styles.delete, pressed && styles.pressed]}>
           <Text style={styles.deleteText}>직원 삭제</Text>
@@ -115,7 +118,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
 }
 
 function EmployeeRows({ employee, storeRate, disabled, onOpen, revealed, onReveal }: {
-  employee: Employee; storeRate: number | null; disabled: boolean; onOpen: (sheet: EmployeeSheetKey) => void;
+  employee: Employee; storeRate: number | null; disabled: boolean; onOpen: ((sheet: EmployeeSheetKey) => void) | null;
   revealed: string | null; onReveal: () => void;
 }) {
   const part = employee.employment_type === 'part_time';
@@ -124,7 +127,7 @@ function EmployeeRows({ employee, storeRate, disabled, onOpen, revealed, onRevea
     weeklyMinutes: minutes, weeklyRestIncluded: employee.weekly_rest_included }, wageCheckDate(employee.joined_at ?? '', koreanDate()));
   const row = (label: string, value: string, sheet?: EmployeeSheetKey, numeric?: boolean) =>
     <InfoRow label={label} value={value || '아직 안 정했어요'} tone={value ? 'normal' : 'none'} numeric={numeric && !!value}
-      disabled={disabled} onPress={sheet ? () => onOpen(sheet) : undefined} />;
+      disabled={disabled} onPress={sheet && onOpen ? () => onOpen(sheet) : undefined} />;
   const won = (value: number | null | undefined) => value != null ? `${Number(value).toLocaleString('ko-KR')}원` : '';
   const rest = employee.weekly_rest_included == null ? '' : choiceTitle(WEEKLY_REST_CHOICES, employee.weekly_rest_included ? 'included' : 'separate');
   return <>
