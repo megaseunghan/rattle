@@ -2,7 +2,7 @@
  * 매입 달력 화면(S06 v2)이 그릴 값. 이번 달·지난달·지지난달 매입을 받아(각 5분 재사용) 요약·세 달 막대·달력·목록·카테고리 줄을 만든다.
  * 카테고리·거래처 거르기는 달력·목록에만 걸고, 위 요약·세 달 막대·카테고리별 카드는 늘 전체 기준이다(시안 v2).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Purchase } from '../../types';
 import { formatCompactWon, formatWon, shiftMonth } from '../calendar/monthGrid';
 import { buildMonthBars, compareSpend, comparisonDay, dailyTotals, summaryTitle, type MonthBar } from '../ledger/spendMonth';
@@ -27,6 +27,7 @@ export interface PurchaseLedgerInput {
   today: string;
   active: boolean;
   categories: readonly string[];
+  categoriesLoading: boolean;
   /** 저장된 거래처 거르기(화면 상태 기억) */
   supplier: string | null;
   onSupplierReset: () => void;
@@ -47,12 +48,14 @@ function rowItem(purchase: Purchase, category: string | null, onOpen: (id: strin
 }
 
 export function usePurchaseLedger(input: PurchaseLedgerInput) {
-  const { month, today, active, categories, supplier, onSupplierReset, onOpenPurchase } = input;
+  const { month, today, active, categories, categoriesLoading, supplier, onSupplierReset, onOpenPurchase } = input;
   const current = usePurchases(month, active);
   const previous = usePurchases(shiftMonth(month, -1), active);
   const older = usePurchases(shiftMonth(month, -2), active);
   const [category, setCategory] = useState<string | null>(null);
-  const [supplierNotice, setSupplierNotice] = useState(false);
+  // 해제 알림은 해제한 달에만 보인다(달을 바꾸며 해제해도 같은 그리기에서 지워지지 않게 달로 기억한다).
+  const [noticeMonth, setNoticeMonth] = useState<string | null>(null);
+  const supplierNotice = noticeMonth === month;
   const filter: PurchaseFilter = useMemo(() => ({ category, supplier }), [category, supplier]);
   const day = comparisonDay(month, today);
 
@@ -62,18 +65,14 @@ export function usePurchaseLedger(input: PurchaseLedgerInput) {
   useEffect(() => {
     if (!settled || supplier === null || suppliers.includes(supplier)) return;
     onSupplierReset();
-    setSupplierNotice(true);
-  }, [settled, supplier, suppliers, onSupplierReset]);
+    setNoticeMonth(month);
+  }, [settled, supplier, suppliers, onSupplierReset, month]);
   const knownCategories = useMemo(() => [...new Set([...categories, ...current.purchases.flatMap(p => Object.keys(categoryAmountsOf(p)))])],
     [categories, current.purchases]);
-  useEffect(() => { if (settled && category !== null && !knownCategories.includes(category)) setCategory(null); }, [settled, category, knownCategories]);
-  // 달을 바꾸면 이전 달의 해제 알림은 지운다(첫 그리기에서는 지우지 않는다 — 위 해제 알림이 먼저 설 수 있다).
-  const shownMonth = useRef(month);
+  // 카테고리 목록을 받는 중에는 풀지 않는다(예전 화면처럼 목록이 정해진 뒤에 판단).
   useEffect(() => {
-    if (shownMonth.current === month) return;
-    shownMonth.current = month;
-    setSupplierNotice(false);
-  }, [month]);
+    if (settled && !categoriesLoading && category !== null && !knownCategories.includes(category)) setCategory(null);
+  }, [settled, categoriesLoading, category, knownCategories]);
 
   const hasContent = current.loaded;
   const filtered = useMemo(() => filterPurchases(current.purchases, filter), [current.purchases, filter]);
@@ -104,10 +103,11 @@ export function usePurchaseLedger(input: PurchaseLedgerInput) {
     }));
   }, [filtered, category, onOpenPurchase]);
 
+  /** 하루 시트는 달력 칸과 같은 기준(거르기 적용)으로 보인다. */
   const dayRows = useCallback((date: string): { rows: LedgerRowItem[]; total: number } => {
-    const rows = current.purchases.filter(purchase => purchase.date === date);
-    return { rows: rows.map(row => rowItem(row, null, onOpenPurchase)), total: rows.reduce((sum, row) => sum + row.amount, 0) };
-  }, [current.purchases, onOpenPurchase]);
+    const rows = filtered.filter(purchase => purchase.date === date);
+    return { rows: rows.map(row => rowItem(row, category, onOpenPurchase)), total: rows.reduce((sum, row) => sum + row.amount, 0) };
+  }, [filtered, category, onOpenPurchase]);
 
   const categoryList: CategoryRow[] | null = useMemo(() => {
     if (!current.loaded || current.error) return null;
@@ -120,7 +120,7 @@ export function usePurchaseLedger(input: PurchaseLedgerInput) {
 
   return {
     title: summaryTitle(month, today, '매입'), summary, bars, amounts, groups, dayRows, categoryList,
-    filter, setCategory, hasFilter: hasPurchaseFilter(filter), suppliers, supplierNotice, dismissSupplierNotice: () => setSupplierNotice(false),
+    filter, setCategory, hasFilter: hasPurchaseFilter(filter), suppliers, supplierNotice, dismissSupplierNotice: () => setNoticeMonth(null),
     loading: !hasContent && !current.error, loaded: current.loaded, error: current.error, empty: current.loaded && current.purchases.length === 0,
     refetch: current.refetch, refetchAll,
   };

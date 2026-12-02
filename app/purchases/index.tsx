@@ -52,7 +52,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
   useRefreshOnReturn({ active, storeId: store?.id, domains: PURCHASE_SCREEN_DOMAINS });
   const openPurchase = useCallback((id: string) => { setOpenDate(null); router.push(`/purchases/${id}`); }, []);
   const resetSupplier = useCallback(() => setSupplier(null), [setSupplier]);
-  const ledger = usePurchaseLedger({ month, today, active, categories: category.categories, supplier,
+  const ledger = usePurchaseLedger({ month, today, active, categories: category.categories, categoriesLoading: category.loading, supplier,
     onSupplierReset: resetSupplier, onOpenPurchase: openPurchase });
 
   function changeMonth(next: string) {

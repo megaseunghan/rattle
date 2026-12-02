@@ -7,6 +7,7 @@ let mockManager = true;
 let mockByMonth: Record<string, any[]> = {};
 let mockErrorMonth: string | null = null;
 let mockViewState: Record<string, string> = {};
+let mockMonth = '2026-10';
 const mockSetMonth = jest.fn();
 const mockRefetch = jest.fn().mockResolvedValue(undefined);
 const mockCategory = { categories: ['식자재', '주류', '비품'], loading: false, error: null, refetch: mockRefetch, add: jest.fn(), rename: jest.fn(), remove: jest.fn() };
@@ -15,7 +16,7 @@ jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: j
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 'store' }, canManageStore: mockManager }) }));
 jest.mock('../../lib/contexts/TabPagerContext', () => ({ useTabPager: () => {
   const [viewState, setView] = require('react').useState(mockViewState);
-  return { selectedMonth: '2026-10', setSelectedMonth: mockSetMonth, viewState,
+  return { selectedMonth: mockMonth, setSelectedMonth: mockSetMonth, viewState,
     setViewState: (key: string, value: string) => setView((prev: Record<string, string>) => ({ ...prev, [key]: value })) };
 } }));
 jest.mock('../../lib/hooks/usePurchases', () => ({ usePurchases: (month: string) => ({
@@ -40,7 +41,7 @@ const p = (id: string, date: string, amount: number, extra: Record<string, unkno
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockManager = true; mockErrorMonth = null; mockViewState = {};
+  mockManager = true; mockErrorMonth = null; mockViewState = {}; mockMonth = '2026-10';
   mockByMonth = {};
 });
 
@@ -139,4 +140,27 @@ it('관리 권한이 없으면 카테고리 관리를 숨긴다', async () => {
   mockManager = false;
   await renderScreen();
   expect(screen.queryByLabelText('매입 카테고리 관리')).toBeNull();
+});
+
+it('이미 받아 둔 지난달로 바꿀 때 고른 거래처가 없으면 거르기를 풀고 알림을 남긴다', async () => {
+  mockViewState = { 'purchase.view': 'list', 'purchase.supplier': '새벽시장' };
+  mockByMonth = { '2026-10': [p('a', '2026-10-01', 100, { supplier: '새벽시장' })], '2026-09': [p('b', '2026-09-02', 200)] };
+  const view = render(<PurchasesScreen />);
+  await act(async () => {});
+  expect(screen.getByText('새벽시장만 보고 있어요')).toBeTruthy();
+  mockMonth = '2026-09';
+  await act(async () => { view.rerender(<PurchasesScreen />); });
+  expect(screen.getByText('고른 거래처의 매입이 이 달에 없어 거래처 거르기를 풀었어요.')).toBeTruthy();
+  expect(screen.queryByText('새벽시장만 보고 있어요')).toBeNull();
+});
+
+it('거른 상태의 하루 시트는 달력 칸과 같은 금액(고른 카테고리 금액)만 보인다', async () => {
+  mockByMonth = { '2026-10': [p('mixed', '2026-10-01', 3_500, { category_amounts: { 식자재: 2_000, 비품: 1_500 } })] };
+  await renderScreen();
+  fireEvent.press(screen.getByRole('button', { name: /^비품 1,500원/ }));
+  fireEvent.press(screen.getByRole('tab', { name: '달력' }));
+  fireEvent.press(screen.getByLabelText('10월 1일 매입 1,500'));
+  const sheet = screen.getByTestId('sheet-10월 1일(목)');
+  expect(within(sheet).getAllByText('1,500원').length).toBeGreaterThan(0);
+  expect(within(sheet).queryByText('3,500원')).toBeNull();
 });
