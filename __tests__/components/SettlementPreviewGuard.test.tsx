@@ -124,6 +124,27 @@ it('점장에게는 CSV 줄이 없고 단계 이름이 정산 완료하기다', 
   expect(screen.queryByLabelText('CSV로 내려받기')).toBeNull();
 });
 
+it('점장 본인 명세는 일괄 정산에서 빼고 사장님이 정산한다고 알린다', async () => {
+  mockIsOwner = false;
+  mockEmployees = [employee('a', '가상하나'), employee('mgr', '가상점장')];
+  mockPayrolls = [payroll('a'), payroll('mgr')];
+  render(<Settlement />);
+  await goToStep3();
+  expect(screen.getByText('가상점장 님 명세는 사장님이 정산해요')).toBeTruthy();
+  fireEvent.press(screen.getByLabelText('1명 정산 완료로 바꾸기'));
+  await act(async () => { fireEvent.press(screen.getByLabelText('정산 완료로 바꾸기')); });
+  expect(mockSettle).toHaveBeenCalledWith(['p-a']);
+});
+
+it('점장 본인 명세만 남으면 정산 버튼 없이 안내만 보인다', async () => {
+  mockIsOwner = false;
+  mockEmployees = [employee('a', '가상하나'), employee('mgr', '가상점장')];
+  mockPayrolls = [payroll('a', { is_settled: true, settled_at: '2026-11-30T05:00:00Z' }), payroll('mgr')];
+  render(<Settlement />);
+  await waitFor(() => expect(screen.getByText('가상점장 님 명세는 사장님이 정산해요')).toBeTruthy());
+  expect(screen.queryByLabelText(/정산 완료로 바꾸기/)).toBeNull();
+});
+
 it('사장은 이번 달 CSV를 내려받는다', async () => {
   render(<Settlement />);
   await goToStep3();

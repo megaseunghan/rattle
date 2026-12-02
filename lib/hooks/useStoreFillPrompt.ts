@@ -14,7 +14,7 @@
  *   - alert: 다 채우기 전 관리자(사장·점장)에게 홈 알림 카드 묶음 맨 위에 둘 카드. 누르면 '/store-fill'. 다 채우면 null.
  *   - paydayAlert: 급여 날짜를 정한 매장의 관리자에게, 지급일 3일 전('d3')·당일('today')에만 생긴다. 앱 안 카드만.
  *       쉬는 날은 토·일만 본다(공휴일 자료 없음).
- *   - closeDayAlert: 급여 마감일을 정한 매장의 관리자에게 마감일 당일에만 생긴다(S22 급여 마감, 앱 안 카드만).
+ *   - closeDayAlert: 급여 마감일이 말일인 매장의 관리자에게 마감일 당일에만 생긴다(S22 급여 마감, 앱 안 카드만).
  *       그날만 그 달 명세를 읽어, 명세가 있고 모두 정산을 마쳤으면 띄우지 않는다. 읽기 실패·읽는 중에는 띄운다(알림일 뿐이라).
  *   - 관리자가 아니거나(직원·파트타이머·미리보기) storeId가 없으면 아무것도 읽지 않고 모두 null/false.
  *
@@ -30,6 +30,7 @@ import { useStoreFill, useStoreFillRole } from '../components/store-fill/useStor
 import { queryClient, queryKeys, useQueryScope } from '../query';
 import { STALE_TIME } from '../query/staleTimes';
 import { getPayrollByMonth } from '../services/payroll';
+import { STORE_LAST_DAY } from '../../types';
 
 export interface StoreFillPrompt {
   loading: boolean;
@@ -118,7 +119,8 @@ export function useStoreFillPrompt(storeId: string | null, opts: { active: boole
     return found ? { kind: found.kind, ...paydayAlertCopy(found) } : null;
   }, [values, today]);
 
-  const closeMonth = values && values.payroll_close_day != null ? findCloseDayMonth(values.payroll_close_day, today) : null;
+  // 계산 기간이 달력 한 달인 동안은 말일 마감 매장에만 띄운다(사용자 결정 2026-12-02, 26~25일 기간 전환은 별도 작업).
+  const closeMonth = values && values.payroll_close_day === STORE_LAST_DAY ? findCloseDayMonth(values.payroll_close_day, today) : null;
   const scope = useQueryScope();
   // 인건비·급여 마감 화면과 같은 캐시 키(usePayroll)를 쓴다. 마감일 당일에만 읽는다.
   const closePayrolls = useQuery({

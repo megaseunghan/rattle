@@ -63,15 +63,18 @@ export default function PayrollCloseScreen() {
   useEffect(() => { setChosen(null); setSeen(new Set()); setExpandedId(null); setEdit(null); setConfirming(false); setRequested(null); }, [scope]);
 
   const step = currentStep(rows, gaps, chosen);
-  const todo = useMemo(() => rows.filter(r => !r.payroll.is_settled), [rows]);
   const failed = requested ? failedToSettle(requested, rows) : [];
   const expectedOf = useCallback((row: CloseRow) => {
     const state = expected.stateOf(row.employee, row.payroll);
     return state?.status === 'ready' ? state.deductions : null;
   }, [expected]);
-  const noDeduction = useMemo(() => uncalculatedRows(todo, expectedOf), [todo, expectedOf]);
   const canChange = useCallback((employee: Employee) => isOwner || (employee.user_id !== user?.id && employee.id !== access?.employee_id),
     [isOwner, user?.id, access?.employee_id]);
+  // 점장 본인 명세는 사장이 정산한다(사용자 결정 2026-12-02). 일괄 정산·공제 경고는 내가 바꿀 수 있는 명세만 본다.
+  const pending = useMemo(() => rows.filter(r => !r.payroll.is_settled), [rows]);
+  const todo = useMemo(() => pending.filter(r => canChange(r.employee)), [pending, canChange]);
+  const ownerOnly = useMemo(() => pending.filter(r => !canChange(r.employee)), [pending, canChange]);
+  const noDeduction = useMemo(() => uncalculatedRows(todo, expectedOf), [todo, expectedOf]);
 
   const expandedRow = rows.find(r => r.payroll.id === expandedId) ?? null;
   const requestExpected = expected.request;
@@ -245,7 +248,7 @@ export default function PayrollCloseScreen() {
             if (!wasSeen) setExpandedId(null);
           }} />} />
       <SettleStep look={step === 3 ? 'open' : step === 'done' ? 'closed' : 'locked'} month={month} isOwner={isOwner} rows={rows} total={data.total}
-        todo={todo} noDeduction={noDeduction} failed={failed} lockedSub={step === 'done' ? `${settledOn ?? ''}에 마쳤어요` : lockedSub}
+        todo={todo} ownerOnly={ownerOnly} noDeduction={noDeduction} failed={failed} lockedSub={step === 'done' ? `${settledOn ?? ''}에 마쳤어요` : lockedSub}
         settling={settling} exporting={exporting} noteAction={noteAction}
         onExport={() => void exportCsv()} onSettle={() => setConfirming(true)} />
       {step === 'done' && isOwner && <CsvRow busy={exporting} onPress={() => void exportCsv()} month={month} />}

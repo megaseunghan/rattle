@@ -16,8 +16,10 @@ interface SettleStepProps {
   isOwner: boolean;
   rows: CloseRow[];
   total: number;
-  /** 정산 전인 사람 */
+  /** 정산 전이고 내가 정산할 수 있는 사람 */
   todo: CloseRow[];
+  /** 정산 전이지만 사장이 정산할 사람(점장 본인 명세) */
+  ownerOnly: CloseRow[];
   /** 정산 전이고 공제 없이 계산된 사람(주 근무시간 없음 또는 다시 계산 필요) */
   noDeduction: CloseRow[];
   /** 방금 정산 완료로 바꾸지 못한 사람 */
@@ -32,28 +34,30 @@ interface SettleStepProps {
 }
 
 export function SettleStep(props: SettleStepProps) {
-  const { look, isOwner, rows, todo, failed } = props;
+  const { look, isOwner, rows, todo, ownerOnly, failed } = props;
   const title = settleTitle(isOwner);
   if (look !== 'open') return <StepCard n={3} title={title} sub={props.lockedSub} look={look} />;
-  const someSettled = todo.length < rows.length;
-  const sub = failed.length ? `${todo.length}명 남았어요` : someSettled ? `${todo.length}명 명세가 바뀌었어요` : `${rows.length}명 정산 전`;
+  const pending = [...todo, ...ownerOnly];
+  const someSettled = pending.length < rows.length;
+  const sub = failed.length ? `${pending.length}명 남았어요` : someSettled ? `${pending.length}명 명세가 바뀌었어요` : `${rows.length}명 정산 전`;
   return (
     <StepCard n={3} title={title} sub={sub} look="open">
       <Divider />
       {someSettled && !failed.length
-        ? <InfoLine strong text={`${namesOf(todo)}은 정산 전이에요. 나머지 ${rows.length - todo.length}명은 그대로 정산 완료예요.`} />
+        ? <InfoLine strong text={`${namesOf(pending)}은 정산 전이에요. 나머지 ${rows.length - pending.length}명은 그대로 정산 완료예요.`} />
         : <View style={s.tot}><Text style={s.totKey}>{rows.length}명 예상 실수령 합계</Text><NumericText style={s.totValue}>{props.total.toLocaleString('ko-KR')}<Text style={s.totUnit}>원</Text></NumericText></View>}
       {failed.length > 0 && (
         <View style={s.err} accessibilityLiveRegion="polite">
           <Text style={s.errTitle}>{namesOf(failed)}은 정산 완료로 바꾸지 못했어요</Text>
-          <Text style={s.errBody}>나머지 {rows.length - todo.length}명은 바꿨어요. 다시 해 주세요.</Text>
+          <Text style={s.errBody}>나머지 {rows.length - pending.length}명은 바꿨어요. 다시 해 주세요.</Text>
         </View>
       )}
       {props.noDeduction.length > 0 && (
         <GrayNote style={s.note} text={`${namesOf(props.noDeduction)}은 공제 없이 계산했어요`} action={props.noteAction?.label} onAction={props.noteAction?.onPress} />
       )}
+      {ownerOnly.length > 0 && <InfoLine text={`${namesOf(ownerOnly)} 명세는 사장님이 정산해요`} />}
       {isOwner && <CsvRow inStep busy={props.exporting} onPress={props.onExport} month={props.month} />}
-      <StepButton label={`${todo.length}명 정산 완료로 바꾸기`} busy={props.settling} onPress={props.onSettle} />
+      {todo.length > 0 && <StepButton label={`${todo.length}명 정산 완료로 바꾸기`} busy={props.settling} onPress={props.onSettle} />}
     </StepCard>
   );
 }

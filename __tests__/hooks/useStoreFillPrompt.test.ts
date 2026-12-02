@@ -152,6 +152,15 @@ describe('급여 마감일 홈 알림(S22)', () => {
     await waitFor(() => expect(result.current.closeDayAlert?.yearMonth).toBe('2026-11'));
   });
 
+  test('말일이 아닌 날 마감하는 매장은 마감일이어도 알림이 없다(기간 전환 전까지)', async () => {
+    jest.setSystemTime(new Date('2026-11-25T03:00:00Z'));
+    mockFill = { ...FULL, payroll_close_day: 25, payday_day: 10 };
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.values).not.toBeNull());
+    expect(result.current.closeDayAlert).toBeNull();
+    expect(mockGetPayrollByMonth).not.toHaveBeenCalled();
+  });
+
   test('마감일이 아니면 명세를 읽지 않고 알림도 없다', async () => {
     mockFill = FULL;
     const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
