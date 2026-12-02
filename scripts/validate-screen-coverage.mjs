@@ -10,7 +10,12 @@ async function walk(dir) {
 }
 const routes=(await walk(resolve(root,'app'))).filter(p=>p.endsWith('.tsx') && !p.endsWith('/_layout.tsx')).map(p=>relative(root,p)).sort();
 const rows=JSON.parse(await readFile(manifest,'utf8'));
-assert.deepEqual(rows.map(r=>r.source).sort(), routes, 'Every current route must have exactly one specification row');
+// status: 'planned' = requirements for a screen whose route file does not exist yet (e.g. S45/S46).
+// Only that explicit flag excludes a row; file existence never does, so a stale current row still fails.
+const planned=rows.filter(r=>r.status==='planned');
+const tracked=rows.filter(r=>r.status!=='planned');
+for(const row of planned) assert.ok(!routes.includes(row.source), `${row.id}: planned route ${row.source} now exists; change its status to current`);
+assert.deepEqual(tracked.map(r=>r.source).sort(), routes, 'Every current route must have exactly one non-planned specification row');
 assert.equal(new Set(rows.map(r=>r.id)).size, rows.length, 'IDs must be unique');
 for(const row of rows) for(const key of ['id','source','name','access','input','behavior','effect','family']) assert.ok(row[key]?.trim(), `${row.id}: missing ${key}`);
-console.log(`PASS: ${routes.length} routes mapped, unique IDs and specification fields present. This is not behavioral E2E.`);
+console.log(`PASS: ${routes.length} routes mapped, ${planned.length} planned rows without routes, unique IDs and specification fields present. This is not behavioral E2E.`);
