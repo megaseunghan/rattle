@@ -10,7 +10,7 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { usePreviewWriteGuard } from '../../lib/hooks/usePreviewWriteGuard';
 import { usePayrollCloseData } from '../../lib/hooks/usePayrollCloseData';
 import { useExpectedDeductions } from '../../lib/hooks/useExpectedDeductions';
-import { settlePayrolls } from '../../lib/services/payroll';
+import { PayrollRevisionConflictError, SettledRefreshError, settlePayrolls } from '../../lib/services/payroll';
 import { sharePayrollCsv } from '../../lib/services/payrollExport';
 import { revealAccountNumber } from '../../lib/services/accountNumbers';
 import { getErrorMessage } from '../../lib/utils/error';
@@ -106,7 +106,7 @@ export default function PayrollCloseScreen() {
     const saved = deductionsOf(row.payroll);
     const state = expected.stateOf(row.employee, row.payroll);
     setEdit({ key, row, payrollId: row.payroll.id, name: row.employee.name, label: DEDUCTION_LABELS[key], saved: saved[key],
-      expected: state?.status === 'ready' ? state.deductions[key] : null, expectedLoading: state?.status === 'loading',
+      expected: null,
       max: Math.max(0, Number(row.payroll.gross) - (totalDeductions(saved) - saved[key])), settled: row.payroll.is_settled });
   }
 
@@ -114,7 +114,15 @@ export default function PayrollCloseScreen() {
     if (lock.current || !guardWrite()) return false;
     lock.current = true;
     try { await pay.saveDeductions(row.payroll, next); setRequested(null); return true; }
-    catch (e) { Alert.alert('저장하지 못했어요', getErrorMessage(e, '다시 시도해 주세요.')); return false; }
+    catch (e) {
+      if (e instanceof PayrollRevisionConflictError) {
+        // 다른 곳에서 바뀐 명세는 다시 불러와야 고칠 수 있다(같은 revision으로 반복 실패하지 않게).
+        setEdit(null);
+        try { await pay.refetch(); } catch { /* 목록 실패는 화면 오류로 보인다 */ }
+        Alert.alert('다른 곳에서 명세가 바뀌었어요', '바뀐 내용을 불러왔어요. 확인하고 다시 고쳐 주세요.');
+      } else Alert.alert('저장하지 못했어요', getErrorMessage(e, '다시 시도해 주세요.'));
+      return false;
+    }
     finally { lock.current = false; }
   }
 
@@ -155,7 +163,7 @@ export default function PayrollCloseScreen() {
     catch (e) {
       const message = getErrorMessage(e, '다시 시도해 주세요.');
       // 정산은 모두 저장됐고 화면 갱신만 실패한 경우는 실패한 사람이 없다.
-      if (message.startsWith('정산은 저장됐어요')) Alert.alert('정산은 마쳤어요', '화면을 새로 불러오지 못했어요. 잠시 뒤 다시 열어 확인해 주세요.');
+      if (e instanceof SettledRefreshError) Alert.alert('정산은 마쳤어요', '화면을 새로 불러오지 못했어요. 잠시 뒤 다시 열어 확인해 주세요.');
       else { setRequested(ids); Alert.alert('정산 완료로 바꾸지 못한 사람이 있어요', message); }
     }
     finally {
@@ -186,8 +194,12 @@ export default function PayrollCloseScreen() {
   const setHoursFor = (employee: Employee) => (canChange(employee) ? () => setInfoEmployee(employee) : undefined);
   const hoursRow = noDeduction.find(r => r.reason === 'hours' && canChange(r.employee));
   const recalcRows = noDeduction.filter(r => r.reason === 'recalc' && canChange(r.employee));
+  const unknownRows = noDeduction.filter(r => r.reason === 'unknown');
   const noteAction = hoursRow ? { label: '정하기', onPress: () => setInfoEmployee(hoursRow.employee) }
-    : recalcRows.length ? { label: '다시 계산', onPress: () => recalcAll(recalcRows) } : undefined;
+    : recalcRows.length ? { label: '다시 계산', onPress: () => recalcAll(recalcRows) }
+    : unknownRows.length ? { label: '다시 계산', onPress: () => unknownRows.forEach(r => requestExpected(r.employee, r.payroll)) } : undefined;
+  const editState = edit ? expected.stateOf(edit.row.employee, edit.row.payroll) : undefined;
+  const editTarget = edit ? { ...edit, expected: editState?.status === 'ready' ? editState.deductions[edit.key] : null, expectedLoading: editState?.status === 'loading' } : null;
   const settledOn = useMemo(() => {
     const latest = rows.map(r => r.payroll.settled_at).filter((v): v is string => !!v).sort().at(-1);
     return latest ? formatMonthDayWeekday(kstToday(new Date(latest))).replace(/\(.\)$/, '') : null;
@@ -238,7 +250,7 @@ export default function PayrollCloseScreen() {
         onExport={() => void exportCsv()} onSettle={() => setConfirming(true)} />
       {step === 'done' && isOwner && <CsvRow busy={exporting} onPress={() => void exportCsv()} month={month} />}
 
-      <DeductionSheet target={edit} saving={pay.savingDeductions !== null} onClose={() => setEdit(null)} onSave={value => void saveEdit(value)} />
+      <DeductionSheet target={editTarget} saving={pay.savingDeductions !== null} onClose={() => setEdit(null)} onSave={value => void saveEdit(value)} />
       <ConfirmSettleSheet visible={confirming} count={todo.length} noDeductionNames={noDeduction.length ? namesOf(noDeduction) : null}
         onClose={() => setConfirming(false)} onConfirm={() => void settle()} />
       {workEmployee && store && <WorkMinutesForm key={`${store.id}:${workEmployee.id}:${yearMonth}`} storeId={store.id} employee={workEmployee} yearMonth={yearMonth}

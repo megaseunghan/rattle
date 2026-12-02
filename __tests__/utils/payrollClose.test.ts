@@ -99,8 +99,8 @@ describe('uncalculatedRows', () => {
     const expected = (row: CloseRow) => (row.employee.id === 'b' ? deductionsOf(pay('b')) : row.employee.id === 'c' ? ZERO : null);
     expect(uncalculatedRows(rows, expected).map(r => [r.employee.id, r.reason])).toEqual([['a', 'hours'], ['b', 'recalc']]);
   });
-  it('예상값을 모르거나 세전이 0원이면 넣지 않는다', () => {
-    expect(uncalculatedRows([zero('b')], () => null)).toEqual([]);
+  it('예상값을 아직 모르면(계산 중·실패) 경고에 남기고, 세전이 0원이면 넣지 않는다', () => {
+    expect(uncalculatedRows([zero('b')], () => null).map(r => r.reason)).toEqual(['unknown']);
     expect(uncalculatedRows([zero('a', { weekly_minutes: null }, { gross: 0 })], () => null)).toEqual([]);
   });
 });

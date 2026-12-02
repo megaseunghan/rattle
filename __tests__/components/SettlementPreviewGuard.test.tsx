@@ -20,7 +20,11 @@ jest.mock('../../lib/hooks/usePayroll', () => ({ usePayroll: () => ({ payrolls: 
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: mockEmployees, loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() }) }));
 jest.mock('../../lib/hooks/useDailyLaborers', () => ({ useDailyLaborers: () => ({ entries: [], loading: false, error: null }) }));
 jest.mock('../../lib/components/store-fill/useStoreFill', () => ({ useStoreFill: () => ({ query: { data: { payroll_close_day: 0, payday_month_offset: 1, payday_day: 10, payday_holiday_rule: 'before' } } }) }));
-jest.mock('../../lib/services/payroll', () => ({ settlePayrolls: (...a: unknown[]) => mockSettle(...a), calculatePayroll: (...a: unknown[]) => mockCalc(...a) }));
+jest.mock('../../lib/services/payroll', () => {
+  const actual = jest.requireActual('../../lib/services/payroll');
+  return { PayrollRevisionConflictError: actual.PayrollRevisionConflictError, SettledRefreshError: actual.SettledRefreshError,
+    settlePayrolls: (...a: unknown[]) => mockSettle(...a), calculatePayroll: (...a: unknown[]) => mockCalc(...a) };
+});
 jest.mock('../../lib/services/payrollExport', () => ({ sharePayrollCsv: (...a: unknown[]) => mockShare(...a) }));
 jest.mock('../../lib/services/accountNumbers', () => ({ maskedAccount: (v: string | null) => (v ? `•••• ${v}` : null), revealAccountNumber: jest.fn() }));
 
@@ -145,17 +149,50 @@ it('주 근무시간을 정한 뒤에도 공제가 0원이면 정산 전에 알�
   const ZERO_DED = { national_pension: 0, health_insurance: 0, long_term_care: 0, employment_insurance: 0, income_tax: 0, local_income_tax: 0, withholding_tax: 0 };
   mockPayrolls = [payroll('a', { ...ZERO_DED, net_pay: 1_000_000 }), payroll('b')];
   const alerts = jest.spyOn(Alert, 'alert');
-  render(<Settlement />);
+  mockSaveDeductions.mockImplementation(async (p: Payroll, next: typeof DED) => {
+    mockPayrolls = [payroll('a', { ...next, revision: 2 }), payroll('b')];
+  });
+  const view = render(<Settlement />);
   await goToStep3();
   await waitFor(() => expect(screen.getByText('가상하나 님은 공제 없이 계산했어요')).toBeTruthy());
   fireEvent.press(screen.getByLabelText('다시 계산'));
   const buttons = alerts.mock.calls.at(-1)?.[2] as { text: string; onPress?: () => void }[];
   await act(async () => { buttons.find(b => b.text === '저장하기')?.onPress?.(); });
   await waitFor(() => expect(mockSaveDeductions).toHaveBeenCalledWith(expect.objectContaining({ id: 'p-a' }), DED));
-  // 확인 시트에도 한 번 더 알린다(3단계 안내 + 시트).
+  // 저장한 명세가 다시 오면 경고가 사라진다.
+  view.rerender(<Settlement />);
+  await waitFor(() => expect(screen.queryByText('가상하나 님은 공제 없이 계산했어요')).toBeNull());
+}, 15_000);
+
+it('예상값을 계산하지 못하면 공제 0원 명세를 통과시키지 않고 확인 시트에서도 알린다', async () => {
+  const ZERO_DED = { national_pension: 0, health_insurance: 0, long_term_care: 0, employment_insurance: 0, income_tax: 0, local_income_tax: 0, withholding_tax: 0 };
+  mockPayrolls = [payroll('a', { ...ZERO_DED, net_pay: 1_000_000 }), payroll('b')];
+  mockCalc.mockRejectedValue(new Error('세액표'));
+  render(<Settlement />);
+  await goToStep3();
+  await waitFor(() => expect(screen.getByLabelText('다시 계산')).toBeTruthy());
   fireEvent.press(screen.getByLabelText('2명 정산 완료로 바꾸기'));
   expect(screen.getAllByText('가상하나 님은 공제 없이 계산했어요')).toHaveLength(2);
+  mockCalc.mockResolvedValue({ gross: 1_000_000, ...DED, net_pay: 896_000 });
+  const calls = mockCalc.mock.calls.length;
+  fireEvent.press(screen.getByLabelText('다시 계산'));
+  await waitFor(() => expect(mockCalc.mock.calls.length).toBeGreaterThan(calls));
 }, 15_000);
+
+it('공제 저장이 다른 곳의 변경과 부딪히면 명세를 다시 불러오고 시트를 닫는다', async () => {
+  const { PayrollRevisionConflictError } = jest.requireActual('../../lib/services/payroll');
+  mockSaveDeductions.mockRejectedValue(new PayrollRevisionConflictError('다른 곳에서 급여가 변경됐어요.'));
+  render(<Settlement />);
+  await waitFor(() => expect(screen.getByLabelText('가상하나 명세 펼치기')).toBeTruthy());
+  fireEvent.press(screen.getByLabelText('가상하나 명세 펼치기'));
+  await waitFor(() => expect(screen.getByLabelText('소득세 10,000원, 고치기')).toBeTruthy());
+  fireEvent.press(screen.getByLabelText('소득세 10,000원, 고치기'));
+  fireEvent.changeText(screen.getByLabelText('소득세 금액'), '15,000');
+  await act(async () => { fireEvent.press(screen.getByLabelText('저장하기')); });
+  expect(mockRefetch).toHaveBeenCalled();
+  expect(Alert.alert).toHaveBeenCalledWith('다른 곳에서 명세가 바뀌었어요', expect.any(String));
+  expect(screen.queryByLabelText('소득세 금액')).toBeNull();
+});
 
 it('공제 시트를 연 사이 명세가 새로 와도 연 때의 명세로 저장해 서버가 충돌을 막게 한다', async () => {
   const view = render(<Settlement />);

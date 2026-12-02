@@ -105,19 +105,22 @@ export function needsHours(employee: Employee): boolean {
   return deductionMode(employee) === 'needs_hours';
 }
 
-export type UncalculatedRow = CloseRow & { reason: 'hours' | 'recalc' };
+export type UncalculatedRow = CloseRow & { reason: 'hours' | 'recalc' | 'unknown' };
 
 /**
  * 정산 전에 다시 알릴 '공제 없이 계산된' 명세. 저장된 공제가 0원이고 세전이 있을 때만 본다.
  * - hours: 지금도 주 근무시간이 없어 공제를 계산할 수 없다(정하기).
- * - recalc: 주 근무시간 등을 정한 뒤라 지금 계산하면 공제가 있다(다시 계산). 예상값을 모르면 넣지 않는다.
+ * - recalc: 주 근무시간 등을 정한 뒤라 지금 계산하면 공제가 있다(다시 계산).
+ * - unknown: 예상값을 아직 모른다(계산 중·실패). 모르면 통과시키지 않고 경고에 남긴다.
+ * 예상값이 계산됐고 공제가 0원이면(공제 대상이 아닌 금액) 넣지 않는다.
  */
 export function uncalculatedRows(rows: CloseRow[], expectedOf: (row: CloseRow) => PayrollDeductions | null): UncalculatedRow[] {
   return rows.flatMap((row): UncalculatedRow[] => {
     if (Number(row.payroll.gross) <= 0 || totalDeductions(deductionsOf(row.payroll)) !== 0) return [];
     if (needsHours(row.employee)) return [{ ...row, reason: 'hours' }];
     const expected = expectedOf(row);
-    return expected && totalDeductions(expected) > 0 ? [{ ...row, reason: 'recalc' }] : [];
+    if (!expected) return [{ ...row, reason: 'unknown' }];
+    return totalDeductions(expected) > 0 ? [{ ...row, reason: 'recalc' }] : [];
   });
 }
 
