@@ -1,11 +1,12 @@
 import { readAllRows } from './readAllRows';
 import { supabase } from '../supabase';
-import { ProfitLoss, PurchaseCategory, Employee, Payroll } from '../../types';
-import { getPurchasesByMonth } from './purchases';
-import { getExpensesByMonth, getEffectiveFixedExpenses } from './expenses';
+import { ProfitLoss, PurchaseCategory, Employee, Payroll, Purchase, WageHistory } from '../../types';
+import type { DatedExpense as Expense } from '../types/expenses';
+import { getPurchasesByMonth, getPurchasesInRange } from './purchases';
+import { getExpensesByMonth, getExpensesForMonths, getEffectiveFixedExpenses } from './expenses';
 import { getStoreWageHistory } from './wageHistory';
 import { probationDayFactor } from './payroll';
-import { getManualSalesTotals } from './manualSales';
+import { getManualSalesTotals, getManualSalesInRange, sumManualSales } from './manualSales';
 import { accruedRegularPayroll, koreanDate } from '../utils/regularWages';
 import { UserFacingError } from '../utils/error';
 import { estimateEmployerInsurance, industrialAccidentTotalRate, type IndustrialAccidentRate } from '../payroll';
@@ -15,27 +16,77 @@ function nextMonthStart(yearMonth: string): string {
   return month === 12 ? `${year + 1}-01-01` : `${year}-${String(month + 1).padStart(2, '0')}-01`;
 }
 
-/** 매장이 고른 산재 업종의 해당 월 합산 요율. 업종을 고르지 않았거나 그 달 요율이 없으면 null('산재보험 미포함'). */
-async function getStoreIndustrialAccidentRate(storeId: string, yearMonth: string): Promise<number | null> {
+type AccidentRateRow = Record<keyof IndustrialAccidentRate, number | string | null>;
+const ACCIDENT_RATE_COLUMNS = 'rate, commute_rate, wage_claim_rate, asbestos_rate';
+
+function accidentTotalRate(row: AccidentRateRow): number | null {
+  return industrialAccidentTotalRate({ rate: Number(row.rate), commute_rate: Number(row.commute_rate),
+    wage_claim_rate: Number(row.wage_claim_rate), asbestos_rate: row.asbestos_rate == null ? null : Number(row.asbestos_rate) });
+}
+
+async function getStoreIndustry(storeId: string): Promise<string | null> {
   const { data: store, error } = await supabase.from('stores').select('industrial_accident_industry').eq('id', storeId).maybeSingle();
   if (error) throw error;
-  const industry = (store as { industrial_accident_industry?: string | null } | null)?.industrial_accident_industry;
+  return (store as { industrial_accident_industry?: string | null } | null)?.industrial_accident_industry ?? null;
+}
+
+/** 매장이 고른 산재 업종의 해당 월 합산 요율. 업종을 고르지 않았거나 그 달 요율이 없으면 null('산재보험 미포함'). */
+async function getStoreIndustrialAccidentRate(storeId: string, yearMonth: string): Promise<number | null> {
+  const industry = await getStoreIndustry(storeId);
   if (!industry) return null;
   const date = `${yearMonth}-01`;
   const { data, error: rateError } = await supabase.from('industrial_accident_rates')
-    .select('rate, commute_rate, wage_claim_rate, asbestos_rate').eq('industry_code', industry)
+    .select(ACCIDENT_RATE_COLUMNS).eq('industry_code', industry)
     .lte('effective_from', date).gte('effective_to', date).order('effective_from', { ascending: false }).limit(1).maybeSingle();
   if (rateError) throw rateError;
-  if (!data) return null;
-  const row = data as Record<keyof IndustrialAccidentRate, number | string | null>;
-  return industrialAccidentTotalRate({ rate: Number(row.rate), commute_rate: Number(row.commute_rate),
-    wage_claim_rate: Number(row.wage_claim_rate), asbestos_rate: row.asbestos_rate == null ? null : Number(row.asbestos_rate) });
+  return data ? accidentTotalRate(data as AccidentRateRow) : null;
+}
+
+/** 여러 달의 산재 합산 요율을 한 번에 받는다. 달마다 getStoreIndustrialAccidentRate와 같은 행(그 달 1일을 포함하는 가장 늦은 시작)을 고른다. */
+async function getStoreIndustrialAccidentRates(storeId: string, yearMonths: string[]): Promise<Map<string, number | null>> {
+  const result = new Map<string, number | null>(yearMonths.map(m => [m, null]));
+  const industry = await getStoreIndustry(storeId);
+  if (!industry || !yearMonths.length) return result;
+  const { data, error } = await supabase.from('industrial_accident_rates')
+    .select(`effective_from, effective_to, ${ACCIDENT_RATE_COLUMNS}`).eq('industry_code', industry)
+    .lte('effective_from', `${yearMonths.at(-1)}-01`).gte('effective_to', `${yearMonths[0]}-01`)
+    .order('effective_from', { ascending: false });
+  if (error) throw error;
+  const rows = (data ?? []) as (AccidentRateRow & { effective_from: string; effective_to: string })[];
+  for (const month of yearMonths) {
+    const date = `${month}-01`;
+    const row = rows.find(r => r.effective_from <= date && r.effective_to >= date);
+    result.set(month, row ? accidentTotalRate(row) : null);
+  }
+  return result;
 }
 
 // 카드 매출 대비 카드 수수료율 (1.25%)
 const CARD_FEE_RATE = 0.0125;
 
 
+function monthLastDay(yearMonth: string): string {
+  const lastDay = new Date(Number(yearMonth.slice(0, 4)), Number(yearMonth.slice(5, 7)), 0).getDate();
+  return `${yearMonth}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/** 이 달 POS 주문(마감 시각 기준 영업일 범위). 경계 처리는 서버 조회 그대로 둔다. */
+function readMonthOrders(storeId: string, yearMonth: string, closingTime: string, asOf: Date) {
+  const { from, to } = getMonthRevenueRange(yearMonth, closingTime, asOf);
+  return readAllRows<{ total_amount: number | null; card_amount: number | null; cash_amount: number | null }>((start, end) => supabase
+    .from('toss_orders')
+    .select('total_amount, card_amount, cash_amount')
+    .eq('store_id', storeId)
+    .eq('status', 'COMPLETED')
+    .gte('order_at', from.toISOString())
+    .lte('order_at', to.toISOString()).order('id').range(start, end));
+}
+
+/**
+ * 연간 손익. 2026-12-02 개발 DB가 멈추기 직전 이 화면이 5분에 약 340건을 보냈다(달마다 같은 직원·급여 이력·권한 확인을 다시 받음).
+ * 달마다 바뀌지 않는 자료와 날짜·월로 나눌 수 있는 자료는 1년치를 한 번 받아 달별로 나누고,
+ * 영업일 경계가 있는 POS 주문과 서버가 계산하는 유효 고정비만 달마다(동시에 두 달까지) 묻는다. 계산은 월별 손익과 같은 함수를 쓴다.
+ */
 export async function getYearlyProfitLoss(
   storeId: string,
   year: number,
@@ -46,20 +97,49 @@ export async function getYearlyProfitLoss(
   const currentYear = Number(today.slice(0, 4));
   const currentMonth = Number(today.slice(5, 7));
   const maxMonth = year === currentYear ? currentMonth : 12;
+  const yearMonths = Array.from({ length: maxMonth }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`);
+  const firstMonth = yearMonths[0], lastMonth = yearMonths[yearMonths.length - 1];
+
+  const { error: accessError } = await supabase.rpc('assert_store_finance_access', { p_store_id: storeId });
+  if (accessError) throw accessError;
+
+  const [manualSales, purchases, expenses, payrolls, wageHistory, employees, dailyLaborRows, accidentRates] = await Promise.all([
+    getManualSalesInRange(storeId, `${firstMonth}-01`, monthLastDay(lastMonth)),
+    getPurchasesInRange(storeId, `${firstMonth}-01`, monthLastDay(lastMonth)),
+    getExpensesForMonths(storeId, firstMonth, lastMonth),
+    readAllRows((start, end) => supabase.from('payroll').select('*').eq('store_id', storeId)
+      .gte('year_month', firstMonth).lte('year_month', lastMonth).order('id').range(start, end)),
+    getStoreWageHistory(storeId),
+    readAllRows((start, end) => supabase.from('employees').select('*').eq('store_id', storeId).order('id').range(start, end)),
+    readAllRows<{ id: string; gross: number; employment_insurance: number; work_date: string }>((start, end) => supabase
+      .from('daily_labor_entries').select('id, gross, employment_insurance, work_date').eq('store_id', storeId)
+      .gte('work_date', `${firstMonth}-01`).lt('work_date', nextMonthStart(lastMonth)).order('id').range(start, end)),
+    getStoreIndustrialAccidentRates(storeId, yearMonths),
+  ]);
 
   const results: { month: number; data: ProfitLoss }[] = [];
-  // 한 달에도 여러 DB 조회가 필요하므로 연간 조회가 한꺼번에 몰리지 않게 한다.
-  for (let firstMonth = 1; firstMonth <= maxMonth; firstMonth += 2) {
-    const batch = await Promise.all(
-      Array.from({ length: Math.min(2, maxMonth - firstMonth + 1) }, (_, i) => firstMonth + i).map(async (month) => {
-        const yearMonth = `${year}-${String(month).padStart(2, '0')}`;
-        const data = await getProfitLossByMonth(storeId, yearMonth, closingTime, asOf);
-        return { month, data };
-      })
-    );
+  for (let i = 0; i < yearMonths.length; i += 2) {
+    const batch = await Promise.all(yearMonths.slice(i, i + 2).map(async (yearMonth) => {
+      const [orders, effectiveFixed] = await Promise.all([
+        readMonthOrders(storeId, yearMonth, closingTime, asOf),
+        getEffectiveFixedExpenses(storeId, yearMonth),
+      ]);
+      const data = computeProfitLoss(yearMonth, asOf, {
+        orders,
+        manualSalesTotals: sumManualSales(manualSales.filter(r => r.date.slice(0, 7) === yearMonth)),
+        purchases: purchases.filter(p => p.date.slice(0, 7) === yearMonth),
+        expenses: expenses.filter(e => e.year_month === yearMonth),
+        effectiveFixed,
+        payrolls: payrolls.filter(p => p.year_month === yearMonth),
+        wageHistory,
+        employees,
+        dailyLaborRows: dailyLaborRows.filter(r => r.work_date.slice(0, 7) === yearMonth),
+        accidentRate: accidentRates.get(yearMonth) ?? null,
+      });
+      return { month: Number(yearMonth.slice(5, 7)), data };
+    }));
     results.push(...batch);
   }
-
   return results;
 }
 
@@ -83,18 +163,8 @@ export async function getProfitLossByMonth(
   const { error: accessError } = await supabase.rpc('assert_store_finance_access', { p_store_id: storeId });
   if (accessError) throw accessError;
 
-  const { from, to } = getMonthRevenueRange(yearMonth, closingTime, asOf);
-  const year = Number(yearMonth.slice(0, 4));
-  const month = Number(yearMonth.slice(5, 7));
-
-  const [revenueResult, manualSalesTotals, purchases, expenses, effectiveFixed, payrollResult, wageHistory, employeesResult, dailyLaborRows, accidentRate] = await Promise.all([
-    readAllRows((start, end) => supabase
-      .from('toss_orders')
-      .select('total_amount, card_amount, cash_amount')
-      .eq('store_id', storeId)
-      .eq('status', 'COMPLETED')
-      .gte('order_at', from.toISOString())
-      .lte('order_at', to.toISOString()).order('id').range(start, end)).then(data => ({ data })),
+  const [orders, manualSalesTotals, purchases, expenses, effectiveFixed, payrolls, wageHistory, employees, dailyLaborRows, accidentRate] = await Promise.all([
+    readMonthOrders(storeId, yearMonth, closingTime, asOf),
     getManualSalesTotals(storeId, yearMonth),
     getPurchasesByMonth(storeId, yearMonth),
     getExpensesByMonth(storeId, yearMonth),
@@ -103,25 +173,46 @@ export async function getProfitLossByMonth(
       .from('payroll')
       .select('*')
       .eq('store_id', storeId)
-      .eq('year_month', yearMonth).order('id').range(start, end)).then(data => ({ data })),
+      .eq('year_month', yearMonth).order('id').range(start, end)),
     // 급여 이력 (정규직 일할 누적 계산용)
     getStoreWageHistory(storeId),
     // 퇴사한 파트타이머도 이미 작성한 급여의 고용형태를 확인한다.
     readAllRows((start, end) => supabase
       .from('employees')
       .select('*')
-      .eq('store_id', storeId).order('id').range(start, end)).then(data => ({ data })),
+      .eq('store_id', storeId).order('id').range(start, end)),
     // 계정 없는 일용근로자 하루 근무 기록(근무일이 속한 달 인건비).
-    readAllRows((start, end) => supabase
+    readAllRows<{ gross: number; employment_insurance: number }>((start, end) => supabase
       .from('daily_labor_entries')
       .select('id, gross, employment_insurance')
       .eq('store_id', storeId)
       .gte('work_date', `${yearMonth}-01`).lt('work_date', nextMonthStart(yearMonth)).order('id').range(start, end)),
     getStoreIndustrialAccidentRate(storeId, yearMonth),
   ]);
+  return computeProfitLoss(yearMonth, asOf, { orders, manualSalesTotals, purchases, expenses, effectiveFixed, payrolls, wageHistory, employees, dailyLaborRows, accidentRate });
+}
+
+interface MonthSources {
+  orders: { total_amount: number | null; card_amount: number | null; cash_amount: number | null }[];
+  manualSalesTotals: { cardRevenue: number; cashRevenue: number; total: number };
+  purchases: Purchase[];
+  expenses: Expense[];
+  effectiveFixed: Expense[];
+  payrolls: Payroll[];
+  wageHistory: WageHistory[];
+  employees: Employee[];
+  dailyLaborRows: { gross: number; employment_insurance: number }[];
+  accidentRate: number | null;
+}
+
+/** 한 달 손익 계산. 월별·연간 조회가 같은 계산을 쓰도록 자료 조회와 분리했다. */
+function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): ProfitLoss {
+  const { manualSalesTotals, purchases, expenses, effectiveFixed, wageHistory, dailyLaborRows, accidentRate } = src;
+  const year = Number(yearMonth.slice(0, 4));
+  const month = Number(yearMonth.slice(5, 7));
 
   // 1. 매출 (카드/현금 분리) — Toss POS 동기화분 + 수기 등록분 합산
-  const orders = revenueResult.data ?? [];
+  const orders = src.orders;
   const cardRevenue = orders.reduce((s, r) => s + Number(r.card_amount ?? 0), 0) + manualSalesTotals.cardRevenue;
   const cashRevenue = orders.reduce((s, r) => s + Number(r.cash_amount ?? 0), 0) + manualSalesTotals.cashRevenue;
   // card+cash가 0이면 total_amount를 카드로 처리 (구 데이터 호환)
@@ -142,8 +233,8 @@ export async function getProfitLossByMonth(
   const grossProfit = revenue - purchaseCost;
 
   // 3. 인건비 (직원/파트타이머 분리)
-  const payrolls = payrollResult.data ?? [];
-  const employees = employeesResult.data ?? [];
+  const payrolls = src.payrolls;
+  const employees = src.employees;
   if (payrolls.some(p => p.gross == null || !Number.isFinite(Number(p.gross)))) {
     throw new UserFacingError('저장된 급여 금액을 확인하지 못했어요. 인건비에서 명세를 확인해주세요.');
   }

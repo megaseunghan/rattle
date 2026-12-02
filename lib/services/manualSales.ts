@@ -5,10 +5,12 @@ import { UserFacingError } from '../utils/error';
 import { ManualSale } from '../../types';
 
 export async function getManualSalesByMonth(storeId: string, yearMonth: string): Promise<ManualSale[]> {
-  const from = `${yearMonth}-01`;
   const lastDay = new Date(Number(yearMonth.slice(0, 4)), Number(yearMonth.slice(5, 7)), 0).getDate();
-  const to = `${yearMonth}-${String(lastDay).padStart(2, '0')}`;
+  return getManualSalesInRange(storeId, `${yearMonth}-01`, `${yearMonth}-${String(lastDay).padStart(2, '0')}`);
+}
 
+/** 날짜 범위(양끝 포함)의 수기 매출. 연간 손익은 달마다 따로 묻지 않고 이것 한 번으로 받는다. */
+export async function getManualSalesInRange(storeId: string, from: string, to: string): Promise<ManualSale[]> {
   const data = await readAllRows((start, end) => supabase
     .from('manual_sales')
     .select('*')
@@ -74,7 +76,10 @@ export async function getManualSalesTotals(
   storeId: string,
   yearMonth: string,
 ): Promise<{ cardRevenue: number; cashRevenue: number; total: number }> {
-  const rows = await getManualSalesByMonth(storeId, yearMonth);
+  return sumManualSales(await getManualSalesByMonth(storeId, yearMonth));
+}
+
+export function sumManualSales(rows: Pick<ManualSale, 'card_amount' | 'cash_amount'>[]): { cardRevenue: number; cashRevenue: number; total: number } {
   const cardRevenue = rows.reduce((s, r) => s + Number(r.card_amount), 0);
   const cashRevenue = rows.reduce((s, r) => s + Number(r.cash_amount), 0);
   return { cardRevenue, cashRevenue, total: cardRevenue + cashRevenue };

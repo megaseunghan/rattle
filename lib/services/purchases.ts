@@ -146,6 +146,10 @@ function monthRange(yearMonth: string): { from: string; to: string } {
 
 function readMonthPurchases<T>(storeId: string, yearMonth: string, columns: string): Promise<T[]> {
   const { from, to } = monthRange(yearMonth);
+  return readPurchasesInRange<T>(storeId, from, to, columns);
+}
+
+function readPurchasesInRange<T>(storeId: string, from: string, to: string, columns: string): Promise<T[]> {
   return readAllRows<T>((start, end) => supabase
     .from('purchases')
     .select(columns)
@@ -153,6 +157,11 @@ function readMonthPurchases<T>(storeId: string, yearMonth: string, columns: stri
     .gte('date', from)
     .lte('date', to)
     .order('date', { ascending: false }).order('id').range(start, end) as unknown as PromiseLike<{ data: T[] | null; error: unknown }>);
+}
+
+/** 날짜 범위(양끝 포함)의 매입. getPurchasesByMonth와 같은 열·순서이며 연간 손익이 한 번에 받는다. */
+export async function getPurchasesInRange(storeId: string, from: string, to: string): Promise<Purchase[]> {
+  return readPurchasesInRange<Purchase>(storeId, from, to, '*,category_amounts');
 }
 
 export async function getPurchasesByMonth(

@@ -1,5 +1,5 @@
 import { supabase } from '../../lib/supabase';
-import { getProfitLossByMonth, getYearlyProfitLoss } from '../../lib/services/profitLoss';
+import { getProfitLossByMonth } from '../../lib/services/profitLoss';
 const mockManualTotals = jest.fn();
 const mockPurchases = jest.fn();
 const mockWageHistory = jest.fn();
@@ -42,21 +42,7 @@ it('급여 조회 실패를 인건비 0원으로 처리하지 않는다', async 
   await expect(getProfitLossByMonth('store', '2026-09', '23:00')).rejects.toMatchObject({ message: '급여 조회 실패' });
 });
 
-it('연간 손익은 월 순서를 유지하면서 동시에 두 달까지만 조회한다', async () => {
-  setup([]);
-  let active = 0, maximum = 0;
-  mockManualTotals.mockImplementation(async () => {
-    active += 1;
-    maximum = Math.max(maximum, active);
-    await Promise.resolve();
-    active -= 1;
-    return { total: 0, cardRevenue: 0, cashRevenue: 0 };
-  });
-  const result = await getYearlyProfitLoss('store', 2025, '23:00');
-  expect(result.map(row => row.month)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
-  expect(maximum).toBe(2);
-  expect(mockManualTotals).toHaveBeenCalledTimes(12);
-});
+// 연간 손익 요청 수·월별 결과 일치는 profitLossYearly.test.ts에서 실제 서비스 함수로 검사한다.
 
 it('손익 조회 권한이 없으면 일부 급여만 집계해 표시하지 않는다', async () => {
   (supabase.rpc as jest.Mock).mockResolvedValueOnce({ error: { message: 'FINANCE_ADMIN_REQUIRED' } });
