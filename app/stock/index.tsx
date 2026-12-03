@@ -132,7 +132,7 @@ export function StockScreen({ active = true }: { active?: boolean }) {
       onEditCategories={() => closeSheetThen(() => setCategoryModalVisible(true))}
       onConfirm={confirm} />
     <CategoryManageModal visible={categoryModalVisible && isAdmin} onClose={() => setCategoryModalVisible(false)}
-      title="재고 분류 고치기" removeConfirmHint="이 분류의 품목은 '기타'로 옮겨져요."
+      title="재고 카테고리" removeConfirmHint="이 카테고리의 품목은 '기타'로 옮겨져요."
       categories={categoryManager.categories} loading={categoryManager.loading}
       add={categoryManager.add} rename={categoryManager.rename} remove={categoryManager.remove} />
     {toast && <InlineToast message={toast} bottom={insets.bottom + 24} />}

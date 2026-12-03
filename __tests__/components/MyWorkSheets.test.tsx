@@ -7,11 +7,7 @@ import { monthCell } from '../../lib/work/monthCalendar';
 const mockPush = jest.fn();
 jest.mock('expo-router', () => ({ router: { push: (...args: any[]) => mockPush(...args) } }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('../../lib/components/work/WorkSheet', () => ({ WorkSheet: ({ visible, title, children }: any) => {
-  const { Text, View } = require('react-native');
-  return visible ? <View><Text>{title}</Text>{children}</View> : null;
-} }));
-jest.mock('../../lib/components/work/staff/BackableSheet', () => ({ BackableSheet: ({ visible, title, onBack, children }: any) => {
+jest.mock('../../lib/components/work/WorkSheet', () => ({ WorkSheet: ({ visible, title, onBack, children }: any) => {
   const { Pressable, Text, View } = require('react-native');
   return visible ? <View>{onBack && <Pressable accessibilityLabel="뒤로" onPress={onBack}><Text>‹</Text></Pressable>}<Text>{title}</Text>{children}</View> : null;
 } }));

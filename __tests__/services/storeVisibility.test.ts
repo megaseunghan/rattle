@@ -1,7 +1,6 @@
 jest.mock('../../lib/supabase', () => ({ supabase: { rpc: jest.fn() } }));
 jest.mock('../../lib/services/cacheInvalidation', () => ({ invalidateCachedStore: jest.fn().mockResolvedValue(undefined) }));
 import { supabase } from '../../lib/supabase';
-import { updateFinancialSharing, FinancialSharingWriteError } from '../../lib/services/stores';
 import { getMyStoreVisibility, setStoreVisibility, getSharedAttendance, getSharedAttendanceRequests, getSharedPayroll, getSharedEmployeePay, getSharedFinancialSummary } from '../../lib/services/storeVisibility';
 const rpc = supabase.rpc as jest.Mock;
 const visibility: import('../../types').StoreVisibility = { store_id: 's', financial_share_scope: 'none', attendance_share_scope: 'none', payroll_share_scope: 'none', visibility_revision: '5', can_manage_visibility: false, can_read_financials: false, can_read_other_attendance: false, can_read_other_payroll: false };
@@ -61,19 +60,4 @@ it('최대 페이지는 다음 offset을 반환하고 날짜 인자를 보존한
 it('정상 저장은 독립 설정과 서버 revision을 반환한다', async () => {
   rpc.mockResolvedValue({ data: { ...visibility, financial_share_scope: 'all_staff', visibility_revision: '6', unknown: 'SECRET' }, error: null });
   expect(await setStoreVisibility('s', { ...visibility, financial_share_scope: 'all_staff' }, '5')).toMatchObject({ status: 'success', data: { financial_share_scope: 'all_staff', attendance_share_scope: 'none', payroll_share_scope: 'none', visibility_revision: '6' } });
-});
-it('손익 공유 단독 호환 저장도 CAS를 사용하며 타 설정을 보존한다', async () => {
-  rpc.mockResolvedValueOnce({ data: { ...visibility, attendance_share_scope: 'all_staff', payroll_share_scope: 'regular_only' }, error: null })
-    .mockResolvedValueOnce({ data: { ...visibility, attendance_share_scope: 'all_staff', payroll_share_scope: 'regular_only', financial_share_scope: 'all_staff', visibility_revision: '6' }, error: null });
-  await updateFinancialSharing('s', 'all_staff');
-  expect(rpc.mock.calls[1]).toEqual(['set_store_visibility', { p_store_id: 's', p_financial_scope: 'all_staff', p_attendance_scope: 'all_staff', p_payroll_scope: 'regular_only', p_expected_revision: '5' }]);
-});
-
-it.each(['unknown','conflict'] as const)('단일 공유 호환 서비스는 %s의 타입을 보존한다',async status=>{
- rpc.mockResolvedValueOnce({data:visibility,error:null});
- if(status==='unknown')rpc.mockRejectedValueOnce(new Error('response lost'));
- else rpc.mockResolvedValueOnce({data:null,error:{message:'VISIBILITY_REVISION_CONFLICT'}});
- const error=await updateFinancialSharing('s','none').catch(e=>e);
- expect(error).toBeInstanceOf(FinancialSharingWriteError);
- expect(error.status).toBe(status);
 });

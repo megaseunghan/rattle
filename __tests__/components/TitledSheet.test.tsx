@@ -54,4 +54,34 @@ describe('제목 있는 아래 시트', () => {
     fireEvent.press(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('onBack이 없으면 뒤로 단추가 없다(기존 시트 모양 유지)', () => {
+    renderSheet();
+    expect(screen.queryByRole('button', { name: '뒤로' })).toBeNull();
+  });
+
+  describe('뒤로(onBack)를 받으면 — 같은 시트 안 다음 단계(S50 고치기)', () => {
+    function renderBackable() {
+      const onClose = jest.fn();
+      const onBack = jest.fn();
+      render(<TitledSheet visible title="퇴근 시각 고치기" onClose={onClose} onBack={onBack}><Text>본문</Text></TitledSheet>);
+      return { onClose, onBack };
+    }
+
+    it('제목 왼쪽 뒤로 단추를 두고 닫기는 숨긴다', () => {
+      renderBackable();
+      expect(screen.queryByRole('button', { name: '닫기' })).toBeNull();
+      expect(screen.getAllByRole('button', { name: '뒤로' })).toHaveLength(2); // 덮개 + 머리 단추
+    });
+
+    it('뒤로 단추·덮개·Android 뒤로는 모두 onBack을 부르고 onClose는 부르지 않는다', () => {
+      const { onClose, onBack } = renderBackable();
+      const [backdrop, backButton] = screen.getAllByRole('button', { name: '뒤로' });
+      fireEvent.press(backButton);
+      fireEvent.press(backdrop);
+      mockSheetModalProps.mock.lastCall[0].onRequestClose();
+      expect(onBack).toHaveBeenCalledTimes(3);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -9,7 +9,7 @@ import { Colors } from '../../../../constants/colors';
 import { Fonts } from '../../../../constants/fonts';
 import { Radius, Type } from '../../../../constants/designTokens';
 import { NumericText } from '../../ui/NumericText';
-import { BackableSheet } from './BackableSheet';
+import { WorkSheet } from '../WorkSheet';
 import { CorrectionForm, type CorrectionOutcome } from '../../attendance/CorrectionForm';
 import { correctionTitle, initialDraft, type CorrectionArgs, type CorrectionDraft, type CorrectionTarget } from '../../../work/correctionDraft';
 import { addDays, kstDateOf, kstTime, longDateText } from '../../../work/dates';
@@ -148,13 +148,13 @@ export function DaySheet(props: DaySheetProps) {
   }
   const work = props.dailyWork && props.dailyWork.status !== 'rejected' ? props.dailyWork : null;
   if (open && editing) {
-    return <BackableSheet visible={!!cell} title={correctionTitle(editing.target, editing.draft.mode)} onClose={close} onBack={back}>
+    return <WorkSheet visible={!!cell} title={correctionTitle(editing.target, editing.draft.mode)} onClose={close} onBack={back}>
       <CorrectionForm target={editing.target} draft={editing.draft} nowMs={nowMs} isManager={props.isManager} outcome={correctionOutcome}
         onChange={draft => { const next = { ...editing, draft }; kept.current = next; setEditing(next); }}
         onSubmit={args => { sentHere.current = true; props.onSubmitCorrection(args); }} onShowRequests={() => { setOpen(false); props.onClose(); props.onShowRequests(); }} />
-    </BackableSheet>;
+    </WorkSheet>;
   }
-  return <BackableSheet visible={!!cell} title={title} onClose={close}>
+  return <WorkSheet visible={!!cell} title={title} onClose={close}>
     {cell && <View>
       <View style={s.row}>
         <Text style={s.label}>근무표</Text>
@@ -178,7 +178,7 @@ export function DaySheet(props: DaySheetProps) {
       {sent && <Text style={s.sent} accessibilityLiveRegion="polite">정정을 요청했어요</Text>}
       {!future && !props.previewing && <Text style={s.note}>{props.isManager ? '사장님이 확인하면 기록이 바뀌어요' : '사장님이나 점장님이 확인하면 기록이 바뀌어요'}</Text>}
     </View>}
-  </BackableSheet>;
+  </WorkSheet>;
 }
 
 const s = StyleSheet.create({

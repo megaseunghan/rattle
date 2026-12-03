@@ -11,15 +11,15 @@ import { Spacing } from '../../constants/designTokens';
 import { animateListChange } from '../utils/layoutAnimation';
 import { getErrorMessage } from '../utils/error';
 import { PrimaryButton } from './store-fill/FillParts';
-import { categorySheetCopy, FALLBACK_CATEGORY } from './categoryCopy';
+import { FALLBACK_CATEGORY } from './categoryCopy';
 
 interface CategoryManageModalProps {
   visible: boolean;
   onClose: () => void;
   onDismiss?: () => void;
-  /** 예전 제목('재고 분류 고치기')도 받아 '재고 카테고리'로 맞춘다. */
+  /** 시트 제목. 부르는 화면이 '재고 카테고리'·'매입 카테고리'처럼 넘긴다(M07, 2026-12-03 '카테고리' 한 낱말). */
   title: string;
-  /** 지울 때 확인창 둘째 줄. '분류'는 '카테고리'로 맞춘다. */
+  /** 지울 때 확인창 둘째 줄 */
   removeConfirmHint: string;
   categories: string[];
   loading: boolean;
@@ -35,7 +35,6 @@ const FLASH_MS = 900;
 /** 매장별 카테고리(재고·매입)를 넣기·이름 바꾸기·지우기 하는 시트. */
 export function CategoryManageModal({ visible, onClose, onDismiss, title, removeConfirmHint, categories, loading, add, rename, remove }: CategoryManageModalProps) {
   const insets = useSafeAreaInsets();
-  const copy = categorySheetCopy(title, removeConfirmHint);
   const [newName, setNewName] = useState('');
   const [addError, setAddError] = useState('');
   const [editing, setEditing] = useState<string | null>(null);
@@ -102,7 +101,7 @@ export function CategoryManageModal({ visible, onClose, onDismiss, title, remove
   function confirmRemove() {
     const target = editing;
     if (!remove || !target || target === FALLBACK_CATEGORY || inFlight.current) return;
-    Alert.alert(`'${target}' 카테고리를 지울까요?`, copy.removeHint, [
+    Alert.alert(`'${target}' 카테고리를 지울까요?`, removeConfirmHint, [
       { text: '닫기', style: 'cancel' },
       { text: '지우기', style: 'destructive', onPress: async () => {
         if (inFlight.current) return;
@@ -143,7 +142,7 @@ export function CategoryManageModal({ visible, onClose, onDismiss, title, remove
 
   const listBody = <View>
     <View style={s.header}>
-      <Text style={[s.title, s.titleList]} accessibilityRole="header">{copy.title}</Text>
+      <Text style={[s.title, s.titleList]} accessibilityRole="header">{title}</Text>
       <Pressable onPress={close} accessibilityRole="button" style={s.doneButton}><Text style={s.doneText}>완료</Text></Pressable>
     </View>
     <Text style={s.description}>항목을 누르면 이름을 바꾸거나 지울 수 있어요.</Text>
