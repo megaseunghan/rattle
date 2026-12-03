@@ -49,8 +49,8 @@ export function useRecipes(): UseRecipesResult {
   const active = useRef(identity);
   active.current = identity;
   const [mutationError, setMutationError] = useState<{ identity: string; message: string } | null>(null);
-  // 원가는 사장·점장만 받는다(서버도 막음). 권한이 늦게 확정돼도 다시 받도록 키에 넣는다.
-  const includeCost = !!useStorePermissions().isAdmin;
+  // 원가는 파트타이머가 아닐 때만 받는다(서버도 막음). 권한이 늦게 확정돼도 다시 받도록 키에 넣는다.
+  const includeCost = !!useStorePermissions().canSeeCost;
   const costKey = includeCost ? 'cost' : 'no-cost';
   const key = queryKeys.store(scope, storeId ?? '', 'recipes', 'pages', PAGE_SIZE, costKey);
   const options = {

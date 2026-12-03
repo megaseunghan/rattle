@@ -94,9 +94,9 @@ function NewRecipeScreenForm() {
   const { data: ingredients, create: createIngredient } = useIngredients();
   const { store } = useAuth();
   const { canWrite } = usePreviewWriteGuard();
-  // S07 결정 3: 예상 원가·마진율·재료 단가는 사장·점장 화면에서만
-  const { isAdmin: canSeeCost } = useStorePermissions();
-  // 단가는 서버가 사장·점장에게만 준다(20261202190000). 재료 목록에는 단가가 없어 따로 받아 붙인다.
+  // 예상 원가·마진율·재료 단가는 파트타이머에게만 숨긴다(권한 표 2026-12-03)
+  const { canSeeCost } = useStorePermissions();
+  // 단가는 서버가 파트타이머에게는 주지 않는다(20261202190000). 재료 목록에는 단가가 없어 따로 받아 붙인다.
   const { prices, ready: pricesReady, failed: pricesFailed } = useIngredientPrices(canSeeCost);
 
   const [name, setName] = useState('');
@@ -244,7 +244,7 @@ function NewRecipeScreenForm() {
         store_id: store.id,
         name: newName.trim(),
         unit: newUnit.trim(),
-        // 정규직은 단가를 보지도 적지도 않는다(모름으로 두고 매입·사장이 채움).
+        // 단가를 볼 수 없는 역할은 단가를 적지 않는다(모름으로 두고 매입·관리자가 채움).
         last_price: canSeeCost ? parseFloat(newPrice) || 0 : null,
         category: '기타',
         current_stock: 0,

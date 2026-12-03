@@ -15,8 +15,8 @@ export type RecipeWithIngredients = Omit<Recipe, 'cost' | 'margin_rate'> & Parti
 };
 
 /**
- * 레시피 표에서 읽는 칸. 저장된 원가·마진율(cost, margin_rate)과 재료 단가는 서버가 정규직·파트타이머에게
- * 읽기를 막으므로(20261202190000) 칸 이름을 적어 읽고, 원가는 사장·점장만 get_recipe_costs로 받는다.
+ * 레시피 표에서 읽는 칸. 저장된 원가·마진율(cost, margin_rate)과 재료 단가는 서버가 표에서 직접
+ * 읽기를 막으므로(20261202190000) 칸 이름을 적어 읽고, 원가는 파트타이머가 아닐 때만 get_recipe_costs로 받는다.
  */
 const RECIPE_SELECT = `id,store_id,name,category,selling_price,created_at,photo_path,serving_note,steps,recipe_ingredients(*,ingredient:ingredients(${INGREDIENT_COLUMNS}))`;
 
@@ -32,7 +32,7 @@ function toRecipe(row: RecipeRow): RecipeWithIngredients {
   };
 }
 
-/** includeCost가 false면(사장·점장이 아님) 원가를 받지 않고 '모름'으로 둔다. */
+/** includeCost가 false면(파트타이머) 원가를 받지 않고 '모름'으로 둔다. */
 async function withCurrentCosts(rows: RecipeWithIngredients[], includeCost: boolean): Promise<RecipeWithIngredients[]> {
   if (!rows.length || !includeCost) return rows;
   type CostRow = { recipe_id: string; cost: number | string | null; margin_rate: number | string | null };
@@ -82,7 +82,7 @@ export async function getRecipes(
   return withCurrentCosts(((data ?? []) as unknown as RecipeRow[]).map(toRecipe), includeCost);
 }
 
-/** includeCost: 사장·점장 화면에서만 true. 원가와 재료 줄 단가(줄별 원가 표시용)를 함께 받는다. */
+/** includeCost: 파트타이머가 아닌 화면에서만 true. 원가와 재료 줄 단가(줄별 원가 표시용)를 함께 받는다. */
 export async function getRecipeById(id: string, options: { includeCost?: boolean } = {}): Promise<RecipeWithIngredients> {
   const { data, error } = await supabase
     .from('recipes')

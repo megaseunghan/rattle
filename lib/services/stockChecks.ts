@@ -10,7 +10,7 @@ import type { CategoryCheck } from '../utils/stockCheck';
 
 /** 분류 카드로 묶으려면 품목이 모두 있어야 한다. 이름·ID 순으로 끝까지 읽는다. */
 export async function getAllIngredients(storeId: string): Promise<Ingredient[]> {
-  // 단가는 읽지 않는다(서버가 정규직·파트타이머에게 막음, 재고 화면은 단가를 쓰지 않음).
+  // 단가는 읽지 않는다(서버가 표 직접 읽기를 막음, 재고 화면은 단가를 쓰지 않음).
   const rows = await readAllRows<IngredientRow>((from, to) => supabase.from('ingredients').select(INGREDIENT_COLUMNS)
     .eq('store_id', storeId).order('name', { ascending: true }).order('id', { ascending: true }).range(from, to));
   return rows.map(toIngredient);

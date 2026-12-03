@@ -1,6 +1,8 @@
--- 목적: 정규직·파트타이머가 API로 직접 조회해도 원가(재료 단가·레시피 원가·마진율·발주 단가)를 받지 못하게 한다.
---   사장·점장은 권한을 확인하는 함수(get_ingredient_prices, get_recipe_costs)로만 받는다.
--- 정책: 사용자 결정 2026-12-02 「원가를 서버에서도 못 읽게 막기」(S07 결정 3의 서버 쪽). 판매가(recipes.selling_price)는 그대로 보인다.
+-- 목적: 파트타이머가 API로 직접 조회해도 원가(재료 단가·레시피 원가·마진율·발주 단가)를 받지 못하게 한다.
+--   사장·점장·정규직(can_manage_recipes)은 권한을 확인하는 함수(get_ingredient_prices, get_recipe_costs)로만 받는다.
+-- 정책: 사용자 결정 2026-12-02 「원가를 서버에서도 못 읽게 막기」 → 2026-12-03 권한 표 확정(docs/intent/점장-권한.md
+--   「매출·매입·재고·레시피」: 재료 단가·레시피 원가 보기 사장·점장·직원 ○, 파트 ✕). 판매가(recipes.selling_price)는 모두 보인다.
+--   레시피 재료 줄(recipe_ingredients)은 기존 정책대로 매장 멤버 모두 읽는다(파트도 단가·원가 없이 재료는 봄).
 -- 선행: 20261120122000_recipe_cost_unknown.sql(recipe_costs 뷰), 20261202171000_stock_check_recipe_details.sql(recipes 새 칸)
 -- 방식: 칸 단위 SELECT 권한. 표 전체 SELECT를 회수하고 원가가 아닌 칸만 다시 준다.
 --   ※ 이 표들은 이제 select('*')로 읽을 수 없다. 앱은 칸 이름을 적어 읽는다.
@@ -30,7 +32,7 @@ GRANT SELECT (id, order_id, ingredient_id, quantity, unit) ON public.order_items
 -- 4. 원가 뷰는 직접 읽지 못하게 하고 함수로만 내보낸다(뷰는 security_invoker라 칸 권한이 없으면 어차피 못 읽는다).
 REVOKE ALL ON public.recipe_costs FROM PUBLIC, anon, authenticated;
 
--- 5. 사장·점장 전용 재료 단가. 다른 역할·다른 매장·지운 매장은 빈 결과.
+-- 5. 재료 단가: 사장·점장·정규직(can_manage_recipes)만. 파트타이머·다른 매장·지운 매장은 빈 결과.
 CREATE OR REPLACE FUNCTION public.get_ingredient_prices(p_store_id uuid, p_ids uuid[] DEFAULT NULL)
 RETURNS TABLE (id uuid, last_price numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
@@ -38,20 +40,20 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   FROM public.ingredients i
   WHERE i.store_id = p_store_id
     AND (p_ids IS NULL OR i.id = ANY (p_ids))
-    AND public.is_store_admin(p_store_id)
+    AND public.can_manage_recipes(p_store_id)
     AND NOT (p_store_id = ANY (coalesce(public.deleted_store_ids(), '{}'::uuid[])))
 $$;
 REVOKE ALL ON FUNCTION public.get_ingredient_prices(uuid, uuid[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_ingredient_prices(uuid, uuid[]) TO authenticated;
 
--- 6. 사장·점장 전용 레시피 원가·마진율(재료 단가로 매번 계산한 값). 한 번에 최대 500개.
+-- 6. 레시피 원가·마진율(재료 단가로 매번 계산한 값): 사장·점장·정규직만. 한 번에 최대 500개.
 CREATE OR REPLACE FUNCTION public.get_recipe_costs(p_recipe_ids uuid[])
 RETURNS TABLE (recipe_id uuid, cost numeric, margin_rate numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT c.recipe_id, c.cost, c.margin_rate
   FROM public.recipe_costs c
   WHERE c.recipe_id = ANY (p_recipe_ids[1:500])
-    AND public.is_store_admin(c.store_id)
+    AND public.can_manage_recipes(c.store_id)
     AND NOT (c.store_id = ANY (coalesce(public.deleted_store_ids(), '{}'::uuid[])))
 $$;
 REVOKE ALL ON FUNCTION public.get_recipe_costs(uuid[]) FROM PUBLIC, anon, authenticated;

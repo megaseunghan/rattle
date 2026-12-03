@@ -150,12 +150,12 @@ check((await rows(users.part, `SELECT r.name, ri.quantity, i.name AS ingredient,
 check((await rows(users.regular, 'SELECT id, order_id, ingredient_id, quantity, unit FROM public.order_items')).length, 1, 'regular reads order item without price');
 check((await rows(users.outsider, `SELECT id FROM public.ingredients WHERE store_id = '${store}'`)).length, 0, 'outsider still blocked by RLS');
 
-// 3. 재료 단가 함수: 그 매장 사장·점장만.
+// 3. 재료 단가 함수: 그 매장 사장·점장·정규직만(파트타이머 ✕, 권한 표 2026-12-03).
 const prices = async (user, sid, ids = null) => (await rows(user, 'SELECT id, last_price FROM public.get_ingredient_prices($1, $2) ORDER BY id', [sid, ids]))
   .map(r => [r.id, r.last_price === null ? null : Number(r.last_price)]);
 check(await prices(users.owner, store), [[ing.milk, 3], [ing.bean, 40], [ing.noPrice, null]], 'owner gets prices (unknown stays null)');
 check(await prices(users.manager, store, [ing.bean]), [[ing.bean, 40]], 'manager gets selected price');
-check(await prices(users.regular, store), [], 'regular gets no prices');
+check(await prices(users.regular, store, [ing.milk]), [[ing.milk, 3]], 'regular gets prices');
 check(await prices(users.part, store), [], 'part-timer gets no prices');
 check(await prices(users.pending, store), [], 'pending gets no prices');
 check(await prices(users.outsider, store), [], 'other store owner gets no prices');
@@ -163,13 +163,13 @@ check(await prices(users.outsider, otherStore), [[ing.other, 9]], 'other store o
 check(await prices(users.owner, deletedStore), [], 'deleted store gives no prices');
 await rejects(as(null, 'SELECT * FROM public.get_ingredient_prices($1)', [store]), DENIED, 'anon cannot call price function');
 
-// 4. 레시피 원가 함수: 재료 단가로 계산한 값, 그 매장 사장·점장만. 단가를 모르는 재료가 있으면 null.
+// 4. 레시피 원가 함수: 재료 단가로 계산한 값, 그 매장 사장·점장·정규직만(파트타이머 ✕). 단가를 모르는 재료가 있으면 null.
 const costs = async (user, ids) => (await rows(user, 'SELECT recipe_id, cost, margin_rate FROM public.get_recipe_costs($1) ORDER BY recipe_id', [ids]))
   .map(r => [r.recipe_id, r.cost === null ? null : Number(r.cost), r.margin_rate === null ? null : Number(Number(r.margin_rate).toFixed(1))]);
 const all = Object.values(recipe);
 check(await costs(users.owner, all), [[recipe.latte, 1320, 73.6], [recipe.unknown, null, null]], 'owner gets live costs');
 check(await costs(users.manager, [recipe.latte]), [[recipe.latte, 1320, 73.6]], 'manager gets cost');
-check(await costs(users.regular, all), [], 'regular gets no cost');
+check(await costs(users.regular, all), [[recipe.latte, 1320, 73.6], [recipe.unknown, null, null]], 'regular gets live costs');
 check(await costs(users.part, all), [], 'part-timer gets no cost');
 check(await costs(users.outsider, all), [[recipe.other, 900, 77.5]], 'other store owner sees only own recipe cost');
 await rejects(as(null, 'SELECT * FROM public.get_recipe_costs($1)', [all]), DENIED, 'anon cannot call cost function');

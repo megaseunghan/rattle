@@ -4,8 +4,8 @@ import { Ingredient } from '../../types';
 import { notifyIfEnabled } from './notifications';
 
 /**
- * 재료 표에서 읽는 칸. 단가(last_price)는 서버가 정규직·파트타이머에게 읽기를 막으므로(20261202190000)
- * select('*')를 쓰지 않고 이 칸만 읽는다. 단가는 사장·점장만 getIngredientPrices로 받는다.
+ * 재료 표에서 읽는 칸. 단가(last_price)는 서버가 표에서 직접 읽기를 막으므로(20261202190000)
+ * select('*')를 쓰지 않고 이 칸만 읽는다. 단가는 파트타이머가 아닐 때만 getIngredientPrices로 받는다.
  */
 export const INGREDIENT_COLUMNS = 'id,store_id,name,category,current_stock,unit,min_stock,updated_at,created_at,unit_volume,unit_volume_unit,category_id';
 
@@ -15,7 +15,7 @@ export function toIngredient(row: IngredientRow): Ingredient {
   return { ...row, last_price: row.last_price ?? null };
 }
 
-/** 사장·점장만 단가를 받는다. 다른 역할은 서버가 빈 결과를 준다. ids를 주면 그 재료만. */
+/** 사장·점장·정규직만 단가를 받는다. 파트타이머는 서버가 빈 결과를 준다. ids를 주면 그 재료만. */
 export async function getIngredientPrices(storeId: string, ids?: readonly string[]): Promise<Map<string, number | null>> {
   const { data, error } = await supabase.rpc('get_ingredient_prices', { p_store_id: storeId, p_ids: ids ? [...ids] : null });
   let rows = data as { id: string; last_price: number | string | null }[] | null;
@@ -64,7 +64,7 @@ export async function getIngredients(
   return ((data ?? []) as IngredientRow[]).map(toIngredient);
 }
 
-/** withPrice: 사장·점장 화면에서만 true(단가를 함께 받는다). */
+/** withPrice: 파트타이머가 아닌 화면에서만 true(단가를 함께 받는다). */
 export async function getIngredientById(id: string, options: { withPrice?: boolean } = {}): Promise<Ingredient> {
   const { data, error } = await supabase
     .from('ingredients')

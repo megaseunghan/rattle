@@ -1,6 +1,6 @@
 /* design-system: S07 v2 확정(2026-11-30) — 상단 바 '매장 › 레시피' + 작은 +(관리 시트, 정규직 이상).
  * '음료 5개' + 오른쪽 글자 탭(매장 카테고리, 좌우로 밀어도 바뀜) → 2열 4:3 갤러리(사진·'사진 없어요' + 이름) → 누르면 레시피 시트.
- * 원가는 사장·점장만(화면). 정렬·목록 휴지통 없음. 관리 기능은 + 시트(docs/intent/재고-레시피-화면.md 「정한 것」 3·4). */
+ * 원가는 파트타이머에게만 숨김(권한 표 2026-12-03). 정렬·목록 휴지통 없음. 관리 기능은 + 시트(docs/intent/재고-레시피-화면.md 「정한 것」 3·4). */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, PanResponder, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
@@ -57,7 +57,7 @@ export interface RecipesScreenProps {
 export function RecipesScreen({ menuOpen = false, onMenuClose }: RecipesScreenProps) {
   const insets = useSafeAreaInsets();
   const { store } = useAuth();
-  const { canReadRecipes, canManageRecipes, isAdmin } = useStorePermissions();
+  const { canReadRecipes, canManageRecipes, canSeeCost, isAdmin } = useStorePermissions();
   const writeAccess = useRef({ allowed: canManageRecipes, admin: isAdmin, storeId: store?.id });
   writeAccess.current = { allowed: canManageRecipes, admin: isAdmin, storeId: store?.id };
   const { data, loading, loadingMore, hasMore, loadMore, error, refetch, remove, bulkUpdateCategory, fetching, loadMoreFailed } = useRecipes();
@@ -200,7 +200,8 @@ export function RecipesScreen({ menuOpen = false, onMenuClose }: RecipesScreenPr
       { text: '닫기', style: 'cancel' },
       { text: '지우기', style: 'destructive', onPress: async () => {
         // 확인 창을 연 사이 권한·매장이 바뀌었으면 지우지 않는다.
-        if (!writeAccess.current.admin || recipe.store_id !== writeAccess.current.storeId) return;
+        // 레시피 지우기는 정규직도 한다(권한 표 2026-12-03). POS 가져오기만 사장·점장.
+        if (!writeAccess.current.allowed || recipe.store_id !== writeAccess.current.storeId) return;
         setDeleting(true);
         try {
           if (await remove(recipe.id, recipe.photo_path)) {
@@ -274,7 +275,7 @@ export function RecipesScreen({ menuOpen = false, onMenuClose }: RecipesScreenPr
       {body}
     </ScrollView>
     <RecipeSheet recipe={openRecipe} photoUrl={openRecipe?.photo_path ? photos.urls[openRecipe.photo_path] : undefined} photoFailed={photos.failed || photos.settled}
-      showCost={isAdmin} canEdit={canManageRecipes} canDelete={isAdmin} deleting={deleting}
+      showCost={canSeeCost} canEdit={canManageRecipes} canDelete={canManageRecipes} deleting={deleting}
       onClose={() => { if (!deleting) setOpenRecipeId(null); }} onDismiss={onDismissed} onEdit={editRecipe} onDelete={deleteRecipe} />
     <RecipeManageSheet visible={modal === 'manage' && canManageRecipes} canAdd={canManageRecipes} canImportPos={isAdmin} importingPos={importingPos}
       onClose={() => { if (!importingPos) setModal(null); }} onDismiss={onDismissed} onSelect={selectManage} />

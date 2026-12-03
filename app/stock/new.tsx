@@ -27,7 +27,7 @@ import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { STOCK_UNITS } from '../../lib/utils/unit';
 
 export default function NewIngredientScreen() {
-  const { canManageStock, permissionsReady, isAdmin: canSeePrice } = useStorePermissions();
+  const { canManageStock, permissionsReady, canSeeCost: canSeePrice } = useStorePermissions();
   const { store } = useAuth();
   if (!canManageStock) return <SafeAreaView style={styles.container}>
     <AppBar title="식자재 등록" onBack={() => router.back()} />
@@ -36,7 +36,7 @@ export default function NewIngredientScreen() {
   return <NewIngredientScreenForm key={store?.id} canSeePrice={canSeePrice} />;
 }
 
-/** canSeePrice: 사장·점장만 단가를 적는다(서버도 정규직에게 단가를 주지 않음, 20261202190000). */
+/** canSeePrice: 파트타이머가 아니면 단가를 적는다(권한 표 2026-12-03). */
 function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const { store } = useAuth();
   const { create } = useIngredients();
@@ -73,7 +73,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
         unit,
         current_stock: parseFloat(currentStock) || 0,
         min_stock: parseFloat(minStock) || 0,
-        // 정규직이 추가한 품목은 단가 '모름'으로 둔다(매입이나 사장·점장이 채움).
+        // 단가를 볼 수 없는 역할이 추가한 품목은 단가 '모름'으로 둔다.
         last_price: canSeePrice ? parseFloat(lastPrice) || 0 : null,
       });
       bypassLeaveGuard();

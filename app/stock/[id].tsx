@@ -34,8 +34,8 @@ export default function EditIngredientScreen() {
   const scope = useMemo(() => ({}), [id, store?.id]);
   const active = useRef<object | null>(scope); active.current = scope;
   useEffect(() => { active.current = scope; return () => { active.current = null; }; }, [scope]);
-  // 단가는 사장·점장만 보고 고친다(서버도 정규직·파트타이머에게 단가를 주지 않음, 20261202190000).
-  const { canManageStock, canAdjustStock, isAdmin: canSeePrice } = useStorePermissions();
+  // 단가는 파트타이머만 못 보고 못 고친다(권한 표 2026-12-03, 서버도 파트타이머에게 단가를 주지 않음).
+  const { canManageStock, canAdjustStock, canSeeCost: canSeePrice } = useStorePermissions();
   const { update } = useIngredients();
   const { categories } = useCategories();
 

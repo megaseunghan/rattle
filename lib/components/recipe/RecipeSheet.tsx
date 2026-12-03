@@ -1,5 +1,5 @@
 /* design-system: S07 v2 확정(2026-11-30) — 레시피 시트: 완성 사진 → 이름·카테고리 → 잔/그릇 설명 → 재료(1잔) → 만드는 법 번호 단계
- * → (사장·점장만) 판매가·원가·마진율('확인 필요') → (정규직 이상) 레시피 고치기 · (사장·점장) 레시피 지우기. */
+ * → 판매가·원가·마진율('확인 필요', 파트타이머에게는 숨김) → (정규직 이상) 레시피 고치기·지우기(권한 표 2026-12-03). */
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
@@ -44,7 +44,7 @@ function CostBlock({ recipe }: { recipe: RecipeWithIngredients }) {
     ]
     : [['한 번 만들 때 원가', costKnown ? won(recipe.cost!) : '확인 필요', costKnown]];
   return <View style={s.cost}>
-    <Text style={s.costKey}>사장·점장만 보여요</Text>
+    <Text style={s.costKey}>파트타이머에게는 안 보여요</Text>
     <View style={s.costRow}>
       {values.map(([label, value, known]) => <View key={label} style={s.costCell} accessible accessibilityLabel={`${label} ${value}`}>
         <Text style={s.costLabel}>{label}</Text>
