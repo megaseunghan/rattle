@@ -129,3 +129,23 @@ it('권한을 다시 읽어도 결과를 모르는 보내기를 잊지 않아 �
   await act(async () => { await result.current.submit(addArgs); });
   expect(mockSubmit).toHaveBeenCalledTimes(1);
 });
+
+it('보내는 중에 권한을 다시 읽어도 보내는 중에 갇히지 않고, 결과를 모르는 요청으로 판정한다', async () => {
+  let resolve: (value: unknown) => void = () => {};
+  mockSubmit.mockReturnValue(new Promise(done => { resolve = done; }));
+  const { result, rerender } = renderHook(() => useAttendanceCorrections('employee'));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  let sending: Promise<void> = Promise.resolve();
+  act(() => { sending = result.current.submit(addArgs); });
+  await waitFor(() => expect(result.current.outcome).toBe('saving'));
+  mockRevision = '2'; rerender({});
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => { resolve({ status: 'success', data: { id: 'x' } }); await sending; });
+  await waitFor(() => expect(result.current.outcome).toBe('unknown'));
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  const spy = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + UNKNOWN_SETTLE_MS + 1000);
+  await act(async () => { result.current.resetOutcome(); });
+  await waitFor(() => expect(result.current.outcome).toBe(''));
+  spy.mockRestore();
+});

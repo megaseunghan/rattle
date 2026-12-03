@@ -129,6 +129,9 @@ export default function AttendanceCorrectionScreen() {
       isToday={dayDate === todayDate} rows={requests.rows}
       onRetry={() => { void requests.refetch(); if (!reminderDay) void today.refetch(); }} onPick={kind => { requests.resetOutcome(); setPicked(kind); }} />;
     if (!target || !draft) return <Loading />;
+    // 예전 추가 링크(addAt)도 확인 대기 요청을 모른 채 보내지 않도록 요청 목록까지 받아야 고칠 수 있다.
+    if (requests.loading) return <Loading />;
+    if (requests.error) return <ErrorMessage message="요청한 기록을 불러오지 못했어요" onRetry={() => { void requests.refetch(); }} />;
     // 이 기록에 확인을 기다리는 요청이 있으면(결과를 몰랐던 요청이 늦게 확인된 경우 포함) 다시 보내지 않는다.
     if (outcome !== 'saving' && pendingForLine(requests.rows, target.workDate, target.kind, target.punch?.id)) return <View style={s.card}>
       <Text style={s.doneTitle}>확인을 기다리는 요청이 있어요</Text>

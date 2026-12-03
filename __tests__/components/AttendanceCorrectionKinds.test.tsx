@@ -146,3 +146,12 @@ it('다음 날 오후의 퇴근 추가 요청은 이 근무일의 빠진 퇴근�
   view.rerender(<CorrectionScreen />);
   expect(view.getByText('확인 대기')).toBeTruthy();
 });
+
+it('예전 추가 링크도 요청 목록을 받지 못하면 고치기를 열지 않는다', () => {
+  mockParams = { addAt: '2026-11-18T09:00:00+09:00', addKind: 'clock_in' };
+  mockRequestsError = '실패';
+  const view = render(<CorrectionScreen />);
+  expect(view.queryByTestId('correction-submit')).toBeNull();
+  fireEvent.press(view.getByText('다시 시도'));
+  expect(mockRequestsRefetch).toHaveBeenCalled();
+});

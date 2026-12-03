@@ -69,6 +69,7 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
     if (outcome !== 'unknown') unknown.current = null;
     setState(old => ({ ...old, outcome }));
   }, []);
+  const ownerRef = useRef(owner); ownerRef.current = owner;
   useEffect(() => { unknown.current = null; outcomeRef.current = ''; }, [owner]);
 
   const refetch = useCallback(async () => {
@@ -98,40 +99,55 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
     }
   }, [scope, store?.id, employeeId]);
   useEffect(() => { busy.current = false; if (!active) return; void refetch(); return () => { request.current++; }; }, [refetch, active]);
+  /** 최신 범위의 조회(보내는 중에 권한을 다시 읽어 범위가 바뀐 경우 새 범위로 다시 받는다) */
+  const latestRefetch = useRef(refetch); latestRefetch.current = refetch;
+  /**
+   * 보내는 중에 권한 다시 읽기·미리보기 전환으로 범위만 바뀌어 응답을 버리는 경우.
+   * 같은 사람·매장·직원이면 결과를 모르는 쓰기로 남기고 새 범위에서 다시 받아 판정한다('보내는 중'에 갇히지 않고, 다시 보내지도 않는다).
+   * 사람·매장·직원이 바뀌었으면 이미 잊었으므로 아무것도 하지 않는다.
+   */
+  function orphaned(write: UnknownWrite, mine: string) {
+    if (ownerRef.current !== mine) return;
+    outcomeRef.current = 'unknown'; unknown.current = write;
+    setState(old => ({ ...old, outcome: 'unknown' }));
+    void latestRefetch.current();
+  }
 
   async function submit(args: CorrectionArgs) {
     if (busy.current || !canWrite() || !store || !employeeId || devPreviewMode !== 'self' || identity.current !== scope || ['unknown', 'saving', 'saved'].includes(outcomeRef.current)) return;
     busy.current = true;
     const at = Date.now();
     const known = new Set(state.rows.map(row => row.id));
+    const mine = owner; const write: UnknownWrite = { kind: 'submit', args, at, known };
     setOutcome('saving');
     try {
       const result = await requestAttendanceCorrection({ ...args, p_store_id: store.id, p_employee_id: employeeId });
-      if (!canWrite() || identity.current !== scope) return;
+      if (!canWrite() || identity.current !== scope) { orphaned(write, mine); return; }
       const outcome = result.status === 'success' ? 'saved' : result.status === 'unknown' ? 'unknown' : 'failed';
       setOutcome(outcome);
-      if (outcome === 'unknown') unknown.current = { kind: 'submit', args, at, known };
+      if (outcome === 'unknown') unknown.current = write;
       // 결과를 모르면 실제로 들어갔는지 목록을 다시 받아 하루 시트의 '확인 대기'로 보이게 한다.
       if (outcome !== 'failed') await refetch();
     } catch {
-      if (identity.current !== scope) return;
-      setOutcome('unknown'); unknown.current = { kind: 'submit', args, at, known };
+      if (identity.current !== scope) { orphaned(write, mine); return; }
+      setOutcome('unknown'); unknown.current = write;
       await refetch();
     } finally { if (identity.current === scope) busy.current = false; }
   }
   async function cancel(id: string) {
     if (busy.current || !canWrite() || identity.current !== scope || devPreviewMode !== 'self' || ['unknown', 'saving'].includes(outcomeRef.current) || !state.rows.some(row => row.id === id && row.status === 'pending')) return;
     busy.current = true; const at = Date.now(); setOutcome('saving');
+    const mine = owner; const write: UnknownWrite = { kind: 'cancel', id, at };
     try {
       const result = await cancelAttendanceCorrection({ p_request_id: id });
-      if (!canWrite() || identity.current !== scope) return;
+      if (!canWrite() || identity.current !== scope) { orphaned(write, mine); return; }
       const outcome = result.status === 'success' ? 'cancelled' : result.status === 'unknown' ? 'unknown' : 'failed';
       setOutcome(outcome);
-      if (outcome === 'unknown') unknown.current = { kind: 'cancel', id, at };
+      if (outcome === 'unknown') unknown.current = write;
       if (outcome !== 'failed') await refetch();
     } catch {
-      if (!canWrite() || identity.current !== scope) return;
-      setOutcome('unknown'); unknown.current = { kind: 'cancel', id, at };
+      if (!canWrite() || identity.current !== scope) { orphaned(write, mine); return; }
+      setOutcome('unknown'); unknown.current = write;
       await refetch();
     } finally { if (identity.current === scope) busy.current = false; }
   }
