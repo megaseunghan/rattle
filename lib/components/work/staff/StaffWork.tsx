@@ -4,7 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useAttendanceToday } from '../../../hooks/useAttendanceToday';
 import { useAttendanceCorrections } from '../../../hooks/useAttendanceCorrections';
@@ -18,6 +18,7 @@ import type { Employee } from '../../../../types';
 import { TodayCard } from './TodayCard';
 import { MonthCalendarCard } from './MonthCalendarCard';
 import { DaySheet } from './DaySheet';
+import type { CorrectionOutcome } from '../../attendance/CorrectionForm';
 import { PayCard } from './PayCard';
 import { MyLinks } from '../MyLinks';
 
@@ -91,6 +92,8 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
       dailyWork={selectedDaily} dailyWorkError={dailyWork.isError} corrections={corrections.rows} requestDate={requestDate}
       correctionsState={corrections.error ? 'error' : corrections.loading ? 'loading' : 'ready'} onRetryCorrections={() => { void refetchCorrections(); }} isManager={isManager}
       previewing={previewing} cancelBusy={['saving', 'unknown'].includes(corrections.outcome)}
-      onCancel={id => { void corrections.cancel(id); }} onClose={() => setSelected(null)} />
+      onCancel={id => { void corrections.cancel(id); }} onClose={() => setSelected(null)}
+      correctionOutcome={corrections.outcome as CorrectionOutcome} onResetCorrection={corrections.resetOutcome}
+      onSubmitCorrection={args => { void corrections.submit(args); }} onShowRequests={() => router.push('/attendance/corrections')} />
   </View>;
 }

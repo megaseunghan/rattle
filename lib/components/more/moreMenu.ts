@@ -53,7 +53,7 @@ export function storeMenuRows(access: MoreAccess): MenuRowSpec[] {
       { id: 'sharing', label: '손익 공유 범위', icon: 'eye-outline', path: '/settings/store-visibility' },
     ] : []),
     { id: 'pos', label: '포스 연결', icon: 'desktop-outline', path: '/settings/pos-sync' },
-    { id: 'scanner', label: '매장폰 등록', icon: 'time-outline', path: '/settings/scanner-pairing' },
+    { id: 'scanner', label: '매장폰', icon: 'time-outline', path: '/settings/scanner-pairing' },
   ];
 }
 
