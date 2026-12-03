@@ -12,7 +12,8 @@ const isMeasurable = (value: unknown): value is Measurable => !!value && typeof 
 /**
  * 누른 입력칸이 키보드·하단 바에 가리면 가린 만큼만 스크롤해 올린다.
  * 키보드가 다 올라와 화면이 줄어든 뒤, 입력칸과 보이는 영역의 실제 위치를 재서 맞춘다.
- * 입력칸 onFocus에서 event.currentTarget을 넘긴다.
+ * 입력칸 onFocus에서 event.currentTarget을 넘기고, onBlur에서 blurInput을 부른다.
+ * (blurInput을 빼면 이 훅을 안 쓰는 다른 칸으로 옮겨도 키보드가 다시 뜰 때 옛 칸 쪽으로 스크롤된다.)
  */
 export function useKeyboardScroll() {
   const scrollRef = useRef<ScrollView>(null);
@@ -43,6 +44,10 @@ export function useKeyboardScroll() {
     // 키보드가 이미 떠 있으면 이것으로 맞추고, 새로 올라오면 keyboardDidShow에서 다시 맞춘다.
     revealLater(target);
   }, [revealLater]);
+  const blurInput = useCallback(() => {
+    focused.current = null;
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => { offset.current = event.nativeEvent.contentOffset.y; }, []);
-  return { scrollRef, focusInput, onScroll };
+  return { scrollRef, focusInput, blurInput, onScroll };
 }

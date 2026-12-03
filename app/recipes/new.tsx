@@ -18,6 +18,7 @@ import {
   Alert,
   Modal,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
@@ -92,7 +93,7 @@ export default function NewRecipeScreen() {
 function NewRecipeScreenForm() {
   // 만드는 법 마지막 칸(엔터로 새로 생긴 칸 포함)이 키보드에 가리지 않게 맨 아래로 스크롤한다. 만드는 법이 화면 맨 끝이다.
   // 재료 사용량 칸은 가린 만큼만 올린다(useKeyboardScroll).
-  const { scrollRef, focusInput, onScroll } = useKeyboardScroll();
+  const { scrollRef, focusInput, blurInput, onScroll } = useKeyboardScroll();
   // 재료를 고르면 고르는 시트가 다 닫힌 뒤 그 재료 사용량 칸으로 커서를 옮긴다(docs/intent/키보드-입력-흐름.md).
   const quantityInputs = useFocusNext();
   const focusAfterPicker = useRef<string | null>(null);
@@ -514,7 +515,8 @@ function NewRecipeScreenForm() {
 
           <View style={styles.itemsHeader}>
             <Text style={styles.label}>재료</Text>
-            <TouchableOpacity style={styles.addItemBtn} onPress={() => setShowPicker(true)}>
+            {/* 입력 중에 눌러도 키보드가 시트 목록을 가리지 않게 먼저 내린다(handled라 첫 탭이 바로 실행된다). */}
+            <TouchableOpacity style={styles.addItemBtn} onPress={() => { Keyboard.dismiss(); setShowPicker(true); }}>
               <Text style={styles.addItemText}>+ 추가</Text>
             </TouchableOpacity>
           </View>
@@ -540,6 +542,7 @@ function NewRecipeScreenForm() {
                   <TextInput
                     ref={quantityInputs.register(item.ingredient.id)}
                     onFocus={event => focusInput(event.currentTarget)}
+                    onBlur={blurInput}
                     selectTextOnFocus
                     style={styles.qtyInput}
                     accessibilityLabel={`${item.ingredient.name} 사용량, ${item.unit}`}

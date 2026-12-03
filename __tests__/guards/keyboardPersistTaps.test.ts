@@ -20,14 +20,18 @@ function listFiles(dir: string): string[] {
   });
 }
 
+const ALLOWED_VALUES = new Set(['handled', 'always']);
+
 function missingIn(file: string): string[] {
   const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const found: string[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
       const tag = node.tagName.getText(source);
+      // 값은 'handled'(또는 빈 곳 탭에도 키보드를 남길 때 'always')만 통과한다. 'never'·표현식·스프레드는 막는다.
       const has = node.attributes.properties.some(prop =>
-        (ts.isJsxAttribute(prop) && prop.name.getText(source) === 'keyboardShouldPersistTaps') || ts.isJsxSpreadAttribute(prop));
+        ts.isJsxAttribute(prop) && prop.name.getText(source) === 'keyboardShouldPersistTaps'
+        && !!prop.initializer && ts.isStringLiteral(prop.initializer) && ALLOWED_VALUES.has(prop.initializer.text));
       if (SCROLL_TAGS.has(tag) && !has) {
         const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
         found.push(`${path.relative(ROOT, file)}:${line + 1} <${tag}>`);
