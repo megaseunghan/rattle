@@ -87,7 +87,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const checked = rows.filter(row => row.status === 'approved');
   const days = openDays(yearMonth, rows, kstToday(), employee.joined_at);
   const editing = !!sheet && view === 'edit';
-  const dirty = (editing && (draft.date !== baseline.date || draft.minutes !== baseline.minutes || draft.note !== baseline.note))
+  const dirty = (editing && (draft.date !== baseline.date || draft.minutes !== baseline.minutes || draft.note.trim() !== baseline.note.trim()))
     || (!!sheet && view === 'review' && !!reviewNote.trim());
   /**
    * 넣은 날을 그대로 다시 저장하면 판이 바뀌고 끝낸 정산이 다시 열리므로, 바뀐 게 없으면 저장하지 않는다.
@@ -96,7 +96,9 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
    */
   const unchanged = (dayOff: boolean) => {
     const row = sheet?.row;
-    if (!row || row.status !== (isAdmin ? 'approved' : 'pending')) return false;
+    if (!row) return false;
+    // 돌려보낸 날(다시 보냄·확인)과 관리자가 직원이 보낸 날을 확인하는 저장만 상태가 바뀐다.
+    if (row.status === 'rejected' || (isAdmin && row.status === 'pending')) return false;
     const minutes = dayOff ? 0 : draft.minutes;
     const note = dayOff && !draft.note.trim() ? DAY_OFF_NOTE : draft.note.trim();
     return minutes === Number(row.worked_minutes) && note === (row.note ?? '').trim();
@@ -105,7 +107,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const bypass = useConfirmLeave(dirty || busy, { blockLeave: busy });
 
   function openSheet(row: DailyWorkRecord | null) {
-    // 새 날 기본 시간은 최근에 실제로 일한 날(휴무 0분 제외)을 따른다.
+    // 새 날 기본 시간: 가장 최근에 확인한 날, 없으면 가장 최근에 일한 날(휴무 0분 제외). 돌려보낸 시간은 되도록 쓰지 않는다.
     // rows는 날짜 오름차순이라 뒤에서부터 찾는다.
     const recent = [...rows].reverse();
     const latest = recent.find(item => item.status === 'approved' && Number(item.worked_minutes) > 0) ?? recent.find(item => Number(item.worked_minutes) > 0);

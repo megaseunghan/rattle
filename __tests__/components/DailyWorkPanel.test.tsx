@@ -222,3 +222,19 @@ test('새 날 기본 시간은 그 달 가장 최근에 일한 날을 따른다'
   expect(within(screen.getByTestId('daily-sheet')).getByText('7시간')).toBeTruthy();
   expect(within(screen.getByTestId('daily-sheet')).queryByText('5시간')).toBeNull();
 });
+
+test.each([
+  ['관리자', true, 'pending', false],
+  ['관리자', true, 'approved', true],
+  ['관리자', true, 'rejected', false],
+  ['직원', false, 'pending', true],
+  ['직원', false, 'approved', true],
+  ['직원', false, 'rejected', false],
+] as const)('%s · %s인 날을 값 그대로 저장: 상태가 바뀌지 않으면 막는다', (_who, isAdmin, status, blocked) => {
+  mockRows=[{...row,status}];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin={isAdmin} />);
+  fireEvent.press(screen.getByLabelText(new RegExp('^10월 2일\\(금\\) 8시간')));
+  if (isAdmin && status==='pending') fireEvent.press(screen.getByText('시간 직접 고치기'));
+  const button = screen.getByRole('button',{name: isAdmin ? '저장하기' : '보내기'});
+  if (blocked) expect(button).toBeDisabled(); else expect(button).not.toBeDisabled();
+});
