@@ -78,7 +78,6 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
   });
 
   const openPerson = (person: EditPerson) => {
-    if (person.isSelfLocked) { router.push('/mypage/schedule'); return; }
     model.resetReview();
     setSheet({ kind: 'person', employeeId: person.employeeId, mode: requestByEmployee.has(person.employeeId) ? 'ask' : 'edit' });
   };

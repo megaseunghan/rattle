@@ -61,13 +61,14 @@ it('승인 연타는 한 번만 쓰고 성공한 요청만 제거한다', async 
  await act(async()=>{pending.resolve(undefined);await saving;}); await waitFor(()=>expect(result.current.scheduleRequests).toEqual([]));
 });
 
-it('점장은 본인 스케줄 요청을 승인하지 않는다', async () => {
+it('점장 본인 스케줄 요청도 목록에 보이고 점장이 처리한다(권한 표 2026-12-03)', async () => {
  mockOwner = false; mockRequests.mockResolvedValue([{ ...request, employee_id: 'self' }]);
  const {result}=renderHook(()=>useRequestApprovals());
  await act(async()=>{await result.current.refetch();});
  await waitFor(()=>expect(result.current.ready).toBe(true));
+ expect(result.current.scheduleRequests).toHaveLength(1);
  await act(async()=>{await result.current.reviewSchedule({...request, employee_id:'self'},true);});
- expect(mockReview).not.toHaveBeenCalled();
+ expect(mockReview).toHaveBeenCalledTimes(1);
 });
 it('관리 capability가 없으면 직접 호출해도 요청함을 조회하지 않는다', async () => {
  mockManage = false; const {result}=renderHook(()=>useRequestApprovals());

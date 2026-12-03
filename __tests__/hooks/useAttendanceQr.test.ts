@@ -1,12 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
 import { useAttendanceQr } from '../../lib/hooks/useAttendanceQr';
-let mockMode = 'self'; const mockGet = jest.fn(), mockSet = jest.fn(), mockIssue = jest.fn(), mockRegister = jest.fn();
+let mockMode = 'self'; const mockGet = jest.fn(), mockSet = jest.fn(), mockDelete = jest.fn(), mockIssue = jest.fn(), mockRegister = jest.fn();
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'person' }, store: { id: 'store' }, devPreviewMode: mockMode, permissionRevision: '1' }) }));
-jest.mock('expo-secure-store', () => ({ getItemAsync: (...a: unknown[]) => mockGet(...a), setItemAsync: (...a: unknown[]) => mockSet(...a), WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only' }));
+jest.mock('expo-secure-store', () => ({ getItemAsync: (...a: unknown[]) => mockGet(...a), setItemAsync: (...a: unknown[]) => mockSet(...a), deleteItemAsync: (...a: unknown[]) => mockDelete(...a), WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'device-only' }));
 jest.mock('../../lib/services/attendance', () => ({ issueAttendanceQr: (...a: unknown[]) => mockIssue(...a), registerAttendanceDevice: (...a: unknown[]) => mockRegister(...a) }));
 jest.mock('../../lib/utils/attendanceHmac', () => ({ defaultAttendanceHmacSha256: jest.fn() }));
-beforeEach(() => { Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' }); mockMode = 'self'; mockGet.mockReset().mockResolvedValue(null); mockSet.mockReset().mockResolvedValue(undefined); mockIssue.mockReset(); mockRegister.mockReset(); });
+beforeEach(() => { Object.defineProperty(AppState, 'currentState', { configurable: true, value: 'active' }); mockMode = 'self'; mockGet.mockReset().mockResolvedValue(null); mockSet.mockReset().mockResolvedValue(undefined); mockDelete.mockReset().mockResolvedValue(undefined); mockIssue.mockReset(); mockRegister.mockReset(); });
 it('미등록은 자동으로 기기를 만들지 않고 명시 행동을 기다린다', async () => {
   const { result } = renderHook(() => useAttendanceQr('employee')); await waitFor(() => expect(result.current.state).toBe('unregistered'));
   expect(mockRegister).not.toHaveBeenCalled(); expect(mockIssue).not.toHaveBeenCalled();
@@ -36,4 +36,20 @@ it('등록 요청 뒤 포커스를 잃어도 응답의 자격정보를 보존하
   expect(mockSet).toHaveBeenCalledWith('attendance.device.person.new-device', 'fake-secret', expect.any(Object));
   expect(mockSet).toHaveBeenCalledWith('attendance.device.person', JSON.stringify({ device_id: 'new-device', status: 'active' }), expect.any(Object));
   expect(mockIssue).not.toHaveBeenCalled();
+});
+it('다른 휴대폰으로 바뀌어 이 기기가 풀리면 남은 자격정보를 지우고 이 휴대폰으로 바꾸기를 안내한다', async () => {
+  mockGet.mockImplementation(async (key: string) => key === 'attendance.device.person'
+    ? JSON.stringify({ device_id: 'old-device', status: 'active' }) : key === 'attendance.device.person.old-device' ? 'old-secret' : null);
+  mockIssue.mockResolvedValue({ status: 'server_rejected', error: { code: 'ATTENDANCE_DEVICE_INACTIVE' } });
+  const { result } = renderHook(() => useAttendanceQr('employee'));
+  await waitFor(() => expect(result.current.state).toBe('replaced'));
+  expect(mockDelete).toHaveBeenCalledWith('attendance.device.person.old-device');
+  expect(mockDelete).toHaveBeenCalledWith('attendance.device.person');
+  mockGet.mockReset().mockResolvedValue(null);
+  mockRegister.mockResolvedValue({ status: 'success', data: { device_id: 'new-device', secret: 'new-secret', status: 'active' } });
+  mockIssue.mockResolvedValue({ status: 'success', data: { nonce: 'n', expires_at: new Date(Date.now() + 45_000).toISOString() } });
+  await act(async () => { await result.current.register(); });
+  expect(mockRegister).toHaveBeenCalledTimes(1);
+  expect(mockIssue).toHaveBeenLastCalledWith({ p_device_id: 'new-device' });
+  expect(mockSet).toHaveBeenCalledWith('attendance.device.person', JSON.stringify({ device_id: 'new-device', status: 'active' }), expect.any(Object));
 });

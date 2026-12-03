@@ -78,3 +78,9 @@ it('새 미처리 두 종류 외의 이전 근태 알림은 계속 숨긴다', a
  responses.push({ data: [{ ...notice, category: 'attendance', type: 'late' }], error: null });
  expect(await getNotifications('s')).toEqual([]);
 });
+
+it('출퇴근 휴대폰이 바뀐 알림은 서버가 허용한 관리자 목록에 보인다(권한 표 2026-12-03)', async () => {
+ const changed={ ...notice, category: 'attendance', type: 'attendance_device_changed', attendance_employee_id: 'e1' };
+ responses.push({ data: [changed, { ...notice, id: 'old', category: 'attendance', type: 'late' }], error: null });
+ expect(await getNotifications('s')).toEqual([changed]);
+});

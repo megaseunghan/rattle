@@ -3,12 +3,14 @@ import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../contexts/AuthContext';
 import { issueAttendanceQr, registerAttendanceDevice } from '../services/attendance';
+import { clearAttendanceDeviceCredentials } from '../services/attendanceCredentials';
 import { createAttendanceQr } from '../utils/attendanceQr';
 import { defaultAttendanceHmacSha256 } from '../utils/attendanceHmac';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
 
 type Credential = { device_id: string; secret: string; status: 'active' | 'pending' };
-type QrState = 'loading' | 'ready' | 'unregistered' | 'pending' | 'error' | 'denied' | 'unknown' | 'rate_limited';
+/** replaced: 이 휴대폰의 기기가 더 이상 쓰이지 않음(다른 휴대폰으로 바뀜·해제). 이 휴대폰으로 다시 등록할 수 있다. */
+type QrState = 'loading' | 'ready' | 'unregistered' | 'replaced' | 'pending' | 'error' | 'denied' | 'unknown' | 'rate_limited';
 // One short-lived, memory-only QR across S43 remounts; never a credential/query cache.
 let recent: { scope: string; qr: string; expiresAt: number; retryAt: number } | null = null;
 let issuance: { scope: string; promise: ReturnType<typeof issueAttendanceQr> } | null = null;
@@ -88,11 +90,20 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
         if (current()) setValue({ ...recent, state: 'ready' });
         return;
       }
+      if (result.status === 'server_rejected' && result.error.code === 'ATTENDANCE_DEVICE_INACTIVE') {
+        // 기기 바꾸기는 승인 없이 바로 쓰므로(2026-12-03) 예전 휴대폰은 풀린다. 남은 자격정보를 지우고 다시 등록을 안내한다.
+        // 승인 대기로 저장된 예전 등록도 서버에서 더는 승인되지 않으므로 같은 길(다시 등록)로 보낸다.
+        await clearAttendanceDeviceCredentials(auth.user?.id ?? '');
+        if (!sameIdentity()) return;
+        credential.current = null; recent = null;
+        if (current()) setValue({ scope, state: device.status === 'active' ? 'replaced' : 'unregistered', qr: '', expiresAt: 0, retryAt: 0 });
+        return;
+      }
       if (!current()) return;
       setValue({ scope, state: device.status === 'pending' ? 'pending' : 'error', qr: '', expiresAt: 0, retryAt: 0 });
     } catch { if (current()) setValue({ scope, state: 'error', qr: '', expiresAt: 0, retryAt: 0 }); }
     finally { if (sequence.current === version) busy.current = false; }
-  }, [allowed, scope, key, canWrite]);
+  }, [allowed, scope, key, canWrite, auth.user?.id]);
   useEffect(() => {
     credential.current = null; busy.current = false;
     if (!allowed || recent?.scope !== scope) recent = null;

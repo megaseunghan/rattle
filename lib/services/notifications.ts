@@ -16,6 +16,9 @@ export const NOTIFICATION_SETTING_DEFS: NotificationSettingDef[] = [
   { key: 'sales_margin_drop', group: '매출·손익', label: '마진율 급락 알림', description: '전월 대비 마진율이 5%p 이상 떨어졌을 때', default: false },
 ];
 
+/** 근태 알림은 서버가 만드는 종류만 보여 준다(기기 바뀜은 2026-12-03 권한 표: 사장·점장에게 알림). */
+const SHOWN_ATTENDANCE_TYPES = new Set(['attendance_missing_checkout', 'attendance_labor_failed', 'attendance_device_changed']);
+
 type NotificationError = { code?: string; message?: string; details?: string; hint?: string };
 const DISMISSAL_UPDATE_MESSAGE = '알림 삭제를 위한 서버 업데이트가 필요해요.';
 
@@ -42,7 +45,7 @@ export async function getNotifications(storeId: string, category?: NotificationC
   if (result.error) throw new Error(result.error.message);
   const rows = (result.data ?? []) as unknown as (AppNotification & { notification_dismissals?: { notification_id: string }[] })[];
   return rows.filter(row => !row.notification_dismissals?.length
-    && (row.category !== 'attendance' || row.type === 'attendance_missing_checkout' || row.type === 'attendance_labor_failed')).map(({ notification_dismissals: _dismissals, ...notification }) => notification);
+    && (row.category !== 'attendance' || SHOWN_ATTENDANCE_TYPES.has(row.type))).map(({ notification_dismissals: _dismissals, ...notification }) => notification);
 }
 
 /** Permanently hides an event for the authenticated user; the shared event is preserved. */
