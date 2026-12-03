@@ -285,6 +285,29 @@ check(rows(await as(users.manager, `UPDATE public.notifications SET is_read = tr
   'manager cannot mark own device change read for the owner');
 check(rows(await db.query(`SELECT message FROM public.notifications WHERE attendance_employee_id = $1`, [emp.manager])),
   [{ message: '점장님이 새 휴대폰으로 출퇴근해요' }], 'message names the person only');
+// 다른 근태 알림 종류는 바뀌기 전과 같다(점장 본인 퇴근 누락은 점장이 보고, 파트 본인 퇴근 누락은 본인도 보며, 인건비 실패는 관리자만).
+await db.query(`INSERT INTO public.notifications(store_id, category, type, title, message, dedupe_key, attendance_employee_id) VALUES
+  ($1, 'attendance', 'attendance_missing_checkout', 'QA', 'QA', 'QA-miss-manager', $2), ($1, 'attendance', 'attendance_missing_checkout', 'QA', 'QA', 'QA-miss-part', $3),
+  ($1, 'attendance', 'attendance_labor_failed', 'QA', 'QA', 'QA-labor-part', $3)`, [store, emp.manager, emp.part]);
+const keysFor = user => as(user, `SELECT dedupe_key FROM public.notifications WHERE dedupe_key LIKE 'QA-%' AND type <> 'low_stock' ORDER BY dedupe_key`)
+  .then(r => r.rows.map(x => x.dedupe_key));
+check(await keysFor(users.manager), ['QA-labor-part', 'QA-miss-manager', 'QA-miss-part'], 'manager still sees own missing checkout and staff alerts');
+check(await keysFor(users.owner), ['QA-labor-part', 'QA-miss-manager', 'QA-miss-part'], 'owner sees all attendance alerts');
+check(await keysFor(users.part), ['QA-miss-part'], 'part sees only own missing checkout');
+check(await keysFor(users.regular), [], 'coworker sees none');
+check(rows(await as(users.manager, `UPDATE public.notifications SET is_read = true WHERE store_id = $1 AND is_read = false RETURNING dedupe_key`, [store]))
+  .map(x => x.dedupe_key).sort(), ['QA-labor-part', 'QA-miss-manager', 'QA-miss-part', 'QA-stock'],
+  'manager mark-all-read skips own device change without error');
+check(rows(await db.query(`SELECT is_read FROM public.notifications WHERE attendance_employee_id = $1 AND type = 'attendance_device_changed'`, [emp.manager])),
+  [{ is_read: false }], 'own device change stays unread for the owner');
+// 직원이기도 한 사장이 기기를 바꾸면 사장 본인에게는 숨기고 같은 매장 점장이 본다
+const ownerEmp = id(990);
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '사장', true)`, [ownerEmp, store, users.owner]);
+check((await register(users.owner, 'QA-사장 첫 폰')).status, 'active', 'owner first device');
+await register(users.owner, 'QA-사장 새 폰');
+const ownerChange = user => as(user, `SELECT count(*)::int n FROM public.notifications WHERE attendance_employee_id = $1`, [ownerEmp]).then(r => r.rows[0].n);
+check(await ownerChange(users.owner), 0, 'owner does not see own device change');
+check(await ownerChange(users.manager), 1, 'manager sees owner device change');
 await rejects(register(users.resigned), 'ATTENDANCE_EMPLOYEE_REQUIRED', 'resigned staff cannot register');
 await rejects(register(users.pendingMember), 'ATTENDANCE_EMPLOYEE_REQUIRED', 'pending member cannot register');
 await rejects(register(null), 'permission denied', 'anon cannot register');

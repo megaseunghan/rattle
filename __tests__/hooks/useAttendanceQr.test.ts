@@ -73,3 +73,18 @@ it('바뀐 기기 정리 중 저장소에 다른 기기가 기록돼 있으면 �
   expect(mockDelete).toHaveBeenCalledWith('attendance.device.person.old-device');
   expect(mockDelete).not.toHaveBeenCalledWith('attendance.device.person');
 });
+it('승인 대기 화면에서 사용자가 다시 등록하면 그 기록만 지우고 이 휴대폰을 새로 등록한다', async () => {
+  let pointer: string | null = JSON.stringify({ device_id: 'pending-device', status: 'pending' });
+  mockGet.mockImplementation(async (key: string) => key === 'attendance.device.person' ? pointer : key === 'attendance.device.person.pending-device' ? 'secret' : null);
+  mockDelete.mockImplementation(async (key: string) => { if (key === 'attendance.device.person') pointer = null; });
+  mockIssue.mockResolvedValueOnce({ status: 'server_rejected', error: { code: 'ATTENDANCE_DEVICE_INACTIVE' } });
+  mockRegister.mockResolvedValue({ status: 'success', data: { device_id: 'fresh-device', secret: 'fresh-secret', status: 'active' } });
+  mockIssue.mockResolvedValue({ status: 'success', data: { nonce: 'n', expires_at: new Date(Date.now() + 60_000).toISOString() } });
+  const { result } = renderHook(() => useAttendanceQr('employee'));
+  await waitFor(() => expect(result.current.state).toBe('pending'));
+  expect(mockDelete).not.toHaveBeenCalled();
+  await act(async () => { await result.current.reRegister(); });
+  expect(mockDelete.mock.calls.map(c => c[0])).toEqual(['attendance.device.person', 'attendance.device.person.pending-device']);
+  expect(mockRegister).toHaveBeenCalledTimes(1);
+  expect(mockIssue).toHaveBeenLastCalledWith({ p_device_id: 'fresh-device' });
+});

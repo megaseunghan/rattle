@@ -12,7 +12,7 @@ type Credential = { device_id: string; secret: string; status: 'active' | 'pendi
 type QrState = 'loading' | 'ready' | 'unregistered' | 'replaced' | 'pending' | 'error' | 'denied' | 'unknown' | 'rate_limited';
 // One short-lived, memory-only QR across S43 remounts; never a credential/query cache.
 let recent: { scope: string; qr: string; expiresAt: number; retryAt: number } | null = null;
-let issuance: { scope: string; promise: ReturnType<typeof issueAttendanceQr> } | null = null;
+let issuance: { scope: string; deviceId: string; promise: ReturnType<typeof issueAttendanceQr> } | null = null;
 const RATE_LIMIT_WAIT_MS = 45_000; // Current server nonce lifetime; no retry-after field.
 /** No credentials in query caches, route params, logs, or AsyncStorage. */
 export function useAttendanceQr(employeeId?: string, focused = true) {
@@ -28,7 +28,13 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
   const [value, setValue] = useState({ scope, state: 'loading' as QrState, qr: '', expiresAt: 0, retryAt: 0 });
   const key = auth.user ? `attendance.device.${auth.user.id}` : '';
   const allowed = !!employeeId && !!auth.user && !!auth.store && auth.devPreviewMode === 'self';
-  const refresh = useCallback(async (register = false) => {
+  /** 이 기기 기록만 지운다. 가리키는 값을 먼저 지워, 중간에 실패해도 '비밀값 없는 기록'이 남아 등록이 막히지 않게 한다. */
+  const forgetDevice = useCallback(async (deviceId: string) => {
+    const pointer = await SecureStore.getItemAsync(key);
+    if (pointer && JSON.parse(pointer).device_id === deviceId) await SecureStore.deleteItemAsync(key);
+    await SecureStore.deleteItemAsync(`${key}.${deviceId}`);
+  }, [key]);
+  const refresh = useCallback(async (register = false, replacePending = false) => {
     if (!visibility.current || !allowed || !canWrite() || identity.current !== scope || busy.current) return;
     setNow(Date.now());
     if (recent?.scope === scope) {
@@ -46,6 +52,12 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
         const parsed = stored ? JSON.parse(stored) : null;
         if (parsed?.registration_unknown) { setValue({ scope, state: 'unknown', qr: '', expiresAt: 0, retryAt: 0 }); return; }
         credential.current = parsed as Credential | null;
+      }
+      if (replacePending && credential.current?.status === 'pending') {
+        // 사용자가 직접 누를 때만: 승인 대기로 남은 예전 등록을 버리고 이 휴대폰을 다시 등록한다(기기 바꾸기는 승인 없이 바로 씀, 2026-12-03).
+        await forgetDevice(credential.current.device_id);
+        if (!sameIdentity()) return;
+        credential.current = null;
       }
       if (!credential.current && register) {
         const result = await registerAttendanceDevice({ p_label: '내 휴대폰' });
@@ -74,7 +86,9 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
       if (!current()) return;
       if (!secret) { setValue({ scope, state: 'unregistered', qr: '', expiresAt: 0, retryAt: 0 }); return; }
       // Share only an in-flight issuance for this exact identity, including blur/refocus.
-      if (!issuance || issuance.scope !== scope) issuance = { scope, promise: issueAttendanceQr({ p_device_id: device.device_id }) };
+      if (!issuance || issuance.scope !== scope || issuance.deviceId !== device.device_id) {
+        issuance = { scope, deviceId: device.device_id, promise: issueAttendanceQr({ p_device_id: device.device_id }) };
+      }
       const flight = issuance;
       const result = await Promise.resolve(flight.promise).finally(() => { if (issuance === flight) issuance = null; });
       if (identity.current !== scope || !canWrite()) return;
@@ -92,9 +106,7 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
       if (result.status === 'server_rejected' && result.error.code === 'ATTENDANCE_DEVICE_INACTIVE' && device.status === 'active') {
         // 기기 바꾸기는 승인 없이 바로 쓰므로(2026-12-03) 쓰던 휴대폰은 풀린다. 이 기기 자격정보만 지우고 다시 등록을 안내한다.
         // 승인 대기('pending')로 저장된 등록은 지우지 않는다(SQL 적용 전 서버에서 지우고 다시 등록하는 일이 반복되지 않게).
-        await SecureStore.deleteItemAsync(`${key}.${device.device_id}`);
-        const pointer = await SecureStore.getItemAsync(key);
-        if (pointer && JSON.parse(pointer).device_id === device.device_id) await SecureStore.deleteItemAsync(key);
+        await forgetDevice(device.device_id);
         if (!sameIdentity()) return;
         credential.current = null; recent = null;
         if (current()) setValue({ scope, state: 'replaced', qr: '', expiresAt: 0, retryAt: 0 });
@@ -104,7 +116,7 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
       setValue({ scope, state: device.status === 'pending' ? 'pending' : 'error', qr: '', expiresAt: 0, retryAt: 0 });
     } catch { if (current()) setValue({ scope, state: 'error', qr: '', expiresAt: 0, retryAt: 0 }); }
     finally { if (sequence.current === version) busy.current = false; }
-  }, [allowed, scope, key, canWrite]);
+  }, [allowed, scope, key, canWrite, forgetDevice]);
   useEffect(() => {
     credential.current = null; busy.current = false;
     if (!allowed || recent?.scope !== scope) recent = null;
@@ -133,5 +145,5 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
     }, 1000);
     return () => clearInterval(timer);
   }, [visible, allowed, refresh, value.state, value.expiresAt, value.retryAt]);
-  return { ...(value.scope === scope && allowed && visible ? value : { state: 'denied' as QrState, qr: '', expiresAt: 0, retryAt: 0 }), retrySeconds: Math.max(0, Math.ceil((value.retryAt - now) / 1000)), refresh: () => refresh(), register: () => refresh(true) };
+  return { ...(value.scope === scope && allowed && visible ? value : { state: 'denied' as QrState, qr: '', expiresAt: 0, retryAt: 0 }), retrySeconds: Math.max(0, Math.ceil((value.retryAt - now) / 1000)), refresh: () => refresh(), register: () => refresh(true), reRegister: () => refresh(true, true) };
 }
