@@ -130,12 +130,12 @@ export function cardOfField(field: 'name' | 'pack' | 'current' | 'min' | 'price'
 }
 
 /** 카드 위치를 기억해 두었다가 첫 오류 카드로 올려 보인다. */
-export function useCardScroll(scrollRef: RefObject<ScrollView | null>) {
-  const positions = useRef(new Map<FormCardKey, number>());
-  const onCardLayout = useCallback((key: FormCardKey) => (event: LayoutChangeEvent) => {
+export function useCardScroll<K extends string = FormCardKey>(scrollRef: RefObject<ScrollView | null>) {
+  const positions = useRef(new Map<K, number>());
+  const onCardLayout = useCallback((key: K) => (event: LayoutChangeEvent) => {
     positions.current.set(key, event.nativeEvent.layout.y);
   }, []);
-  const scrollToCard = useCallback((key: FormCardKey) => {
+  const scrollToCard = useCallback((key: K) => {
     const y = positions.current.get(key);
     if (y !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, y - CARD_SCROLL_GAP), animated: true });
   }, [scrollRef]);

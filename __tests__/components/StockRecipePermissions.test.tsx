@@ -227,7 +227,7 @@ it('역할 표시가 관리 가능해도 미리보기의 레시피 수정은 서
   await renderAsync(<RecipeNew />);
   expect(screen.getByPlaceholderText('예) 아메리카노').props.value).toBe('라떼');
   fireEvent.changeText(screen.getByPlaceholderText('예) 아메리카노'),'수정한 이름');
-  await fireEventAsync.press(screen.getByText('저장'));
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(require('../../lib/services/recipes').updateRecipeFull).not.toHaveBeenCalled();
 });
 
@@ -259,7 +259,22 @@ it.each([['정규직', false], ['사장·점장', true]] as const)('%s 레시피
   expect(mockPriceHook).toHaveBeenCalledWith(true);
   expect(screen.getByText('예상 원가')).toBeTruthy();
   expect(screen.getByText('30원')).toBeTruthy();
-  expect(screen.getByText(/단가 3원/)).toBeTruthy();
+  expect(screen.getByText('1mL당 3원')).toBeTruthy();
+});
+it('S32 빈 칸으로 추가하면 창 대신 칸마다 아래에 알리고 저장하지 않는다', async () => {
+  mockManage = true; mockParams = {};
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  await renderAsync(<RecipeNew />);
+  expect(screen.getByText('레시피 추가')).toBeTruthy();
+  await fireEventAsync.press(screen.getByText('레시피 추가하기'));
+  for (const message of ['레시피 이름을 적어 주세요.', '판매가를 적어 주세요.', '재료를 하나 이상 넣어 주세요.']) expect(screen.getByText(message)).toBeTruthy();
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByLabelText('레시피 이름'), '가상 라떼');
+  fireEvent.changeText(screen.getByLabelText('판매가'), '5,000');
+  expect(screen.queryByText('레시피 이름을 적어 주세요.')).toBeNull();
+  expect(screen.queryByText('판매가를 적어 주세요.')).toBeNull();
+  alert.mockRestore();
 });
 it('재고 추가에서 단가 칸을 그대로 두면 0원이 아니라 모름(null)으로 저장한다', async () => {
   mockManage = true;
@@ -393,7 +408,7 @@ describe('레시피 재료 검색 칸(RQ-29, + 추가 시트 대신)', () => {
     fireEvent.press(screen.getByLabelText('가상 재료 새 재료로 추가'));
     fireEvent.press(screen.getByLabelText('새 재료 단위 g'));
     await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
-    expect(screen.getByText('등록')).toBeDisabled();
+    expect(screen.getByText('레시피 추가하기')).toBeDisabled();
     await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
     expect(mockCreate).toHaveBeenCalledTimes(1);
   });

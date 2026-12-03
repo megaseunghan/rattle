@@ -4,7 +4,7 @@ import { AppBar } from '../../lib/components/ui';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { getErrorMessage } from '../../lib/utils/error';
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -41,6 +41,11 @@ import { updateIngredient } from '../../lib/services/ingredients';
 import { Ingredient } from '../../types';
 import { recipeLineCost, recipeUnitOptionsFor } from '../../lib/utils/unit';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
+import { FieldError, PurchaseAppBar, PurchaseSaveBar, ui } from '../../lib/components/purchase/PurchaseUi';
+import { AmountField, FieldLabel, FormCard, useCardScroll } from '../../lib/components/stock/IngredientFormParts';
+
+type RecipeCardKey = 'basic' | 'items';
+type RecipeFormErrors = Partial<Record<'name' | 'price' | 'items', string>>;
 import { parsePriceOrNull } from '../../lib/utils/price';
 import { useKeyboardScroll } from '../../lib/hooks/useKeyboardScroll';
 import { useFocusNext } from '../../lib/hooks/useFocusNext';
@@ -102,6 +107,10 @@ function NewRecipeScreenForm() {
   const [category, setCategory] = useState('');
   const [showCustomCat, setShowCustomCat] = useState(false);
   const [sellingPrice, setSellingPrice] = useState('');
+  // 빈 칸 오류는 창 대신 칸 아래에 보이고, 첫 오류 카드로 올라간다(RQ-42 S32 시안).
+  const [errors, setErrors] = useState<RecipeFormErrors>({});
+  const { onCardLayout, scrollToCard } = useCardScroll<RecipeCardKey>(scrollRef);
+  const nameRef = useRef<TextInput>(null);
 
   const existingCategories = useMemo(() => {
     return Array.from(new Set(recipes.filter(r => r.category !== '기타').map(r => r.category))).sort();
@@ -163,7 +172,7 @@ function NewRecipeScreenForm() {
         || itemsKey(items) !== original.itemsKey
         || detailsDirty
       )
-    : (name.trim().length > 0 || sellingPrice.trim().length > 0 || items.length > 0 || detailsDirty);
+    : (name.trim().length > 0 || category.trim().length > 0 || sellingPrice.trim().length > 0 || items.length > 0 || detailsDirty);
   const bypassLeaveGuard = useConfirmLeave(isDirty, {
     message: isEdit ? '지금 나가면 수정한 레시피 내용이 저장되지 않아요.' : '지금 나가면 입력한 레시피 내용이 저장되지 않아요.',
   });
@@ -310,19 +319,19 @@ function NewRecipeScreenForm() {
 
   async function handleSubmit() {
     if (!store || (isEdit && originalStoreId !== store.id) || savingIngredient) return;
-    if (!name.trim()) {
-      Alert.alert('입력 오류', '레시피명을 입력해주세요.');
+    const sp = Number(sellingPrice.replace(/,/g, '').trim());
+    const nextErrors: RecipeFormErrors = {
+      ...(!name.trim() && { name: '레시피 이름을 적어 주세요.' }),
+      ...(!(Number.isFinite(sp) && sp > 0) && { price: '판매가를 적어 주세요.' }),
+      ...(items.length === 0 && { items: '재료를 하나 이상 넣어 주세요.' }),
+    };
+    setErrors(nextErrors);
+    if (nextErrors.name || nextErrors.price) {
+      scrollToCard('basic');
+      if (nextErrors.name) nameRef.current?.focus();
       return;
     }
-    const sp = parseFloat(sellingPrice);
-    if (!sp || sp <= 0) {
-      Alert.alert('입력 오류', '판매가를 입력해주세요.');
-      return;
-    }
-    if (items.length === 0) {
-      Alert.alert('입력 오류', '재료를 1개 이상 추가해주세요.');
-      return;
-    }
+    if (nextErrors.items) { scrollToCard('items'); return; }
 
     setSubmitting(true);
     try {
@@ -358,17 +367,13 @@ function NewRecipeScreenForm() {
 
   const addedIngredientIds = useMemo(() => new Set(items.map(row => row.ingredient.id)), [items]);
 
+  const screenTitle = isEdit ? '레시피 고치기' : '레시피 추가';
+
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.actionButton} accessibilityRole="button">
-            <Text style={styles.back}>취소</Text>
-          </TouchableOpacity>
-          <Text style={styles.title}>{isEdit ? '레시피 수정' : '새 레시피'}</Text>
-          <View style={styles.actionButton} accessible={false} />
-        </View>
-        <SkeletonGroup label="레시피 불러오는 중" style={styles.content}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <PurchaseAppBar title={screenTitle} storeName={store?.name} onBack={() => router.back()} />
+        <SkeletonGroup label="레시피 불러오는 중" style={ui.scroll}>
           {[0, 1, 2, 3].map(i => <View key={i}>
             <Skeleton width={i % 2 ? 56 : 72} height={12} radius={6} style={styles.skeletonLabel} />
             <Skeleton height={46} radius={12} />
@@ -378,36 +383,33 @@ function NewRecipeScreenForm() {
     );
   }
 
-  const sellingPriceNum = parseFloat(sellingPrice) || 0;
+  const sellingPriceNum = Number(sellingPrice.replace(/,/g, '')) || 0;
+  const costText = costKnown ? `${Math.round(cost).toLocaleString('ko-KR')}원` : items.length ? '단가 확인 필요' : '재료 미등록';
+  const marginText = costKnown && sellingPriceNum > 0 ? `${marginRate.toFixed(1)}%` : '확인 필요';
 
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.actionButton} accessibilityRole="button">
-          <Text style={styles.back}>취소</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>{isEdit ? '레시피 수정' : '새 레시피'}</Text>
-        <TouchableOpacity
-          style={[styles.submitBtn, (submitting || savingIngredient) && styles.submitBtnDisabled]}
-          onPress={handleSubmit}
-          disabled={submitting || savingIngredient}
-        >
-          <Text style={styles.submitText}>{submitting ? '저장 중...' : isEdit ? '저장' : '등록'}</Text>
-        </TouchableOpacity>
-      </View>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <PurchaseAppBar title={screenTitle} storeName={store?.name} onBack={() => router.back()} />
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <Text style={styles.label}>레시피명</Text>
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={ui.scroll}
+          keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+          <FormCard title="기본" onLayout={onCardLayout('basic')}>
+          <FieldLabel>이름</FieldLabel>
           <TextInput
-            style={styles.input}
+            ref={nameRef}
+            style={[styles.input, !!errors.name && styles.inputBad]}
             value={name}
-            onChangeText={setName}
+            onChangeText={text => { setName(text); if (errors.name) setErrors(prev => ({ ...prev, name: undefined })); }}
+            onFocus={event => focusInput(event.currentTarget)}
+            onBlur={blurInput}
+            accessibilityLabel="레시피 이름"
             placeholder="예) 아메리카노"
             placeholderTextColor={Colors.gray400}
           />
+          <FieldError message={errors.name} />
 
-          <Text style={styles.label}>카테고리</Text>
+          <FieldLabel>분류</FieldLabel>
           <View style={styles.categoryGrid}>
             {existingCategories.map(cat => (
               <TouchableOpacity
@@ -455,34 +457,13 @@ function NewRecipeScreenForm() {
             />
           )}
 
-          <Text style={styles.label}>판매가 (원)</Text>
-          <TextInput
-            style={styles.input}
-            value={sellingPrice}
-            onChangeText={setSellingPrice}
-            placeholder="0"
-            placeholderTextColor={Colors.gray400}
-            keyboardType="numeric"
-          />
+          <FieldLabel>판매가</FieldLabel>
+          <AmountField value={sellingPrice} suffix="원" accessibilityLabel="판매가" error={errors.price}
+            onChangeText={text => { setSellingPrice(text); if (errors.price) setErrors(prev => ({ ...prev, price: undefined })); }}
+            onFocus={event => focusInput(event.currentTarget)} onBlur={blurInput} />
+          </FormCard>
 
-          {canSeeCost && <View style={styles.costPreview}>
-            <View style={styles.costItem}>
-              <Text style={styles.costLabel}>예상 원가</Text>
-              <NumericText style={styles.costValue}>{costKnown ? `${Math.round(cost).toLocaleString('ko-KR')}원` : items.length ? '단가 확인 필요' : '재료 미등록'}</NumericText>
-            </View>
-            <View style={styles.costDivider} />
-            <View style={styles.costItem}>
-              <Text style={styles.costLabel}>마진율</Text>
-              <NumericText style={[styles.costValue, { color: marginColor }]}>
-                {costKnown && sellingPriceNum > 0 ? `${marginRate.toFixed(1)}%` : '확인 필요'}
-              </NumericText>
-            </View>
-          </View>}
-
-          <View style={styles.itemsHeader}>
-            <Text style={styles.label}>재료</Text>
-          </View>
-
+          <FormCard title="재료" meta="한 잔 만들 때" onLayout={onCardLayout('items')}>
           {items.map(item => (
               <View key={item.ingredient.id} style={styles.recipeItem}>
                 <View style={styles.recipeItemLeft}>
@@ -491,7 +472,7 @@ function NewRecipeScreenForm() {
                     {!pricesReady
                       ? (pricesFailed ? '단가를 못 불러왔어요' : '단가 불러오는 중')
                       : prices.get(item.ingredient.id) != null
-                      ? `단가 ${(prices.get(item.ingredient.id) ?? 0).toLocaleString('ko-KR')}원/${item.ingredient.unit}`
+                      ? `1${item.ingredient.unit}당 ${(prices.get(item.ingredient.id) ?? 0).toLocaleString('ko-KR')}원`
                       : '단가 미설정'}
                   </Text>}
                 </View>
@@ -534,12 +515,40 @@ function NewRecipeScreenForm() {
           {/* '+ 추가' 시트 대신 맨 아래 검색 칸(RQ-29). 키보드를 내리지 않고 재료를 이어 넣는다. */}
           <IngredientSearchField ingredients={ingredients} addedIds={addedIngredientIds} canSeeCost={canSeeCost}
             listState={ingredientListState} onRetryList={() => { void refetchIngredients(); }}
-            disabled={submitting} onPick={addIngredient} onCreate={handleCreateIngredient} onReveal={focusInput} onBlur={blurInput} />
+            disabled={submitting} onPick={item => { if (errors.items) setErrors(prev => ({ ...prev, items: undefined })); addIngredient(item); }}
+            onCreate={handleCreateIngredient} onReveal={focusInput} onBlur={blurInput} />
+          <FieldError message={errors.items} />
+
+          {/* 원가·마진율은 재료 카드 맨 아래 회색 상자(레시피 시트와 같은 모양). 파트타이머는 이 화면이 열리지 않는다. */}
+          {canSeeCost && <View style={styles.costPreview} accessible
+            accessibilityLabel={`판매가 ${sellingPriceNum.toLocaleString('ko-KR')}원, 예상 원가 ${costText}, 마진율 ${marginText}`}>
+            <Text style={styles.costCaption}>파트타이머에게는 안 보여요</Text>
+            <View style={styles.costGrid}>
+              <View style={styles.costItem}>
+                <Text style={styles.costLabel}>판매가</Text>
+                <NumericText style={styles.costValue}>{sellingPriceNum > 0 ? `${sellingPriceNum.toLocaleString('ko-KR')}원` : '-'}</NumericText>
+              </View>
+              <View style={styles.costItem}>
+                <Text style={styles.costLabel}>예상 원가</Text>
+                <NumericText style={styles.costValue}>{costText}</NumericText>
+              </View>
+              <View style={styles.costItem}>
+                <Text style={styles.costLabel}>마진율</Text>
+                <NumericText style={[styles.costValue, { color: marginColor }]}>{marginText}</NumericText>
+              </View>
+            </View>
+          </View>}
+          </FormCard>
+
+          <FormCard title="사진·만드는 법">
 
           <RecipeDetailsFields value={details} onChange={setDetails} disabled={submitting}
             savedPhotoPath={savedDetails.photoPath} savedPhotoUrl={savedDetails.photoPath ? savedPhoto.urls[savedDetails.photoPath] : undefined}
             savedPhotoFailed={savedPhoto.failed || savedPhoto.settled} onStepFocus={scrollToLastStep} />
+          </FormCard>
         </ScrollView>
+        <PurchaseSaveBar label={submitting ? '저장하는 중…' : isEdit ? '저장하기' : '레시피 추가하기'}
+          accessibilityLabel={isEdit ? '저장하기' : '레시피 추가하기'} disabled={submitting || savingIngredient} onPress={handleSubmit} />
       </KeyboardAvoidingView>
 
 
@@ -595,27 +604,6 @@ function NewRecipeScreenForm() {
 const styles = StyleSheet.create({
   actionButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   container: { flex: 1, backgroundColor: Colors.homeCanvas},
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    backgroundColor: Colors.homeCanvas,
-    borderBottomWidth: 0,
-    borderBottomColor: Colors.homeBorder,
-  },
-  back: { fontSize: 15, color: Colors.primary, fontWeight: '600' },
-  title: { fontSize: 22, fontWeight: '700', color: Colors.black, flexShrink: 1 },
-  submitBtn: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: 16,
-    paddingVertical: 7,
-    borderRadius: 14, minHeight: 44, justifyContent: 'center' },
-  submitBtnDisabled: { opacity: 0.5 },
-  submitText: { color: Colors.white, fontSize: 14, fontWeight: '700' },
-  content: { padding: 20, paddingBottom: 40 },
-  label: { fontSize: 14, fontWeight: '600', color: Colors.gray700, marginBottom: 6, marginTop: 16 },
   input: {
     backgroundColor: Colors.white,
     borderRadius: 12,
@@ -659,36 +647,14 @@ const styles = StyleSheet.create({
     borderColor: Colors.primary + '80',
     backgroundColor: Colors.tinted,
   },
-  costPreview: {
-    flexDirection: 'row',
-    backgroundColor: Colors.white,
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: Colors.homeBorder,
-    marginTop: 12,
-    overflow: 'hidden',
-  },
-  costItem: { flex: 1, padding: 14, alignItems: 'center' },
-  costDivider: { width: 1, backgroundColor: Colors.gray200 },
-  costLabel: { fontSize: 13, color: Colors.gray500, marginBottom: 4 },
-  costValue: { fontSize: 16, fontWeight: '700', color: Colors.black },
-  itemsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 16,
-  },
-  recipeItem: {
-    flexDirection: 'column',
-    alignItems: 'stretch',
-    gap: 12,
-    backgroundColor: Colors.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: Colors.homeBorder,
-    padding: 12,
-    marginTop: 8,
-  },
+  costPreview: { marginTop: 12, marginBottom: 4, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: Colors.gray50 },
+  costCaption: { fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.gray400, marginBottom: 6 },
+  costGrid: { flexDirection: 'row', gap: 8 },
+  costItem: { flex: 1, minWidth: 0 },
+  costLabel: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.gray500, marginBottom: 2 },
+  costValue: { fontSize: 15, fontWeight: '700', color: Colors.black },
+  inputBad: { borderColor: Colors.negative },
+  recipeItem: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Colors.homeBorder },
   recipeItemLeft: { minWidth: 0 },
   recipeItemName: { fontSize: 15, fontWeight: '600', color: Colors.black, marginBottom: 2 },
   recipeItemPrice: { fontSize: 13, color: Colors.gray500},
