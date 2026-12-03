@@ -124,6 +124,14 @@ export function uncalculatedRows(rows: CloseRow[], expectedOf: (row: CloseRow) =
   });
 }
 
+/**
+ * 홈 '급여를 마감할 날이에요' 알림을 숨길지: 그 달 명세가 있고, 보는 사람이 정산할 명세가 모두 정산됐으면 숨긴다.
+ * 점장은 본인 명세를 사장이 정산하므로 빼고 판정한다(권한 표 2026-12-03 · 질문함 #22). 사장은 매장 전체 기준(skipEmployeeId=null).
+ */
+export function closeDayDone(payrolls: Pick<Payroll, 'employee_id' | 'is_settled'>[], skipEmployeeId: string | null): boolean {
+  return payrolls.length > 0 && payrolls.filter(p => !skipEmployeeId || p.employee_id !== skipEmployeeId).every(p => p.is_settled);
+}
+
 /** 정산 요청한 명세 중 다시 불러온 뒤에도 정산 전인 사람(= 바꾸지 못한 사람). */
 export function failedToSettle(requestedIds: string[], rows: CloseRow[]): CloseRow[] {
   const requested = new Set(requestedIds);

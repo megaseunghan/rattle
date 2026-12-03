@@ -30,6 +30,8 @@ import { useStoreFill, useStoreFillRole } from '../components/store-fill/useStor
 import { queryClient, queryKeys, useQueryScope } from '../query';
 import { STALE_TIME } from '../query/staleTimes';
 import { getPayrollByMonth } from '../services/payroll';
+import { closeDayDone } from '../payroll/close';
+import { useAuth } from '../contexts/AuthContext';
 import { STORE_LAST_DAY } from '../../types';
 
 export interface StoreFillPrompt {
@@ -81,6 +83,7 @@ async function wasShownToday(storeId: string, today: string): Promise<boolean> {
 
 export function useStoreFillPrompt(storeId: string | null, opts: { active: boolean }): StoreFillPrompt {
   const { isManager, canEdit } = useStoreFillRole(storeId);
+  const { access } = useAuth();
   // 홈 탭이 보이지 않을 때는 조회를 시작하지 않는다(받아 둔 값은 캐시에 남는다).
   const { query } = useStoreFill(storeId, isManager && opts.active);
   const values = isManager ? query.data ?? null : null;
@@ -129,7 +132,8 @@ export function useStoreFillPrompt(storeId: string | null, opts: { active: boole
     enabled: isManager && opts.active && !!storeId && !!closeMonth,
     staleTime: STALE_TIME.moneyDetail,
   }, queryClient);
-  const allSettled = !!closePayrolls.data && closePayrolls.data.length > 0 && closePayrolls.data.every(p => p.is_settled);
+  // 점장은 사장이 처리할 본인 명세를 빼고 판정한다(권한 표 2026-12-03 · 질문함 #22). 사장은 매장 전체 기준.
+  const allSettled = !!closePayrolls.data && closeDayDone(closePayrolls.data, canEdit ? null : access?.employee_id ?? null);
   const closeDayAlert = useMemo(() => {
     if (!values || !closeMonth || allSettled) return null;
     const [year, month] = closeMonth.split('-').map(Number);

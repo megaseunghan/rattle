@@ -1,4 +1,4 @@
-import { currentStep, uncalculatedRows, dailyLaborSummary, deductionsOf, editedKeys, failedToSettle, netTotal, periodLabel, splitCloseRows, stepProgress,
+import { closeDayDone, currentStep, uncalculatedRows, dailyLaborSummary, deductionsOf, editedKeys, failedToSettle, netTotal, periodLabel, splitCloseRows, stepProgress,
   visibleDeductionKeys, type CloseRow } from '../../lib/payroll/close';
 import type { Employee, Payroll } from '../../types';
 
@@ -103,4 +103,12 @@ describe('uncalculatedRows', () => {
     expect(uncalculatedRows([zero('b')], () => null).map(r => r.reason)).toEqual(['unknown']);
     expect(uncalculatedRows([zero('a', { weekly_minutes: null }, { gross: 0 })], () => null)).toEqual([]);
   });
+});
+
+it('마감일 알림 숨김: 점장은 본인 명세를 빼고, 사장은 매장 전체로 판정한다', () => {
+  const rows = [{ employee_id: 'a', is_settled: true }, { employee_id: 'mgr', is_settled: false }];
+  expect(closeDayDone(rows, 'mgr')).toBe(true);
+  expect(closeDayDone(rows, null)).toBe(false);
+  expect(closeDayDone([{ employee_id: 'mgr', is_settled: false }], 'mgr')).toBe(true);
+  expect(closeDayDone([], 'mgr')).toBe(false);
 });

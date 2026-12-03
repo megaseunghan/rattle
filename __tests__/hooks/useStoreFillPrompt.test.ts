@@ -16,7 +16,7 @@ const FULL = {
   social_insurance_enrolled: false,
 };
 
-let mockAuth: { user: { id: string }; store: { id: string; owner_id: string }; currentRole: 'admin' | 'member' };
+let mockAuth: { user: { id: string }; store: { id: string; owner_id: string }; currentRole: 'admin' | 'member'; access?: { is_owner: boolean; employee_id: string | null } };
 let mockFill: Record<string, unknown> = EMPTY;
 const mockGetItem = jest.fn();
 const mockSetItem = jest.fn();
@@ -142,6 +142,25 @@ describe('급여 마감일 홈 알림(S22)', () => {
     const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
     await waitFor(() => expect(mockGetPayrollByMonth).toHaveBeenCalled());
     await waitFor(() => expect(result.current.closeDayAlert).toBeNull());
+  });
+
+  test('점장은 본인 명세를 빼고 판정해, 나머지를 모두 정산했으면 알림을 숨긴다', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockAuth = { user: { id: 'mgr-user' }, store: { id: 'store', owner_id: 'owner' }, currentRole: 'admin', access: { is_owner: false, employee_id: 'mgr' } };
+    mockGetPayrollByMonth.mockResolvedValue([{ id: 'p1', employee_id: 'a', is_settled: true }, { id: 'p2', employee_id: 'mgr', is_settled: false }]);
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(mockGetPayrollByMonth).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.closeDayAlert).toBeNull());
+  });
+
+  test('사장은 점장 명세가 정산 전이면 알림을 남긴다(매장 전체 기준)', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockAuth = { ...mockAuth, access: { is_owner: true, employee_id: null } };
+    mockGetPayrollByMonth.mockResolvedValue([{ id: 'p1', employee_id: 'a', is_settled: true }, { id: 'p2', employee_id: 'mgr', is_settled: false }]);
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.closeDayAlert?.yearMonth).toBe('2026-11'));
   });
 
   test('명세를 못 읽어도 알림은 남긴다(정산 여부를 모르면 숨기지 않는다)', async () => {
