@@ -13,5 +13,7 @@ export function useStorePermissions() {
     canManageRecipes: regularWork && !preview,
     canManageStock: regularWork && !preview,
     canAdjustStock: ready && !preview,
+    // 재료 단가·레시피 원가 보기: 사장·점장·정규직(파트타이머만 숨김, 권한 표 2026-12-03). 서버 get_* 함수와 같은 기준.
+    canSeeCost: regularWork,
   };
 }

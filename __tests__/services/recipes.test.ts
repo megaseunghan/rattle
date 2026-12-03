@@ -24,7 +24,10 @@ describe('recipes 서비스', () => {
       const builder = {
         select: jest.fn().mockReturnThis(),
         eq: jest.fn().mockReturnThis(),
-        order: jest.fn().mockResolvedValue({ data: mockData, error: null }),
+        // 이름순 다음 id순(쪽 경계 안정): 두 번째 order가 결과를 돌려준다
+        order: jest.fn()
+          .mockImplementationOnce(function (this: unknown) { return this; })
+          .mockResolvedValueOnce({ data: mockData, error: null }),
       };
       const costBuilder = {
         select: jest.fn().mockReturnThis(),
@@ -34,7 +37,9 @@ describe('recipes 서비스', () => {
 
       const result = await getRecipes('store-1');
 
-      expect(result).toEqual(mockData);
+      // 원가는 사장·점장 전용 함수로만 받으므로 기본(원가 없음) 조회는 '모름'
+      expect(result).toEqual(mockData.map(row => ({ ...row, cost: null, margin_rate: null })));
+      expect(builder.order).toHaveBeenNthCalledWith(2, 'id', { ascending: true });
     });
   });
 
