@@ -32,7 +32,7 @@ export default function VisibilitySettingsScreen() {
         <Skeleton width={48} height={48} radius={14} /><View style={{ flex: 1 }}><Skeleton width="44%" height={14} /></View><Skeleton width={72} height={26} radius={Radius.sm} />
       </View>)}</View>
       <Skeleton width="70%" height={12} radius={6} />
-    </SkeletonGroup> : state.error ? <ErrorMessage message={state.error} onRetry={() => { void state.refetch(true); }} /> : <ScrollView contentContainerStyle={s.content}>
+    </SkeletonGroup> : state.error ? <ErrorMessage message={state.error} onRetry={() => { void state.refetch(true); }} /> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       <Text style={s.heading}>자료를 누구에게 보여줄까요?</Text>
       <View style={s.settingsList}>{fields.map(([key, label]) => <GlassCard key={key} contentStyle={s.cardContent}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: expanded === key, disabled: locked }} disabled={locked} onPress={() => setExpanded(expanded === key ? null : key)} style={s.row}>

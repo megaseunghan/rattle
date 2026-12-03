@@ -28,7 +28,7 @@ export function DayStrip({ yearMonth, today, selected, usedDates, onSelect }: Da
     // 처음 열 때(달이 바뀔 때)만 맞춘다. 고를 때마다 움직이면 손가락 아래 날짜가 바뀐다.
   }, [yearMonth]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <ScrollView ref={scroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
+    <ScrollView keyboardShouldPersistTaps="handled" ref={scroll} horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
       {dates.map(date => {
         const used = usedDates.has(date);
         const disabled = used || date > today;

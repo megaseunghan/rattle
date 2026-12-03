@@ -1,6 +1,6 @@
 /* design-system: DESIGN.md — 매입 등록·상세 확정 시안(purchase-new-v4, purchase-edit-v2) 공용 조각 */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, Keyboard, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Animated, Keyboard, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
@@ -8,54 +8,12 @@ import { AppIcon } from '../../icons/AppIcon';
 
 export const won = (value: number): string => Math.round(value).toLocaleString('ko-KR');
 
-/** 입력칸 아래와 보이는 영역 끝(하단 바 위) 사이에 남길 여유 */
-const KEYBOARD_SCROLL_GAP = 16;
-/** 키보드가 올라오며 화면이 줄어드는 애니메이션이 끝날 때까지 기다리는 시간 */
-const KEYBOARD_SETTLE_MS = 300;
 /** 하단 바가 없을 때 알림을 화면 아래(홈 인디케이터 위)에서 띄우는 높이 */
 const TOAST_GAP = 12;
 const TOAST_BOTTOM_NO_BAR = 48;
 
-type Measurable = { measureInWindow: (callback: (x: number, y: number, width: number, height: number) => void) => void };
-const isMeasurable = (value: unknown): value is Measurable => !!value && typeof (value as Measurable).measureInWindow === 'function';
-
-/**
- * 누른 입력칸이 키보드·하단 바에 가리면 가린 만큼만 스크롤해 올린다.
- * 키보드가 다 올라와 화면이 줄어든 뒤, 입력칸과 보이는 영역의 실제 위치를 재서 맞춘다.
- * 입력칸 onFocus에서 event.currentTarget을 넘긴다.
- */
-export function useKeyboardScroll() {
-  const scrollRef = useRef<ScrollView>(null);
-  const offset = useRef(0);
-  const focused = useRef<Measurable | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const reveal = useCallback((input: Measurable) => {
-    const scroll = scrollRef.current?.getNativeScrollRef();
-    if (!scroll) return;
-    scroll.measureInWindow((_sx: number, top: number, _sw: number, height: number) => {
-      input.measureInWindow((_x, y, _w, h) => {
-        const overflow = y + h + KEYBOARD_SCROLL_GAP - (top + height);
-        if (overflow > 0) scrollRef.current?.scrollTo({ y: offset.current + overflow, animated: true });
-      });
-    });
-  }, []);
-  const revealLater = useCallback((input: Measurable) => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => reveal(input), KEYBOARD_SETTLE_MS);
-  }, [reveal]);
-  useEffect(() => {
-    const sub = Keyboard.addListener('keyboardDidShow', () => { if (focused.current) revealLater(focused.current); });
-    return () => { sub.remove(); if (timer.current) clearTimeout(timer.current); };
-  }, [revealLater]);
-  const focusInput = useCallback((target: unknown) => {
-    if (!isMeasurable(target)) return;
-    focused.current = target;
-    // 키보드가 이미 떠 있으면 이것으로 맞추고, 새로 올라오면 keyboardDidShow에서 다시 맞춘다.
-    revealLater(target);
-  }, [revealLater]);
-  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => { offset.current = event.nativeEvent.contentOffset.y; }, []);
-  return { scrollRef, focusInput, onScroll };
-}
+/** 매입 화면들이 쓰던 import 경로를 지킨다. 훅 본체는 lib/hooks/useKeyboardScroll.ts. */
+export { useKeyboardScroll } from '../../hooks/useKeyboardScroll';
 
 /** 하단 바 높이를 재서 알림이 바를 가리지 않는 위치를 돌려준다. */
 export function useBarToast() {

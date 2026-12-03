@@ -1,6 +1,7 @@
 /** 매입 등록 폼 상태 ↔ 임시 저장(기기 안) 변환과 목록 요약. 화면과 상관없는 순수 함수만 둔다. */
 import type { ReceiptDraftRow } from '../components/PurchaseReceiptRows';
 import type { PurchaseTempDraft, PurchaseTempDraftRow } from '../types/purchaseTempDrafts';
+import { isBlankReceiptRow } from './purchaseDraft';
 
 type EntryMode = PurchaseTempDraft['mode'];
 type RowFields = Pick<ReceiptDraftRow, 'name' | 'inputName' | 'amount'>;
@@ -8,9 +9,9 @@ type RowFields = Pick<ReceiptDraftRow, 'name' | 'inputName' | 'amount'>;
 const DIGITS = /^\d+$/;
 const amountOf = (text: string | undefined): number => (text && DIGITS.test(text) ? Number(text) : 0);
 
-/** 뺀 줄은 남기지 않는다. 재고 품목은 ID·이름·단위만 남긴다. */
+/** 뺀 줄과 아무것도 안 적은 빈 줄은 남기지 않는다. 재고 품목은 ID·이름·단위만 남긴다. */
 export function toTempDraftRows(rows: readonly ReceiptDraftRow[]): PurchaseTempDraftRow[] {
-  return rows.filter(row => !row.removed).map(row => ({
+  return rows.filter(row => !row.removed && !isBlankReceiptRow(row)).map(row => ({
     name: row.name, amount: row.amount, quantity: row.quantity,
     ...(row.inputName !== undefined ? { inputName: row.inputName } : {}),
     ...(row.category !== undefined ? { category: row.category } : {}),
@@ -19,10 +20,9 @@ export function toTempDraftRows(rows: readonly ReceiptDraftRow[]): PurchaseTempD
   }));
 }
 
-/** 되살릴 때 줄마다 새 ID를 준다. 줄이 없으면 빈 줄 하나를 둔다. */
+/** 되살릴 때 줄마다 새 ID를 준다. 맨 아래 빈 줄은 화면이 따로 붙이므로 빈 줄은 되살리지 않는다(예전 임시 저장에 남은 빈 줄 포함). */
 export function fromTempDraftRows(rows: readonly PurchaseTempDraftRow[], idPrefix: string): ReceiptDraftRow[] {
-  if (!rows.length) return [{ id: `${idPrefix}-0`, name: '', amount: '', quantity: '' }];
-  return rows.map((row, index) => ({ ...row, id: `${idPrefix}-${index}` }));
+  return rows.map((row, index) => ({ ...row, id: `${idPrefix}-${index}` })).filter(row => !isBlankReceiptRow(row));
 }
 
 /** 합계 카드·임시 저장 목록의 개수: 품목별은 이름이나 금액을 적은 줄, 금액별은 금액을 적은 카테고리. */

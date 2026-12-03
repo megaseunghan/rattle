@@ -74,7 +74,7 @@ export function BulkCategoryModal({ visible, items, categories, onConfirm, onClo
           </TouchableOpacity>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
           <Text style={styles.sectionLabel}>적용할 카테고리</Text>
           <View style={styles.categoryGrid}>
             {categories.map(cat => (

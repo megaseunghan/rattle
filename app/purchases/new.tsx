@@ -39,7 +39,7 @@ import { BlueNotice, CardHeader, FieldError, InlineToast, PurchaseCard, Purchase
 import { StoreAppBar } from '../../lib/components/StoreAppBar';
 import { LedgerNote } from '../../lib/components/ledger/LedgerNote';
 import { SkeletonRows } from '../../lib/components/skeleton';
-import { validatePurchaseDraft, type DraftErrors } from '../../lib/utils/purchaseDraft';
+import { isBlankReceiptRow, validatePurchaseDraft, type DraftErrors } from '../../lib/utils/purchaseDraft';
 import { entryCount, fromTempDraftRows, toTempDraftRows } from '../../lib/utils/purchaseTempDraft';
 import { defaultRepeatDay, purchaseRecurringStartMonth } from '../../lib/utils/purchaseRecurring';
 
@@ -124,11 +124,18 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   const type = purchaseTypes.types.includes('수기') ? '수기'
     : purchaseTypes.types.includes(chosenType) ? chosenType : purchaseTypes.types.length === 1 ? purchaseTypes.types[0] : '';
 
-  const [manual, setManual] = useState<ReceiptDraftRow[]>(() => draft ? fromTempDraftRows(draft.rows, 'draft') : [{ id: 'initial', name: '', amount: '', quantity: '' }]);
+  // 품목 줄. 맨 아래 빈 줄(blankRow)은 상태에 두지 않고 화면에서 붙인다. 거기 적기 시작하면 상태로 옮기고 새 빈 줄이 붙는다.
+  const [manual, setManual] = useState<ReceiptDraftRow[]>(() => draft ? fromTempDraftRows(draft.rows, 'draft') : []);
   const [edits, setEdits] = useState<Record<string, Partial<ReceiptDraftRow>>>({});
   const counter = useRef(0);
   const merged = useMemo(() => manual.map(row => ({ ...row, ...edits[row.id] })), [manual, edits]);
   const rows = useMemo(() => merged.filter(row => !row.removed), [merged]);
+  // 저장·검증·중복 확인은 적은 줄만 본다.
+  const filledRows = useMemo(() => rows.filter(row => !isBlankReceiptRow(row)), [rows]);
+  // 맨 아래 줄이 이미 비어 있으면(적었다가 지운 줄) 그 줄이 빈 줄 노릇을 한다.
+  const blankId = 'manual-' + (counter.current + 1);
+  const lastRow = rows[rows.length - 1];
+  const displayRows = lastRow && isBlankReceiptRow(lastRow) ? rows : [...rows, { id: blankId, name: '', amount: '', quantity: '' }];
   const amountRows = purchaseCategories.categories.map(name => ({ category: name, value: amounts[name] ?? '' }));
   const total = mode === 'amounts' ? amountRows.reduce((sum, row) => sum + (Number(row.value) || 0), 0)
     : rows.reduce((sum, row) => sum + (/^\d+$/.test(row.amount) ? Number(row.amount) : 0), 0);
@@ -138,6 +145,13 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   const clearErrors = () => setErrors(previous => previous.supplier || previous.form || Object.keys(previous.rows).length ? { rows: {} } : previous);
   function changeRow(id: string, patch: Partial<ReceiptDraftRow>) {
     clearErrors();
+    // 맨 아래 빈 줄의 ID는 늘 'manual-(counter+1)'이다. 렌더 때 값이 아니라 지금 값으로 비교해, 늦게 불린 콜백도 같은 줄로 본다.
+    if (id === 'manual-' + (counter.current + 1)) {
+      // 맨 아래 빈 줄에 적기 시작했다. 같은 ID로 상태에 넣어 입력칸이 그대로 이어지고, 다음 빈 줄은 새 ID로 붙는다.
+      counter.current += 1;
+      setManual(previous => [...previous, { id, name: '', amount: '', quantity: '', ...patch }]);
+      return;
+    }
     setEdits(previous => ({ ...previous, [id]: { ...previous[id], ...patch } }));
   }
   // 이어서 적은 재고 품목이 그사이 지워졌으면 연결을 풀고 이름만 남긴다. 재고 목록은 나눠 받으므로 ID로 따로 묻는다.
@@ -159,7 +173,11 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   const [undo, setUndo] = useState<{ id: string; message: string } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (undoTimer.current) clearTimeout(undoTimer.current); }, []);
-  function removeRow(row: ReceiptDraftRow) {
+  // 밀기 제스처 콜백은 그 줄이 처음 그려질 때 값을 들고 있을 수 있다. 알림 이름은 지금 줄 내용으로 정한다.
+  const mergedRef = useRef(merged);
+  mergedRef.current = merged;
+  function removeRow(stale: ReceiptDraftRow) {
+    const row = mergedRef.current.find(item => item.id === stale.id) ?? stale;
     const name = (row.ingredient?.name ?? row.inputName ?? row.name).trim();
     changeRow(row.id, { removed: true });
     setUndo({ id: row.id, message: name ? `'${name}' 품목을 뺐어요` : '빈 품목을 뺐어요' });
@@ -171,9 +189,6 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
     if (undoTimer.current) clearTimeout(undoTimer.current);
     changeRow(undo.id, { removed: false });
     setUndo(null);
-  }
-  function appendItem() {
-    setManual(previous => [...previous, { id: 'manual-' + ++counter.current, name: '', quantity: '', amount: '' }]);
   }
 
   // 증빙: 저장 전에는 기기 캐시에만 둔다. 이 화면이 캐시 수명을 소유한다. 임시 저장에는 넣지 않는다.
@@ -314,7 +329,7 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
   async function handleSubmit() {
     if (formLocked || writeLock.current || pickingEvidence || !store || !canWrite()) return;
     const checked = validatePurchaseDraft({
-      supplier, mode, rows, amountRows, total, type, category,
+      supplier, mode, rows: filledRows, amountRows, total, type, category,
       categories: purchaseCategories.categories,
       taxonomyReady: !purchaseCategories.loading && !purchaseTypes.loading && !purchaseTypes.error && !purchaseCategories.error,
     });
@@ -436,11 +451,10 @@ function NewPurchaseContent({ draft, temp, typing }: { draft: PurchaseTempDraft 
               ? amountRows.map(row => <AmountLine key={row.category} label={row.category} value={row.value} onFocus={focusInput}
                 onChange={value => { clearErrors(); setAmounts(previous => ({ ...previous, [row.category]: value })); }} />)
               : <>
-                <PurchaseReceiptRows categories={purchaseCategories.categories} defaultCategory={category} rows={rows} change={changeRow} remove={removeRow} errors={errors.rows}
+                <PurchaseReceiptRows categories={purchaseCategories.categories} defaultCategory={category} rows={displayRows} change={changeRow} remove={removeRow} errors={errors.rows}
                   inventory={inventory.data} complete={!inventory.loading && !inventory.hasMore && !inventory.error} storeId={store?.id ?? ''}
-                  used={(id, rowId) => rows.some(row => row.id !== rowId && row.ingredient?.id === id)} focus={focusInput}
+                  used={(id, rowId) => filledRows.some(row => row.id !== rowId && row.ingredient?.id === id)} focus={focusInput}
                   create={(row, name) => setLinkRow({ id: row.id, name, unit: row.unit })} />
-                <TouchableOpacity accessibilityRole="button" style={styles.addItem} onPress={appendItem}><Text style={styles.addItemText}>+ 품목 추가</Text></TouchableOpacity>
               </>)}
             <FieldError message={errors.form} />
           </PurchaseCard>
@@ -480,6 +494,4 @@ const styles = StyleSheet.create({
   typeChipOn: { borderColor: Colors.primary, backgroundColor: Colors.tinted },
   typeText: { fontFamily: Fonts.wantedSemiBold, fontSize: 14, color: Colors.gray600 },
   typeTextOn: { color: Colors.action },
-  addItem: { minHeight: 52, marginTop: 6, borderTopWidth: 1, borderTopColor: Colors.hairline, alignItems: 'center', justifyContent: 'center' },
-  addItemText: { fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.action },
 });

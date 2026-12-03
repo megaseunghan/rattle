@@ -135,7 +135,7 @@ export function ProfitLossScreen() {
   const noRevenue = data && !data.hasRevenueRecords && view === 'month' && (metric === 'profit' || metric === 'revenue');
 
   return <View style={styles.root}>
-    <ScrollView stickyHeaderIndices={[0]} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+    <ScrollView keyboardShouldPersistTaps="handled" stickyHeaderIndices={[0]} contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={false} onRefresh={() => { void refresh(); }} />}>
       <View style={styles.tabsWrap}>
         <View style={styles.tabs} accessibilityRole="tablist" accessibilityLabel="항목">

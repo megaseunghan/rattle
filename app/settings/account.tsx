@@ -53,7 +53,7 @@ export default function AccountScreen() {
         <View style={{ width: 44 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
         <View style={styles.accountRow}>
           <Text style={styles.accountLabel}>로그인 계정</Text>
           <Text style={styles.accountValue} numberOfLines={1}>{user?.email}</Text>

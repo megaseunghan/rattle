@@ -125,7 +125,7 @@ export default function SalesSettingsScreen() {
       <GlassBackdrop />
       <AppBar transparent title="일 정산 시간" onBack={() => { if (!savingLock.current) router.back(); }} />
       {!isAdmin ? <Text style={styles.permission}>일 정산 시간은 관리자만 수정할 수 있어요.</Text> :
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View>
           <Text style={styles.rangeLabel}>하루 집계 범위</Text>
           <Text style={styles.rangeValue} accessibilityLiveRegion="polite">{label} → 다음 날 {label}</Text>

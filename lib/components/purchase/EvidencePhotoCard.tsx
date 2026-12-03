@@ -67,7 +67,7 @@ export function EvidencePhotoCard({ count, disabled, onAdd, children, footer }: 
       {!full && <AppIcon name="add" size={20} color={Colors.action} />}
       <Text style={styles.addText}>{full ? fullLabel : '사진 추가'}</Text>
     </TouchableOpacity>
-    {count > 0 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{children}</ScrollView>}
+    {count > 0 && <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>{children}</ScrollView>}
     {full && <Text style={styles.note}>바꾸려면 사진을 먼저 빼 주세요.</Text>}
     {footer}
   </PurchaseCard>;

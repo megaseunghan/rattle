@@ -340,7 +340,7 @@ function EvidencePanelContent({ target, disabled = false, initiallyExpanded = fa
       {!!pickerError && <Text accessibilityRole="alert" style={styles.error}>{pickerError}</Text>}
       {!!error && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
       {!loading && !!error && <TouchableOpacity style={styles.button} accessibilityRole="button" onPress={refresh}><Text style={styles.link}>다시 불러오기</Text></TouchableOpacity>}
-      <FlatList horizontal data={files.filter(file => !jobIds.has(file.id))} initialNumToRender={3} maxToRenderPerBatch={3} windowSize={3} keyExtractor={item => item.id} style={styles.list}
+      <FlatList keyboardShouldPersistTaps="handled" horizontal data={files.filter(file => !jobIds.has(file.id))} initialNumToRender={3} maxToRenderPerBatch={3} windowSize={3} keyExtractor={item => item.id} style={styles.list}
         renderItem={({ item }) => <View style={styles.file}>
           {item.status === 'ready' ? <EvidenceThumbnail file={item} account={account} onOpen={open} /> : <TouchableOpacity disabled={!canWrite || busy || disabled || (item.created_by !== account || item.status !== 'pending')} style={styles.button} accessibilityRole="button" onPress={() => setReselectId(reselectId === item.id ? null : item.id)}><Text style={styles.link}>{item.status !== 'pending' ? '정리 미완료 · 다시 삭제해주세요' : item.created_by === account ? '업로드 미완료 · 파일 다시 선택' : '업로드 미완료'}</Text></TouchableOpacity>}
           {reselectId === item.id && canWrite && item.created_by === account && item.status === 'pending' &&

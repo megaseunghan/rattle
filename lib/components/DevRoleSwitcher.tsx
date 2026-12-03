@@ -55,7 +55,7 @@ export function DevRoleSwitcher() {
             candidates.length === 0 ? (
               <Text style={styles.empty}>{devPreviewMode === 'part_time' ? '등록된 파트타이머가 없어요' : '등록된 직원이 없어요'}</Text>
             ) : (
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
                 {candidates.map(e => (
                   <TouchableOpacity
                     key={e.id}

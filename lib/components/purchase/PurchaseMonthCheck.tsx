@@ -25,7 +25,7 @@ export function PurchaseMonthCheck({ visible, monthLabel, purchases, loading, er
           <Text style={styles.empty}>매입 내역을 불러오지 못했어요.</Text>
           <TouchableOpacity accessibilityRole="button" style={styles.retry} onPress={onRetry}><Text style={styles.retryText}>다시 불러오기</Text></TouchableOpacity>
         </View>
-        : <FlatList data={purchases} keyExtractor={item => item.id} contentContainerStyle={styles.list}
+        : <FlatList keyboardShouldPersistTaps="handled" data={purchases} keyExtractor={item => item.id} contentContainerStyle={styles.list}
           ListEmptyComponent={<Text style={styles.empty}>이 달 매입이 없어요.</Text>}
           renderItem={({ item, index }) => <View style={[styles.row, index > 0 && styles.line]}>
             <Text style={styles.date}>{item.date.slice(5).replace('-', '.')}</Text>

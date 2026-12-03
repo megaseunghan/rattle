@@ -64,13 +64,15 @@ export function AmountInput({ value, onChange, label, placeholder, editable = tr
   );
 }
 
-export function TextBox({ value, onChange, label, placeholder, keyboardType, maxLength }: {
+export function TextBox({ value, onChange, label, placeholder, keyboardType, maxLength, autoFocus }: {
   value: string; onChange: (value: string) => void; label: string; placeholder?: string; keyboardType?: TextInputProps['keyboardType']; maxLength?: number;
+  /** 새로 추가하는 폼의 첫 칸이면 켠다(docs/intent/키보드-입력-흐름.md). */
+  autoFocus?: boolean;
 }) {
   return (
     <View style={styles.inputBox}>
       <TextInput style={styles.textInput} value={value} onChangeText={onChange} accessibilityLabel={label} placeholder={placeholder}
-        placeholderTextColor={Colors.gray400} keyboardType={keyboardType} maxLength={maxLength} />
+        placeholderTextColor={Colors.gray400} keyboardType={keyboardType} maxLength={maxLength} autoFocus={autoFocus} />
     </View>
   );
 }

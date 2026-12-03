@@ -136,7 +136,7 @@ export default function SelectStoreScreen() {
           {[0, 1, 2].map(i => <View key={i} style={[ListCardStyle, styles.storeCardRow]}><Skeleton width={i % 2 ? '42%' : '56%'} height={16} /></View>)}
         </SkeletonGroup>
       ) : (
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scrollContent}>
         {loadError && <ErrorMessage message={loadError} onRetry={() => { void reload(); }} />}
         {/* 기존 매장 목록 */}
         {hasStores && (
