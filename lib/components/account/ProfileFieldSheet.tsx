@@ -34,8 +34,9 @@ export function ProfileFieldSheet({ field, initialValue, saving, error, onClose,
   const isPhone = field === 'phone';
   const nameMissing = field === 'name' && !trimmed;
   // 휴대폰 번호는 비우면 지우고, 적으면 직원 정보와 같은 규칙으로 확인한다.
-  const phoneInvalid = isPhone && !!trimmed && !/^01[016789]\d{7,8}$/.test(trimmed.replace(/\D/g, ''));
   const unchanged = trimmed === (isPhone ? formatPhone(initialValue) : initialValue.trim());
+  // 예전 형식으로 저장된 번호는 고치기 전까지 오류로 보이지 않게 한다.
+  const phoneInvalid = isPhone && !unchanged && !!trimmed && !/^01[016789]\d{7,8}$/.test(trimmed.replace(/\D/g, ''));
   const canSave = !!field && !saving && !nameMissing && !phoneInvalid && !unchanged;
   const submit = () => { if (canSave) onSave(trimmed); };
 
