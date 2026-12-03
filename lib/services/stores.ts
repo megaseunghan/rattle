@@ -1,7 +1,6 @@
 import { supabase } from '../supabase';
 import { UserFacingError } from '../utils/error';
 import type { Store } from '../../types';
-import { getMyStoreVisibility, setStoreVisibility } from './storeVisibility';
 import { invalidateCachedStore } from './cacheInvalidation';
 
 export interface StoreDetails {
