@@ -64,7 +64,8 @@ export function CategoryManageModal({ visible, onClose, onDismiss, title, remove
     try {
       animateListChange();
       await add(name);
-      setNewName('');
+      // 기다리는 동안 다음 이름을 적었으면 지우지 않는다.
+      setNewName(previous => previous.trim() === name ? '' : previous);
       blink(name);
       AccessibilityInfo.announceForAccessibility(`${name} 넣었어요`);
       setTimeout(() => list.current?.scrollToEnd({ animated: true }), 0);

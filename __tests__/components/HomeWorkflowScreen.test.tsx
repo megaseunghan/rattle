@@ -274,3 +274,10 @@ it('편집기 색은 공통 색 토큰만 쓴다(직접 넣은 색 없음)', () 
  const source: string = require('fs').readFileSync(require('path').join(__dirname, '../../lib/components/HomeWorkflowEditor.tsx'), 'utf8');
  expect(source).not.toMatch(/#[0-9A-Fa-f]{3,8}\b/);
 });
+it('DB가 키 순서를 바꿔 돌려줘도 바꾼 게 없으면 저장 단추를 끄고 확인 없이 닫는다', () => {
+ mockQuery.data = { close: [...DEFAULT_HOME_WORKFLOW.close], open: [...DEFAULT_HOME_WORKFLOW.open], business: [...DEFAULT_HOME_WORKFLOW.business] };
+ const close = jest.fn(); editor(close);
+ expect(saveButton().props.accessibilityState.disabled).toBe(true);
+ fireEvent.press(screen.getByLabelText(CLOSE));
+ expect(Alert.alert).not.toHaveBeenCalled(); expect(close).toHaveBeenCalledTimes(1);
+});

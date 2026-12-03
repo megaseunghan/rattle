@@ -51,7 +51,8 @@ function ManagerForm() {
     .flatMap(member => { const employee = employees.employees.find(item => item.user_id === member.user_id && item.is_active); return employee ? [{ member, employee }] : []; });
   const selected = candidates.find(candidate => candidate.member.id === selection);
   const notice = NOTICE[state.outcome];
-  const locked = saving || (!!notice && state.outcome !== 'failed');
+  // 'saved'는 다시 불러오기가 끝날 때까지 다음 저장이 받아지지 않으니 함께 잠근다.
+  const locked = saving || state.outcome === 'saved' || (!!notice && state.outcome !== 'failed');
 
   const lastOutcome = useRef('');
   const refetch = state.refetch;

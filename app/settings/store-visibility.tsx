@@ -40,6 +40,8 @@ export default function VisibilitySettingsScreen() {
   const [pick, setPick] = useState<FinancialShareScope | null>(null);
   const [retrying, setRetrying] = useState(false);
   const saving = state.outcome === 'saving';
+  // 저장 직후 다시 불러오기가 끝날 때까지는 다음 저장이 받아지지 않으니 줄을 잠근다.
+  const settling = state.outcome === 'saved';
   useConfirmLeave(saving, { blockLeave: saving });
 
   // 저장이 끝나면 시트를 닫고, 확인이 필요 없는 성공은 바로 정리해 다음 줄도 저장할 수 있게 한다.
@@ -66,7 +68,7 @@ export default function VisibilitySettingsScreen() {
   }
 
   function openRow(key: VisibilityKey) {
-    if (!state.visibility || NOTICE[state.outcome] || saving) return;
+    if (!state.visibility || NOTICE[state.outcome] || saving || settling) return;
     setPick(state.visibility[key]); setSheet(key);
   }
   function closeSheet() { if (!saving) { setSheet(null); setPick(null); } }
@@ -88,7 +90,7 @@ export default function VisibilitySettingsScreen() {
           {VISIBILITY_ROWS.map(item => <View key={item.key} style={s.skeletonRow}><Skeleton width={32} height={32} radius={10} /><View style={s.flex}><Skeleton width="44%" height={14} /></View><Skeleton width={64} height={14} /></View>)}
         </SkeletonGroup> : <SettingsCard>
           {VISIBILITY_ROWS.map((item, index) => <SettingRow key={item.key} first={index === 0} label={item.label} detail={item.what} icon={item.icon} tone={item.tone}
-            value={SCOPE_LABELS[state.visibility![item.key]]} disabled={!!notice || saving} onPress={() => openRow(item.key)} />)}
+            value={SCOPE_LABELS[state.visibility![item.key]]} disabled={!!notice || saving || settling} onPress={() => openRow(item.key)} />)}
           <CardTip>본인 자료는 누구나 볼 수 있고, 사장님·점장님은 모두 볼 수 있어요.</CardTip>
         </SettingsCard>}
       </ScrollView>}

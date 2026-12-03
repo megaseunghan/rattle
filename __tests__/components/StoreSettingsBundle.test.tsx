@@ -87,6 +87,11 @@ describe('S48 열람 설정', () => {
     await act(async () => { fireEvent.press(screen.getByText('확인하기')); });
     expect(mockRefetch).toHaveBeenCalledWith(true); expect(mockSaveRole).not.toHaveBeenCalled();
   });
+  it('저장 직후 다시 불러오기가 끝날 때까지 줄을 잠근다', () => {
+    mockRoles = { ...mockRoles, outcome: 'saved' };
+    render(<VisibilitySettingsScreen />);
+    expect(screen.getByLabelText(/^다른 직원 근태,/).props.accessibilityState.disabled).toBe(true);
+  });
   it('사장이 아니면 바꿀 수 없다는 안내만 보여 준다', () => {
     mockRoles = { ...mockRoles, allowed: false };
     render(<VisibilitySettingsScreen />);
@@ -137,6 +142,16 @@ describe('M07 카테고리', () => {
     await act(async () => { fireEvent.press(screen.getByLabelText('카테고리 넣기')); });
     expect(props.add).toHaveBeenCalledWith('육류');
     expect(screen.getByLabelText('새 카테고리 이름').props.value).toBe('');
+  });
+  it('넣는 동안 다음 이름을 적었으면 그 글은 지우지 않는다', async () => {
+    let finish!: () => void;
+    const props = setup({ add: jest.fn(() => new Promise<void>(resolve => { finish = resolve; })) });
+    fireEvent.changeText(screen.getByLabelText('새 카테고리 이름'), '육류');
+    fireEvent.press(screen.getByLabelText('카테고리 넣기'));
+    fireEvent.changeText(screen.getByLabelText('새 카테고리 이름'), '과일');
+    await act(async () => { finish(); });
+    expect(props.add).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('새 카테고리 이름').props.value).toBe('과일');
   });
   it('이미 있는 이름은 넣지 않고 알려 준다', () => {
     const props = setup();

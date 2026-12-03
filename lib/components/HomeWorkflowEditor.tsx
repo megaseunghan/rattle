@@ -70,7 +70,8 @@ export function HomeWorkflowEditor({ visible, initialPhase, onClose, onStateChan
     if (!visible || !canEdit || !query.isSuccess) return;
     const configuration = query.data ?? DEFAULT_HOME_WORKFLOW;
     setDraftScope(scope); setDraft(previous => previous ?? copy(configuration));
-    setBaseline(previous => previous ?? JSON.stringify(configuration));
+    // DB(jsonb)는 키 순서를 바꿔 돌려준다. 초안과 같은 순서로 맞춰 비교해야 '바꾼 것 없음'을 바로 알 수 있다.
+    setBaseline(previous => previous ?? JSON.stringify(copy(configuration)));
   }, [visible, canEdit, scope, query.isSuccess, query.data, initialPhase]);
   function cancelDrag() {
     if (!dragSnapshot.current) return;
