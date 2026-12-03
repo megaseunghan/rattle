@@ -75,6 +75,7 @@
 
 - 모든 화면·공통 컴포넌트·시안은 모바일 기준으로 설계·검증한다(Hallmark redesign·HTML 미리보기 포함). 상세는 [DESIGN.md 모바일 공통 적용 규칙](DESIGN.md#공통-적용-규칙--모바일-기준--2026-11-04). 모바일 확인 후 큰 화면으로 확장한다.
 - 화면을 함께 다듬거나 시안을 비교할 때는 [Rattle 디자인 대화 스킬](.agents/skills/rattle-design-dialogue/SKILL.md)을 따른다. 작은 질문 하나와 실제 시안 비교로 좁히고, 확정 부분은 유지하며, 시안 확정과 앱 구현을 구분한다. Hallmark 스킬이 없으면 부재를 알리고 자체 검토로 진행한다. `write-swift` 스킬은 이 앱(React Native)에 적용하지 않는다.
+- 화면을 만들거나 고친 뒤 UX 점검은 Expo 공식 스킬 [expo-native-ui](.agents/skills/expo-native-ui/SKILL.md)(키보드·터치·직접 해 보기), [expo-design-system](.agents/skills/expo-design-system/SKILL.md)의 `references/native-slop.md`(어색함 20가지), [expo-data-fetching](.agents/skills/expo-data-fetching/SKILL.md)(로딩·빈 화면·오류 구분)을 점검 목록으로 쓴다. 각 스킬 머리의 「Rattle에서 쓸 때」대로 이 파일·DESIGN.md가 우선이며, `@expo/ui`·기본 탭·새 의존성 권장과 Expo Go·`@latest` 실행 명령은 따르지 않는다.
 - 승인 방향은 B안의 따뜻한 분위기 + A안의 2×2 금액 배치다. 새 화면은 `DESIGN.md`와 공통 토큰을 따르고 기존 기능·권한을 보존한다. 이름 변경은 보류하고 Rattle을 유지한다.
 - 모바일 입력 부담·키보드 가림·터치 영역(44pt)·진행 상태·오류 위치·뒤로가기 답변 보존·실패 후 복구를 점검한다. 직원 최초 온보딩은 질문 하나씩, 최종 요약에서 개별 수정한다. 관리자 비교·일괄 수정 화면은 한눈에 검토하게 한다.
 - 입력이 많은 화면: 업무 단위 단계별 입력 → 마지막 요약·개별 수정 → 최종 저장. 진행 위치와 일관된 하단 다음 행동, 뒤로가도 답 보존, 현재 단계에서 오류 안내. 함께 비교할 항목(수량·단가)과 관리자 최종 검토는 한 화면에 둔다. 중간 단계 이동을 저장 완료로 표시하지 않는다. 미저장 입력은 `useConfirmLeave`로 이탈을 막는다.
