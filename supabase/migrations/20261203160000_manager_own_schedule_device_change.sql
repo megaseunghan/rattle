@@ -235,9 +235,25 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.guard_attendance_notification_write() FROM PUBLIC,anon,authenticated,service_role;
 
+-- 알림 읽기 관문: 기기 바뀜 알림은 그 기기를 바꾼 본인에게는 보이지 않는다(자기 일을 자기가 확인하지 않음).
+-- 알림 행의 is_read는 매장 공용이라, 점장이 본인 알림을 '읽음'으로 만들면 사장 화면에서도 읽음이 되는 것을 막는다.
+-- 사장 본인 기기 변경은 같은 매장 점장이 보고, 점장이 없으면 아무에게도 뜨지 않는다. 다른 종류는 20261119131000과 같다.
+CREATE OR REPLACE FUNCTION public.can_read_attendance_notification(p_store_id uuid,p_employee_id uuid,p_type text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,private,pg_temp AS $$
+ SELECT public.is_store_active(p_store_id) AND ((public.is_store_admin(p_store_id)
+   AND (p_type IS DISTINCT FROM 'attendance_device_changed'
+    OR NOT EXISTS(SELECT 1 FROM public.employees e WHERE e.id=p_employee_id AND e.user_id=(SELECT auth.uid()))))
+  OR (p_type='attendance_missing_checkout' AND public.attendance_member_approved(p_store_id,(SELECT auth.uid()))
+   AND EXISTS(SELECT 1 FROM public.employees e WHERE e.id=p_employee_id AND e.store_id=p_store_id
+    AND e.user_id=(SELECT auth.uid()) AND e.is_active)));
+$$;
+REVOKE ALL ON FUNCTION public.can_read_attendance_notification(uuid,uuid,text) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.can_read_attendance_notification(uuid,uuid,text) TO authenticated;
+
 -- 기기 등록: 처음이든 바꾸기든 바로 '사용 중'. 바꾸기(이전 기기 기록이 있음)면 쓰던 기기를 해제하고
--- 그 사람이 재직 중인 매장마다 근태 알림 한 건을 남긴다. 알림은 매장 관리자(사장·점장)만 읽는다
--- (visibility_attendance_notification_gate → can_read_attendance_notification: 관리자 아니면 퇴근 누락 알림만).
+-- 그 사람이 재직 중인 매장마다 근태 알림 한 건을 남긴다. 알림은 바꾼 본인이 아닌 매장 관리자(사장·점장)만 읽는다
+-- (visibility_attendance_notification_gate → 위 can_read_attendance_notification).
+-- 앞으로는 바꾼 휴대폰의 첫 출퇴근에 'new_device' 표시(activated_by ≠ 본인)가 붙지 않는다. 이 알림이 그 역할을 대신한다.
 -- 하루 5번 제한·사용자 잠금·재직 확인 순서는 20261117130000과 같다.
 CREATE OR REPLACE FUNCTION public.register_attendance_device(p_label text DEFAULT '')
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = extensions, public, pg_temp AS $$
@@ -264,7 +280,7 @@ BEGIN
   IF had_any THEN
     INSERT INTO public.notifications(store_id, category, type, title, message, dedupe_key, attendance_employee_id)
     SELECT e.store_id, 'attendance', 'attendance_device_changed', '출퇴근 휴대폰이 바뀌었어요',
-      coalesce(nullif(btrim(e.name), ''), '직원') || '님이 새 휴대폰으로 출퇴근해요. 본인이 바꾼 게 맞는지 확인해 주세요',
+      coalesce(nullif(btrim(e.name), ''), '직원') || '님이 새 휴대폰으로 출퇴근해요',
       'attendance_device_changed:' || dev.id::text, e.id
     FROM public.employees e
     WHERE e.user_id = caller AND e.is_active AND public.is_store_active(e.store_id)

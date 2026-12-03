@@ -280,6 +280,11 @@ check((await register(users.manager, 'QA-점장 첫 폰')).status, 'active', 'ma
 const managerChange = await register(users.manager, 'QA-점장 새 폰');
 check(managerChange.status, 'active', 'manager own device change also immediate');
 check(await visible(users.owner), [store, store, second], 'owner sees manager change');
+check(await visible(users.manager), [store], 'manager does not see own device change (no self review, shared is_read)');
+check(rows(await as(users.manager, `UPDATE public.notifications SET is_read = true WHERE attendance_employee_id = $1 RETURNING id`, [emp.manager])), [],
+  'manager cannot mark own device change read for the owner');
+check(rows(await db.query(`SELECT message FROM public.notifications WHERE attendance_employee_id = $1`, [emp.manager])),
+  [{ message: '점장님이 새 휴대폰으로 출퇴근해요' }], 'message names the person only');
 await rejects(register(users.resigned), 'ATTENDANCE_EMPLOYEE_REQUIRED', 'resigned staff cannot register');
 await rejects(register(users.pendingMember), 'ATTENDANCE_EMPLOYEE_REQUIRED', 'pending member cannot register');
 await rejects(register(null), 'permission denied', 'anon cannot register');

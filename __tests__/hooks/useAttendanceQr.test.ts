@@ -53,3 +53,23 @@ it('다른 휴대폰으로 바뀌어 이 기기가 풀리면 남은 자격정보
   expect(mockIssue).toHaveBeenLastCalledWith({ p_device_id: 'new-device' });
   expect(mockSet).toHaveBeenCalledWith('attendance.device.person', JSON.stringify({ device_id: 'new-device', status: 'active' }), expect.any(Object));
 });
+it('승인 대기로 저장된 등록은 지우지 않고 대기 안내를 유지한다(SQL 적용 전 서버에서 재등록 반복 방지)', async () => {
+  mockGet.mockImplementation(async (key: string) => key === 'attendance.device.person'
+    ? JSON.stringify({ device_id: 'pending-device', status: 'pending' }) : key === 'attendance.device.person.pending-device' ? 'secret' : null);
+  mockIssue.mockResolvedValue({ status: 'server_rejected', error: { code: 'ATTENDANCE_DEVICE_INACTIVE' } });
+  const { result } = renderHook(() => useAttendanceQr('employee'));
+  await waitFor(() => expect(result.current.state).toBe('pending'));
+  expect(mockDelete).not.toHaveBeenCalled();
+});
+it('바뀐 기기 정리 중 저장소에 다른 기기가 기록돼 있으면 그 기록은 지우지 않는다', async () => {
+  let pointerReads = 0;
+  mockGet.mockImplementation(async (key: string) => {
+    if (key === 'attendance.device.person') return JSON.stringify({ device_id: pointerReads++ === 0 ? 'old-device' : 'newer-device', status: 'active' });
+    return key === 'attendance.device.person.old-device' ? 'old-secret' : null;
+  });
+  mockIssue.mockResolvedValue({ status: 'server_rejected', error: { code: 'ATTENDANCE_DEVICE_INACTIVE' } });
+  const { result } = renderHook(() => useAttendanceQr('employee'));
+  await waitFor(() => expect(result.current.state).toBe('replaced'));
+  expect(mockDelete).toHaveBeenCalledWith('attendance.device.person.old-device');
+  expect(mockDelete).not.toHaveBeenCalledWith('attendance.device.person');
+});

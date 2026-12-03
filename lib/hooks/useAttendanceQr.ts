@@ -3,7 +3,6 @@ import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../contexts/AuthContext';
 import { issueAttendanceQr, registerAttendanceDevice } from '../services/attendance';
-import { clearAttendanceDeviceCredentials } from '../services/attendanceCredentials';
 import { createAttendanceQr } from '../utils/attendanceQr';
 import { defaultAttendanceHmacSha256 } from '../utils/attendanceHmac';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
@@ -90,20 +89,22 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
         if (current()) setValue({ ...recent, state: 'ready' });
         return;
       }
-      if (result.status === 'server_rejected' && result.error.code === 'ATTENDANCE_DEVICE_INACTIVE') {
-        // 기기 바꾸기는 승인 없이 바로 쓰므로(2026-12-03) 예전 휴대폰은 풀린다. 남은 자격정보를 지우고 다시 등록을 안내한다.
-        // 승인 대기로 저장된 예전 등록도 서버에서 더는 승인되지 않으므로 같은 길(다시 등록)로 보낸다.
-        await clearAttendanceDeviceCredentials(auth.user?.id ?? '');
+      if (result.status === 'server_rejected' && result.error.code === 'ATTENDANCE_DEVICE_INACTIVE' && device.status === 'active') {
+        // 기기 바꾸기는 승인 없이 바로 쓰므로(2026-12-03) 쓰던 휴대폰은 풀린다. 이 기기 자격정보만 지우고 다시 등록을 안내한다.
+        // 승인 대기('pending')로 저장된 등록은 지우지 않는다(SQL 적용 전 서버에서 지우고 다시 등록하는 일이 반복되지 않게).
+        await SecureStore.deleteItemAsync(`${key}.${device.device_id}`);
+        const pointer = await SecureStore.getItemAsync(key);
+        if (pointer && JSON.parse(pointer).device_id === device.device_id) await SecureStore.deleteItemAsync(key);
         if (!sameIdentity()) return;
         credential.current = null; recent = null;
-        if (current()) setValue({ scope, state: device.status === 'active' ? 'replaced' : 'unregistered', qr: '', expiresAt: 0, retryAt: 0 });
+        if (current()) setValue({ scope, state: 'replaced', qr: '', expiresAt: 0, retryAt: 0 });
         return;
       }
       if (!current()) return;
       setValue({ scope, state: device.status === 'pending' ? 'pending' : 'error', qr: '', expiresAt: 0, retryAt: 0 });
     } catch { if (current()) setValue({ scope, state: 'error', qr: '', expiresAt: 0, retryAt: 0 }); }
     finally { if (sequence.current === version) busy.current = false; }
-  }, [allowed, scope, key, canWrite, auth.user?.id]);
+  }, [allowed, scope, key, canWrite]);
   useEffect(() => {
     credential.current = null; busy.current = false;
     if (!allowed || recent?.scope !== scope) recent = null;
