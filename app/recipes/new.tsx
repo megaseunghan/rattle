@@ -45,6 +45,8 @@ import { Ingredient } from '../../types';
 import { recipeLineCost, recipeUnitOptionsFor } from '../../lib/utils/unit';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { parsePriceOrNull } from '../../lib/utils/price';
+import { useKeyboardScroll } from '../../lib/hooks/useKeyboardScroll';
+import { useFocusNext } from '../../lib/hooks/useFocusNext';
 
 interface RecipeIngredientForm {
   ingredient: Ingredient;
@@ -89,7 +91,16 @@ export default function NewRecipeScreen() {
 
 function NewRecipeScreenForm() {
   // 만드는 법 마지막 칸(엔터로 새로 생긴 칸 포함)이 키보드에 가리지 않게 맨 아래로 스크롤한다. 만드는 법이 화면 맨 끝이다.
-  const scrollRef = useRef<ScrollView>(null);
+  // 재료 사용량 칸은 가린 만큼만 올린다(useKeyboardScroll).
+  const { scrollRef, focusInput, onScroll } = useKeyboardScroll();
+  // 재료를 고르면 고르는 시트가 다 닫힌 뒤 그 재료 사용량 칸으로 커서를 옮긴다(docs/intent/키보드-입력-흐름.md).
+  const quantityInputs = useFocusNext();
+  const focusAfterPicker = useRef<string | null>(null);
+  const onPickerDismissed = useCallback(() => {
+    const id = focusAfterPicker.current;
+    focusAfterPicker.current = null;
+    if (id) quantityInputs.focusNext(id);
+  }, [quantityInputs]);
   const scrollToLastStep = useCallback((_index: number, isLast: boolean) => {
     if (isLast) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
   }, []);
@@ -258,6 +269,7 @@ function NewRecipeScreenForm() {
         min_stock: 0,
       });
       setItems(prev => [...prev, { ingredient: created, quantity: '1', unit: created.unit }]);
+      focusAfterPicker.current = created.id;
       setNewName(''); setNewUnit(''); setNewPrice('');
       setShowNewForm(false);
       setShowPicker(false);
@@ -274,8 +286,11 @@ function NewRecipeScreenForm() {
       setItems(prev => [...prev, { ingredient, quantity: '1', unit: ingredient.unit }]);
     }
     setShowPicker(false);
+    const asksVolume = !alreadyAdded && ingredient.unit === '개' && !ingredient.unit_volume;
+    // 개당 용량을 묻는 창이 뜨면 그 창 칸이 먼저다. 아니면 시트가 닫힌 뒤 사용량 칸으로 커서를 옮긴다.
+    focusAfterPicker.current = asksVolume ? null : ingredient.id;
     // 개수 재고인데 개당 용량이 아직 없으면 입력 유도 (g/mL로 원가 환산 가능하게)
-    if (!alreadyAdded && ingredient.unit === '개' && !ingredient.unit_volume) {
+    if (asksVolume) {
       setVolumeTarget(ingredient);
       setVolInput('');
       setVolUnit('g');
@@ -415,7 +430,7 @@ function NewRecipeScreenForm() {
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.label}>레시피명</Text>
           <TextInput
             style={styles.input}
@@ -523,6 +538,9 @@ function NewRecipeScreenForm() {
                 </View>
                 <View style={styles.recipeItemRight}>
                   <TextInput
+                    ref={quantityInputs.register(item.ingredient.id)}
+                    onFocus={event => focusInput(event.currentTarget)}
+                    selectTextOnFocus
                     style={styles.qtyInput}
                     accessibilityLabel={`${item.ingredient.name} 사용량, ${item.unit}`}
                     value={item.quantity}
@@ -561,7 +579,7 @@ function NewRecipeScreenForm() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <SheetModal visible={showPicker} onRequestClose={() => { setShowPicker(false); setShowNewForm(false); }}>
+      <SheetModal visible={showPicker} onDismiss={onPickerDismissed} onRequestClose={() => { setShowPicker(false); setShowNewForm(false); }}>
         <Pressable accessible={false} style={styles.modalOverlay} onPress={() => { setShowPicker(false); setShowNewForm(false); }}>
           <Pressable accessible={false} accessibilityViewIsModal style={styles.modalSheet} onPress={() => {}}>
             <View style={styles.modalHeader}>
@@ -575,6 +593,7 @@ function NewRecipeScreenForm() {
             {showNewForm ? (
               <View style={styles.newIngredientForm}>
                 <TextInput
+                  autoFocus
                   style={styles.newInput}
                   value={newName}
                   onChangeText={setNewName}
@@ -630,7 +649,7 @@ function NewRecipeScreenForm() {
                 <Text style={styles.emptyItemsText}>등록된 식자재가 없습니다</Text>
               </View>
             ) : (
-              <FlatList
+              <FlatList keyboardShouldPersistTaps="handled"
                 initialNumToRender={5}
                 maxToRenderPerBatch={10}
                 windowSize={5}

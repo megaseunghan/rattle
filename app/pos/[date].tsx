@@ -88,7 +88,7 @@ function PosDateContent({ date, from, to }: { date: string; from: string; to: st
       {/* 카테고리 필터 */}
       {categories.length > 1 && (
         <View style={styles.filterBar}>
-          <FlatList
+          <FlatList keyboardShouldPersistTaps="handled"
             initialNumToRender={5}
             maxToRenderPerBatch={10}
             windowSize={5}
@@ -106,7 +106,7 @@ function PosDateContent({ date, from, to }: { date: string; from: string; to: st
       {loadingItems
         ? <View style={styles.list}><SkeletonRows count={7} avatar={false} label="판매 품목 불러오는 중" /></View>
         : (
-          <FlatList
+          <FlatList keyboardShouldPersistTaps="handled"
             initialNumToRender={5}
             maxToRenderPerBatch={10}
             windowSize={5}

@@ -77,7 +77,7 @@ export function AdminDashboardScreen({ embedded = false }: { embedded?: boolean 
   const unknown = view.unknownLabor;
 
   return <SafeAreaView style={[styles.container, embedded && styles.embedded]} edges={embedded ? ['left', 'right'] : ['top', 'left', 'right']}>
-    <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
       <PeriodRow title={periodTitle(period, currentMonth)} kind={period.kind} canPrev canNext={data.canGoNext} onStep={data.step} onKind={data.changeKind} />
       {data.error && !data.grid ? <FailCard onRetry={() => { void data.refetch(); }} /> : <>

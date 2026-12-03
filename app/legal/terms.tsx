@@ -19,7 +19,7 @@ export default function TermsScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <AppBar title="이용약관" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Text style={styles.updatedAt}>공지일 2026년 11월 20일 · 시행일 2026년 11월 27일</Text>
         <Text style={styles.notice}>
           1.1.0 개정 안내: 탈퇴 후 매장에 남는 공용 업무 기록의 범위와 개별 삭제 요청 방법을 제6조에 명시했습니다.
