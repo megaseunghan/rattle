@@ -27,11 +27,11 @@ beforeEach(()=>{
 });
 it('체크리스트 조회 오류를 항목 미등록으로 표시하지 않는다',()=>{
  mockCleaning={...mockCleaning,error:'조회 실패',itemsReady:false}; render(<CleaningScreen/>);
- expect(screen.getByText('조회 실패')).toBeTruthy();expect(screen.queryByText('등록된 체크리스트가 없어요')).toBeNull();
+ expect(screen.getByText('조회 실패')).toBeTruthy();expect(screen.queryByText('아직 체크 항목이 없어요')).toBeNull();
  fireEvent.press(screen.getByText('다시 시도'));expect(mockRead).toHaveBeenCalledTimes(1);
 });
 it('체크리스트를 정상 조회한 빈 상태만 미등록으로 표시한다',()=>{
- render(<CleaningScreen/>);expect(screen.getByText('등록된 체크리스트가 없어요')).toBeTruthy();
+ render(<CleaningScreen/>);expect(screen.getByText('아직 체크 항목이 없어요')).toBeTruthy();
 });
 it('요청함 조회 실패는 요청 없음으로 표시하지 않는다',()=>{
  mockRequests={...mockRequests,error:'요청 조회 실패',ready:false,totalPending:null};render(<RequestScreen/>);

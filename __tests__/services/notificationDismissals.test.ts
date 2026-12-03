@@ -1,6 +1,6 @@
 jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn(), auth: { getUser: jest.fn() } } }));
 import { supabase } from '../../lib/supabase';
-import { dismissNotification, getNotifications, getUnreadCount } from '../../lib/services/notifications';
+import { dismissNotification, getNotifications } from '../../lib/services/notifications';
 const responses: any[] = [];
 const chains: any[] = [];
 const notice = { id: 'n1', store_id: 's', category: 'stock', is_read: false, message: '재고 확인' };
@@ -62,9 +62,9 @@ it('응답 유실·권한 거절·확인 불가를 성공으로 바꾸지 않는
  responses.push({ error: { code: '42501', message: 'permission denied' } });
  await expect(dismissNotification('s', 'u1', 'n1')).rejects.toThrow('permission denied');
 });
-it('읽지 않은 개수에서도 개인 삭제 알림을 제외한다', async () => {
+it('목록(안 읽은 수의 원천)에서도 개인 삭제 알림을 제외한다', async () => {
  responses.push({ data: [{ ...notice, notification_dismissals: [{ notification_id: 'n1' }] }, { ...notice, id: 'n2', notification_dismissals: [] }], error: null });
- expect(await getUnreadCount('s')).toBe(1);
+ expect((await getNotifications('s')).filter(notification => !notification.is_read)).toHaveLength(1);
 });
 
 it('서버 권한으로 허용된 근태 알림을 조회에서 일괄 제외하지 않는다', async () => {

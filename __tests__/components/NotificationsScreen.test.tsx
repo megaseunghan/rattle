@@ -6,12 +6,17 @@ const mockDismiss = jest.fn(), mockRead = jest.fn(), mockAll = jest.fn();
 let mockStore = 's', mockState: any, mockRole = 'owner';
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u' }, store: { id: mockStore }, currentRole: 'admin', storeRole: mockRole, devPreviewMode: 'self' }) }));
 jest.mock('../../lib/hooks/useNotifications', () => ({ useNotifications: () => mockState }));
+let mockChecks: any;
+jest.mock('../../lib/components/notifications/useCheckItems', () => ({ useCheckItems: () => mockChecks }));
+jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn() } }));
+jest.mock('../../lib/components/skeleton', () => ({ Skeleton: () => null, SkeletonGroup: ({ label }: any) => { const { Text } = require('react-native'); return <Text>{label}</Text>; } }));
 jest.mock('../../lib/components/NotificationSwipeRow', () => ({ NotificationSwipeRow: ({ item, onPress, onDeleteRequest }: any) => {
  const { Pressable, Text } = require('react-native'); return <><Pressable accessibilityLabel={item.message} onPress={onPress}><Text>{item.message}</Text></Pressable><Pressable accessibilityLabel={`${item.id} 삭제 확인`} onPress={onDeleteRequest}><Text>삭제 확인</Text></Pressable></>;
 } }));
 jest.mock('../../lib/components/ui', () => ({ AppBar: ({ title, rightSlot }: any) => { const { Text } = require('react-native'); return <><Text>{title}</Text>{rightSlot}</>; }, EmptyState: ({ title }: any) => { const { Text } = require('react-native'); return <Text>{title}</Text>; } }));
 const items = [{ id: 'n1', category: 'stock', message: '재고 확인', is_read: false, created_at: new Date().toISOString() }, { id: 'n2', category: 'members', message: '참여 신청', is_read: true, created_at: new Date(Date.now() - 86400000).toISOString() }];
+beforeEach(() => { mockChecks = { items: [], loading: false, error: null, refetch: jest.fn() }; });
 beforeEach(() => { jest.clearAllMocks(); mockStore='s'; mockRole='owner'; mockState={ notifications: items, loading: false, error: null, unreadCount: 1, refetch: jest.fn(), markRead: mockRead, markAllRead: mockAll, dismiss: mockDismiss, deletingId: null }; jest.spyOn(Alert,'alert').mockImplementation(() => {}); });
 afterEach(() => jest.restoreAllMocks());
 it('날짜별 미니멀 목록은 분류칩 없이 표시하고 기존 읽음을 유지한다', () => {
@@ -49,4 +54,33 @@ it('직원 퇴근 누락 알림은 해당 원본 정정으로 이동한다', () 
  mockRole='employee'; mockState.notifications=[{ ...items[0], type: 'attendance_missing_checkout', attendance_punch_id: 'old-in', message: '퇴근 기록 확인' }];
  render(<NotificationsScreen />); fireEvent.press(screen.getByLabelText('퇴근 기록 확인'));
  expect(require('expo-router').router.push).toHaveBeenCalledWith({ pathname: '/attendance/correction', params: { punchId: 'old-in' } });
+});
+
+it('확인할 일과 소식을 두 칸으로 나누고 홈에서 숨긴 일도 표시한다', () => {
+ const press = jest.fn();
+ mockChecks.items = [{ key: 'a', title: '우유 · 2팩 남았어요', description: '재고 · 재고 확인', actionHint: '', hidden: true, onPress: press },
+  { key: 'b', title: '스케줄 변경 신청 2건이 왔어요', description: '근무표 · 확인하기', actionHint: '', hidden: false, onPress: jest.fn() }];
+ render(<NotificationsScreen />);
+ expect(screen.getByText('확인할 일')).toBeTruthy(); expect(screen.getByText('소식')).toBeTruthy();
+ expect(screen.getByText('2')).toBeTruthy();
+ expect(screen.getAllByText('홈에서 숨김')).toHaveLength(1);
+ fireEvent.press(screen.getByLabelText('우유 · 2팩 남았어요, 재고 · 재고 확인, 홈에서 숨김'));
+ expect(press).toHaveBeenCalledTimes(1);
+});
+it('확인할 일도 소식도 없으면 빈 화면, 불러오는 중은 따로 보인다', () => {
+ mockState.notifications = []; mockState.unreadCount = 0;
+ render(<NotificationsScreen />);
+ expect(screen.getByText('새 알림이 없어요')).toBeTruthy(); expect(screen.queryByText('모두 읽음')).toBeNull();
+ mockState.loading = true; mockChecks.loading = true;
+ render(<NotificationsScreen />);
+ expect(screen.getByText('알림 불러오는 중')).toBeTruthy();
+});
+it('소식을 못 불러와도 확인할 일은 보이고 다시 시도를 준다', () => {
+ mockState.notifications = []; mockState.error = '알림을 불러오지 못했어요. 다시 시도해주세요.';
+ mockChecks.items = [{ key: 'a', title: '12월 고정비가 아직 등록되지 않았어요', description: '고정비 · 등록하기', actionHint: '', hidden: false, onPress: jest.fn() }];
+ render(<NotificationsScreen />);
+ expect(screen.getByText('12월 고정비가 아직 등록되지 않았어요')).toBeTruthy();
+ fireEvent.press(screen.getByText('다시 시도'));
+ expect(mockState.refetch).toHaveBeenCalledTimes(1);
+ expect(screen.queryByText('새 알림이 없어요')).toBeNull();
 });

@@ -1,0 +1,61 @@
+/**
+ * S20 '확인할 일'(질문함 #31 A안): 홈 겹친 알림과 같은 자료다. 홈에서 밀어 숨긴 것도 hidden으로 남기고,
+ * 처리하면(원천 조건이 풀리면) 사라진다. 사장·점장은 스케줄 변경 신청·급여 마감·월급날·매장 정보 카드도 함께 본다.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { router } from 'expo-router';
+import { useAuth } from '../../contexts/AuthContext';
+import { useHomeAlerts } from '../../hooks/useHomeAlerts';
+import { usePendingScheduleRequestCount } from '../../hooks/usePendingScheduleRequestCount';
+import { useStoreFillPrompt } from '../../hooks/useStoreFillPrompt';
+import { useTossSync } from '../../hooks/useTossSync';
+import { fillAlertCards } from '../home/HomeFillPrompt';
+import { scheduleRequestCards } from '../home/alerts/scheduleRequestCard';
+import { TITLES } from '../home/alerts/HomeAlertStack';
+
+export interface CheckItem {
+  key: string;
+  title: string;
+  description: string;
+  actionHint: string;
+  /** 홈 카드에서 밀어 숨긴 알림 */
+  hidden: boolean;
+  onPress: () => void;
+}
+
+export interface CheckItemsState {
+  items: CheckItem[];
+  loading: boolean;
+  error: string | null;
+  refetch: () => Promise<void>;
+}
+
+export function useCheckItems(active: boolean): CheckItemsState {
+  const { store, canManageStore } = useAuth();
+  const { todaySales, loadTodaySales, error: salesError } = useTossSync();
+  // 오늘 매출을 이 화면에서 직접 읽은 뒤에만 넘긴다. 모르는 동안 0으로 넘기면 '매출 동기화' 카드가 잘못 뜬다.
+  const [salesKnownFor, setSalesKnownFor] = useState<string | null>(null);
+  const salesTarget = active && canManageStore && store?.id ? store.id : null;
+  useEffect(() => {
+    if (!salesTarget) return;
+    let alive = true;
+    void loadTodaySales().then(() => { if (alive) setSalesKnownFor(salesTarget); });
+    return () => { alive = false; };
+  }, [salesTarget, loadTodaySales]);
+  const knownSales = salesTarget && salesKnownFor === salesTarget && !salesError ? todaySales : undefined;
+  const data = useHomeAlerts(knownSales, undefined, canManageStore, active);
+  const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
+  const schedule = usePendingScheduleRequestCount(active);
+  const leading = [...scheduleRequestCards(schedule.count), ...fillAlertCards(fillPrompt)]
+    .map(card => ({ ...card, hidden: false }));
+  const alerts = data.allAlerts.map(alert => ({
+    key: alert.key, title: alert.message, description: `${TITLES[alert.kind]} · ${alert.actionLabel}`,
+    actionHint: `${alert.actionLabel} 화면으로 이동해요`, hidden: alert.hidden, onPress: () => router.push(alert.route as never),
+  }));
+  const { refetch: refetchAlerts } = data;
+  const { refetch: refetchSchedule } = schedule;
+  const refetch = useCallback(async () => {
+    await Promise.all([refetchAlerts(), canManageStore ? refetchSchedule() : undefined]);
+  }, [refetchAlerts, refetchSchedule, canManageStore]);
+  return { items: [...leading, ...alerts], loading: data.initialLoading, error: data.error, refetch };
+}
