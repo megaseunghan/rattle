@@ -9,7 +9,7 @@ export function normalizeIngredientName(value: string): string {
 }
 
 export interface IngredientSearchResult<T> {
-  /** 이름에 검색어가 든 재료. 검색어로 시작하는 이름이 먼저 온다. */
+  /** 이름에 검색어가 든 재료. 똑같은 이름, 검색어로 시작하는 이름 순으로 먼저 온다. */
   matches: T[];
   /** 검색어와 이름이 똑같은 재료가 있는지. 없으면 '새 재료로 추가' 줄을 보인다. */
   hasExact: boolean;
@@ -23,7 +23,9 @@ export function searchIngredients<T extends { name: string }>(
   const hits = list
     .map(item => ({ item, name: normalizeIngredientName(item.name) }))
     .filter(entry => entry.name.includes(q));
-  const ranked = [...hits].sort((a, b) => Number(b.name.startsWith(q)) - Number(a.name.startsWith(q)));
+  // 이름이 똑같은 재료가 맨 앞, 다음이 검색어로 시작하는 이름(개수 제한에 밀려 똑같은 재료가 안 보이는 일이 없게).
+  const rank = (name: string) => (name === q ? 2 : name.startsWith(q) ? 1 : 0);
+  const ranked = [...hits].sort((a, b) => rank(b.name) - rank(a.name));
   return {
     matches: ranked.slice(0, limit).map(entry => entry.item),
     hasExact: hits.some(entry => entry.name === q),

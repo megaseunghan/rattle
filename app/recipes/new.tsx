@@ -79,7 +79,15 @@ function NewRecipeScreenForm() {
   const isEdit = !!id;
 
   const { data: recipes, create } = useRecipes();
-  const { data: ingredients, create: createIngredient } = useIngredients();
+  const {
+    data: ingredients, create: createIngredient, loading: ingredientsLoading, hasMore: moreIngredients,
+    loadingMore: loadingMoreIngredients, error: ingredientsError, loadMore: loadMoreIngredients, refetch: refetchIngredients,
+  } = useIngredients();
+  // 재료 검색은 화면에 받은 목록만 거른다. 20개씩 나눠 받으므로 끝까지 받아 둔다(못 받은 재료를 새로 또 만들지 않게).
+  useEffect(() => {
+    if (moreIngredients && !loadingMoreIngredients && !ingredientsError) void loadMoreIngredients();
+  }, [moreIngredients, loadingMoreIngredients, ingredientsError]);
+  const ingredientListState = ingredientsError ? 'failed' : ingredientsLoading || moreIngredients ? 'loading' : 'ready';
   const { store } = useAuth();
   const { canWrite } = usePreviewWriteGuard();
   // 예상 원가·마진율·재료 단가는 파트타이머에게만 숨긴다(권한 표 2026-12-03)
@@ -105,6 +113,8 @@ function NewRecipeScreenForm() {
   const detailsDirty = recipeDetailsChanged(details, savedDetails);
   const [loading, setLoading] = useState(isEdit);
   const [submitting, setSubmitting] = useState(false);
+  // 새 재료를 등록하는 동안에는 레시피 저장을 막는다(새 재료가 빠진 채 저장되지 않게).
+  const [savingIngredient, setSavingIngredient] = useState(false);
 
   // 개수 재고의 "개당 용량" 입력 (레시피에서 g/mL로 쓰기 위함)
   const [volumeTarget, setVolumeTarget] = useState<Ingredient | null>(null);
@@ -214,6 +224,7 @@ function NewRecipeScreenForm() {
   /** 검색 칸의 '새 재료로 추가'. 재고에도 0으로 생긴다(분류 '기타'). 등록하고 줄로 붙였으면 true. */
   async function handleCreateIngredient({ name: newName, unit: newUnit, price: newPrice }: NewIngredientInput): Promise<boolean> {
     if (!store || !canWrite()) return false;
+    setSavingIngredient(true);
     try {
       const created = await createIngredient({
         store_id: store.id,
@@ -232,13 +243,16 @@ function NewRecipeScreenForm() {
     } catch (e: any) {
       Alert.alert('오류', getErrorMessage(e));
       return false;
+    } finally {
+      setSavingIngredient(false);
     }
   }
 
   const addIngredient = useCallback((ingredient: Ingredient) => {
     const alreadyAdded = items.some(i => i.ingredient.id === ingredient.id);
     if (!alreadyAdded) {
-      setItems(prev => [...prev, { ingredient, quantity: '1', unit: ingredient.unit }]);
+      // 같은 재료를 빠르게 두 번 눌러도 한 줄만 붙인다.
+      setItems(prev => prev.some(i => i.ingredient.id === ingredient.id) ? prev : [...prev, { ingredient, quantity: '1', unit: ingredient.unit }]);
     }
     const asksVolume = !alreadyAdded && ingredient.unit === '개' && !ingredient.unit_volume;
     // 개당 용량을 묻는 창이 뜨면 그 창 칸이 먼저다. 아니면 새 줄이 그려지는 대로 사용량 칸으로 커서를 옮긴다.
@@ -292,7 +306,7 @@ function NewRecipeScreenForm() {
   }
 
   async function handleSubmit() {
-    if (!store || (isEdit && originalStoreId !== store.id)) return;
+    if (!store || (isEdit && originalStoreId !== store.id) || savingIngredient) return;
     if (!name.trim()) {
       Alert.alert('입력 오류', '레시피명을 입력해주세요.');
       return;
@@ -371,9 +385,9 @@ function NewRecipeScreenForm() {
         </TouchableOpacity>
         <Text style={styles.title}>{isEdit ? '레시피 수정' : '새 레시피'}</Text>
         <TouchableOpacity
-          style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
+          style={[styles.submitBtn, (submitting || savingIngredient) && styles.submitBtnDisabled]}
           onPress={handleSubmit}
-          disabled={submitting}
+          disabled={submitting || savingIngredient}
         >
           <Text style={styles.submitText}>{submitting ? '저장 중...' : isEdit ? '저장' : '등록'}</Text>
         </TouchableOpacity>
@@ -516,6 +530,7 @@ function NewRecipeScreenForm() {
             ))}
           {/* '+ 추가' 시트 대신 맨 아래 검색 칸(RQ-29). 키보드를 내리지 않고 재료를 이어 넣는다. */}
           <IngredientSearchField ingredients={ingredients} addedIds={addedIngredientIds} canSeeCost={canSeeCost}
+            listState={ingredientListState} onRetryList={() => { void refetchIngredients(); }}
             disabled={submitting} onPick={addIngredient} onCreate={handleCreateIngredient} onReveal={focusInput} onBlur={blurInput} />
 
           <RecipeDetailsFields value={details} onChange={setDetails} disabled={submitting}

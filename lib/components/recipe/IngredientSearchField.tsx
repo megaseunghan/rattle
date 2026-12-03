@@ -16,6 +16,12 @@ interface IngredientSearchFieldProps {
   addedIds: ReadonlySet<string>;
   /** 단가 칸은 원가를 볼 수 있는 역할에만 보인다. 비우면 '모름'(null)으로 저장한다. */
   canSeeCost: boolean;
+  /**
+   * 매장 재료를 끝까지 다 불러왔는지. 다 불러오기 전·실패했을 때는 '새 재료로 추가'를 숨긴다
+   * (못 불러온 재료를 같은 이름으로 또 만들지 않게).
+   */
+  listState: 'ready' | 'loading' | 'failed';
+  onRetryList: () => void;
   disabled?: boolean;
   onPick: (ingredient: Ingredient) => void;
   /** 새 재료를 등록하고 줄로 붙였으면 true. 실패하면 입력을 그대로 둔다. */
@@ -25,16 +31,22 @@ interface IngredientSearchFieldProps {
   onBlur: () => void;
 }
 
-export function IngredientSearchField({ ingredients, addedIds, canSeeCost, disabled = false, onPick, onCreate, onReveal, onBlur }: IngredientSearchFieldProps) {
+export function IngredientSearchField({ ingredients, addedIds, canSeeCost, listState, onRetryList, disabled = false, onPick, onCreate, onReveal, onBlur }: IngredientSearchFieldProps) {
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const [unit, setUnit] = useState('');
   const [price, setPrice] = useState('');
   const [saving, setSaving] = useState(false);
   const box = useRef<View>(null);
+  // 검색·단가 칸에 커서가 있을 때만 결과가 키보드에 가리지 않게 맞춘다(다른 칸을 고치는 중에 화면이 튀지 않게).
+  const focused = useRef(false);
+  const savingRef = useRef(false);
   const name = query.trim();
   const { matches, hasExact } = useMemo(() => searchIngredients(ingredients, query), [ingredients, query]);
-  const showCreate = !!name && !hasExact;
+  const showCreate = !!name && !hasExact && listState === 'ready';
+  const showListState = !!name && !hasExact && listState !== 'ready';
+  const reveal = () => { focused.current = true; onReveal(box.current); };
+  const leave = () => { focused.current = false; onBlur(); };
 
   const reset = () => { setQuery(''); setCreating(false); setUnit(''); setPrice(''); };
   const pick = (item: Ingredient) => { reset(); onPick(item); };
@@ -43,23 +55,27 @@ export function IngredientSearchField({ ingredients, addedIds, canSeeCost, disab
     if (!value.trim()) { setCreating(false); setUnit(''); }
   };
   const create = async () => {
-    if (!name || !unit || saving) return;
+    if (!name || !unit || savingRef.current || disabled) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       if (await onCreate({ name, unit, price })) reset();
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
-  return <View ref={box} onLayout={() => { if (name) onReveal(box.current); }} style={styles.box}>
+  const locked = saving || disabled;
+  return <View ref={box} onLayout={() => { if (name && focused.current) onReveal(box.current); }} style={styles.box}>
     <TextInput
       style={styles.field}
       value={query}
       onChangeText={changeQuery}
-      onFocus={() => onReveal(box.current)}
-      onBlur={onBlur}
+      onFocus={reveal}
+      onBlur={leave}
       editable={!disabled}
+      autoCorrect={false}
       placeholder="재료 검색"
       placeholderTextColor={Colors.gray400}
       accessibilityLabel="재료 검색"
@@ -81,26 +97,34 @@ export function IngredientSearchField({ ingredients, addedIds, canSeeCost, disab
         accessibilityLabel={`${name} 새 재료로 추가`}>
         <Text style={styles.createText} numberOfLines={1}>'{name}' 새 재료로 추가</Text>
       </Pressable>}
+      {showListState && (listState === 'failed'
+        ? <Pressable onPress={onRetryList} style={({ pressed }) => [styles.row, pressed && styles.rowPressed]} accessibilityRole="button"
+          accessibilityLabel="재료 목록을 못 불러왔어요. 다시 불러오기">
+          <Text style={styles.stateText}>재료 목록을 못 불러왔어요</Text>
+          <Text style={styles.createText}>다시 불러오기</Text>
+        </Pressable>
+        : <View style={styles.row}><Text style={styles.stateText}>재료 목록을 마저 불러오고 있어요</Text></View>)}
       {showCreate && creating && <View style={styles.createPanel}>
         <Text style={styles.createTitle} numberOfLines={1}>'{name}' 새 재료</Text>
         <Text style={styles.createHint}>단위를 고르면 등록하고 레시피에 넣어요.</Text>
         <View style={styles.units} accessibilityRole="radiogroup">
-          {STOCK_UNITS.map(option => <Pressable key={option} onPress={() => setUnit(option)} disabled={saving}
+          {STOCK_UNITS.map(option => <Pressable key={option} onPress={() => setUnit(option)} disabled={locked}
             style={[styles.unitChip, unit === option && styles.unitChipActive]}
             accessibilityRole="radio" accessibilityState={{ checked: unit === option }} accessibilityLabel={`새 재료 단위 ${option}`}>
             <Text style={[styles.unitText, unit === option && styles.unitTextActive]}>{option}</Text>
           </Pressable>)}
         </View>
-        {canSeeCost && <TextInput style={styles.priceField} value={price} onChangeText={setPrice} editable={!saving}
+        {canSeeCost && <TextInput style={styles.priceField} value={price} onChangeText={setPrice} editable={!locked}
+          onFocus={reveal} onBlur={leave}
           keyboardType="numeric" placeholder={unit ? `단가 (1${unit}당, 원) · 모르면 비워 두기` : '단가 (원) · 모르면 비워 두기'}
           placeholderTextColor={Colors.gray400} accessibilityLabel="새 재료 단가" />}
         <View style={styles.actions}>
-          <Pressable style={styles.cancelBtn} onPress={() => { setCreating(false); setUnit(''); setPrice(''); }} disabled={saving} accessibilityRole="button">
+          <Pressable style={styles.cancelBtn} onPress={() => { setCreating(false); setUnit(''); setPrice(''); }} disabled={locked} accessibilityRole="button">
             <Text style={styles.cancelText}>취소</Text>
           </Pressable>
-          <Pressable style={[styles.saveBtn, (!unit || saving) && styles.saveBtnDisabled]} onPress={() => { void create(); }}
-            disabled={!unit || saving} accessibilityRole="button" accessibilityLabel="새 재료 등록하고 넣기"
-            accessibilityState={{ disabled: !unit || saving, busy: saving }}>
+          <Pressable style={[styles.saveBtn, (!unit || locked) && styles.saveBtnDisabled]} onPress={() => { void create(); }}
+            disabled={!unit || locked} accessibilityRole="button" accessibilityLabel="새 재료 등록하고 넣기"
+            accessibilityState={{ disabled: !unit || locked, busy: saving }}>
             {saving ? <ActivityIndicator size="small" color={Colors.white} /> : <Text style={styles.saveText}>등록하고 넣기</Text>}
           </Pressable>
         </View>
@@ -128,6 +152,7 @@ const styles = StyleSheet.create({
   rowMeta: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
   muted: { color: Colors.gray300 },
   createText: { flex: 1, fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.primary },
+  stateText: { flex: 1, fontFamily: Fonts.wantedRegular, fontSize: 14, color: Colors.gray500 },
   createPanel: { padding: 14, gap: 10 },
   createTitle: { fontFamily: Fonts.wantedBold, fontSize: 15, color: Colors.black },
   createHint: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500, marginTop: -4 },
