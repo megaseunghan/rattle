@@ -99,7 +99,7 @@ function missingPreferences(error: NotificationError): boolean {
   const description = [error.message, error.details, error.hint].filter(Boolean).join(' ');
   return description.includes('notification_user_settings') && (error.code === '42P01' || error.code === 'PGRST205');
 }
-export const PREFERENCES_UPDATE_MESSAGE = '알림 설정을 쓰려면 서버 업데이트가 필요해요.';
+export const PREFERENCES_UPDATE_MESSAGE = '알림 설정은 아직 준비 중이에요. 잠시 뒤에 다시 열어 주세요.';
 
 /** 내 알림 설정. 저장한 적 없는 항목은 켜짐으로 본다. */
 export async function getNotificationPreferences(storeId: string, userId: string): Promise<NotificationPreferences> {
