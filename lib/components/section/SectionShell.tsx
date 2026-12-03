@@ -41,7 +41,7 @@ function useSectionScope() {
   }), [noop, selectStoreScope, selectedMonth, viewState, setViewState]);
 }
 
-export function SectionShell({ title, children }: { title: string; children: ReactNode }) {
+export function SectionShell({ title, action, children }: { title: string; action?: { label: string; onPress: () => void }; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const { store } = useAuth();
   const { unreadCount } = useNotifications();
@@ -50,7 +50,7 @@ export function SectionShell({ title, children }: { title: string; children: Rea
     <View style={[styles.shell, { paddingBottom: insets.bottom }]} testID="section-shell">
       <GlassBackdrop />
       <View style={{ paddingTop: insets.top }}>
-        <StoreAppBar name={store?.name ?? '매장'} title={title} unreadCount={unreadCount}
+        <StoreAppBar name={store?.name ?? '매장'} title={title} unreadCount={unreadCount} action={action}
           onBack={() => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)'); }}
           onNotifications={() => router.push('/notifications')} />
       </View>

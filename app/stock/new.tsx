@@ -15,7 +15,7 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
@@ -25,32 +25,38 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 
 import { STOCK_UNITS } from '../../lib/utils/unit';
+import { parsePriceOrNull } from '../../lib/utils/price';
 
 export default function NewIngredientScreen() {
-  const { canManageStock, permissionsReady } = useStorePermissions();
+  const { canManageStock, permissionsReady, canSeeCost: canSeePrice } = useStorePermissions();
   const { store } = useAuth();
   if (!canManageStock) return <SafeAreaView style={styles.container}>
     <AppBar title="식자재 등록" onBack={() => router.back()} />
     <ErrorMessage message={permissionsReady ? '식자재 등록 권한이 없어요.' : '매장과 직원 권한을 확인한 뒤 다시 열어 주세요.'} />
   </SafeAreaView>;
-  return <NewIngredientScreenForm key={store?.id} />;
+  return <NewIngredientScreenForm key={store?.id} canSeePrice={canSeePrice} />;
 }
 
-function NewIngredientScreenForm() {
+/** canSeePrice: 파트타이머가 아니면 단가를 적는다(권한 표 2026-12-03). */
+function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const { store } = useAuth();
   const { create } = useIngredients();
   const { categories } = useCategories();
+  // 재고 확인 시트의 '품목 추가하기'는 그 분류를 미리 고른 채 연다(S07).
+  const { category: categoryParam } = useLocalSearchParams<{ category?: string }>();
+  const initialCategory = typeof categoryParam === 'string' ? categoryParam.slice(0, 40) : '';
 
   const [name, setName] = useState('');
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(initialCategory);
   const [unit, setUnit] = useState<string>(STOCK_UNITS[0]);
   const [currentStock, setCurrentStock] = useState('0');
   const [minStock, setMinStock] = useState('0');
-  const [lastPrice, setLastPrice] = useState('0');
+  // 단가는 빈칸(모름)에서 시작한다. 0원과 구분한다.
+  const [lastPrice, setLastPrice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const isDirty = name.trim().length > 0 || category.trim().length > 0
-    || currentStock !== '0' || minStock !== '0' || lastPrice !== '0';
+  const isDirty = name.trim().length > 0 || category !== initialCategory
+    || currentStock !== '0' || minStock !== '0' || lastPrice !== '';
   const bypassLeaveGuard = useConfirmLeave(isDirty, { message: '지금 나가면 입력한 재고 정보가 저장되지 않아요.' });
 
   async function handleSubmit() {
@@ -69,7 +75,9 @@ function NewIngredientScreenForm() {
         unit,
         current_stock: parseFloat(currentStock) || 0,
         min_stock: parseFloat(minStock) || 0,
-        last_price: parseFloat(lastPrice) || 0,
+        // 단가를 볼 수 없는 역할이 추가한 품목은 단가 '모름'으로 둔다.
+        // 빈칸·숫자가 아닌 값은 '모름'(null), 0원과 구분한다.
+        last_price: canSeePrice ? parsePriceOrNull(lastPrice) : null,
       });
       bypassLeaveGuard();
       router.back();
@@ -167,15 +175,17 @@ function NewIngredientScreenForm() {
             </View>
           </View>
 
-          <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>
-          <TextInput
-            style={[styles.input, styles.numericInput]}
-            value={lastPrice}
-            onChangeText={setLastPrice}
-            keyboardType="numeric"
-            placeholder="0"
-            placeholderTextColor={Colors.gray400}
-          />
+          {canSeePrice && <>
+            <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>
+            <TextInput
+              style={[styles.input, styles.numericInput]}
+              value={lastPrice}
+              onChangeText={setLastPrice}
+              keyboardType="numeric"
+              placeholder="미확인"
+              placeholderTextColor={Colors.gray400}
+            />
+          </>}
 
           <View style={styles.hint}>
             <Text style={styles.hintText}>

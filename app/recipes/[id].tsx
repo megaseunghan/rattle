@@ -20,14 +20,14 @@ import { recipeLineCost } from '../../lib/utils/unit';
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { store } = useAuth();
-  const { canReadRecipes, canManageRecipes, isAdmin } = useStorePermissions();
+  const { canReadRecipes, canManageRecipes, canSeeCost } = useStorePermissions();
   const [recipe, setRecipe] = useState<RecipeWithIngredients | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const deleteAccess = useRef({ allowed: false, storeId: store?.id, id });
-  deleteAccess.current = { allowed: canManageRecipes && isAdmin, storeId: store?.id, id };
+  deleteAccess.current = { allowed: canManageRecipes, storeId: store?.id, id };
   const loadRequest = useRef(0);
   const loadRecipe = useCallback(async () => {
     const request = ++loadRequest.current;
@@ -35,7 +35,8 @@ export default function RecipeDetailScreen() {
     try {
       setLoading(true);
       setError(null);
-      const data = await getRecipeById(id);
+      // 원가·재료 줄 단가는 파트타이머가 아닐 때만 받는다(서버도 막음).
+      const data = await getRecipeById(id, { includeCost: canSeeCost });
       if (request !== loadRequest.current) return;
       if (data.store_id !== store.id) throw new UserFacingError('현재 매장의 레시피가 아니에요.');
       setRecipe(data);
@@ -44,7 +45,7 @@ export default function RecipeDetailScreen() {
     } finally {
       if (request === loadRequest.current) setLoading(false);
     }
-  }, [id, store?.id, canReadRecipes]);
+  }, [id, store?.id, canReadRecipes, canSeeCost]);
 
   useFocusEffect(useCallback(() => {
     void loadRecipe();
@@ -52,7 +53,7 @@ export default function RecipeDetailScreen() {
   }, [loadRecipe]));
 
   async function handleDelete() {
-    if (!canManageRecipes || !isAdmin || recipe?.store_id !== store?.id) return;
+    if (!canManageRecipes || recipe?.store_id !== store?.id) return;
     Alert.alert('레시피 삭제', `"${recipe?.name}" 레시피를 삭제하시겠습니까?`, [
       { text: '취소', style: 'cancel' },
       {
@@ -62,7 +63,7 @@ export default function RecipeDetailScreen() {
           if (!deleteAccess.current.allowed || deleteAccess.current.id !== id || deleteAccess.current.storeId !== recipe?.store_id) return;
           try {
             setSaving(true);
-            await deleteRecipe(id);
+            await deleteRecipe(id, recipe?.photo_path);
             router.back();
           } catch (e: any) {
             Alert.alert('삭제 실패', getErrorMessage(e));
@@ -132,14 +133,15 @@ export default function RecipeDetailScreen() {
               <Text style={styles.recipeName}>{recipe.name}</Text>
               <Text style={styles.recipeCategory}>{recipe.category}</Text>
             </View>
-            <View style={styles.priceBadge}>
+            {/* 판매가·원가·마진은 파트타이머에게만 숨김(권한 표 2026-12-03) */}
+            {canSeeCost && <View style={styles.priceBadge}>
               <NumericText style={styles.priceValue}>{recipe.selling_price.toLocaleString()}원</NumericText>
-            </View>
+            </View>}
           </View>
 
-          <View style={styles.divider} />
+          {canSeeCost && <View style={styles.divider} />}
 
-          <View style={styles.statsRow}>
+          {canSeeCost && <View style={styles.statsRow}>
             <View style={styles.statBox}>
               <Text style={styles.statLabel}>원가</Text>
               <NumericText style={styles.statValue}>{costKnown ? `${cost.toLocaleString()}원` : '확인 필요'}</NumericText>
@@ -152,11 +154,11 @@ export default function RecipeDetailScreen() {
               <Text style={styles.statLabel}>마진율</Text>
               <NumericText style={[styles.statValue, { color: marginColor }]}>{costKnown && marginRate !== null ? `${marginRate.toFixed(1)}%` : '확인 필요'}</NumericText>
             </View>
-          </View>
+          </View>}
         </View>
 
         <Text style={styles.sectionTitle}>재료 목록</Text>
-        {recipe.recipe_ingredients.length === 0 && <Text style={styles.statLabel}>{canManageRecipes ? '등록된 재료가 없어 원가와 마진을 계산할 수 없어요. 수정에서 재료를 추가해주세요.' : '등록된 재료가 없어 원가와 마진을 계산할 수 없어요.'}</Text>}
+        {recipe.recipe_ingredients.length === 0 && <Text style={styles.statLabel}>{!canSeeCost ? '아직 재료를 적지 않았어요.' : canManageRecipes ? '등록된 재료가 없어 원가와 마진을 계산할 수 없어요. 수정에서 재료를 추가해주세요.' : '등록된 재료가 없어 원가와 마진을 계산할 수 없어요.'}</Text>}
         <View style={styles.ingredientsCard}>
           {recipe.recipe_ingredients.map((ri, idx) => (
             <View key={idx} style={[styles.riRow, idx > 0 && styles.riBorder]}>
@@ -164,16 +166,16 @@ export default function RecipeDetailScreen() {
                 <Text style={styles.riName}>{ri.ingredient?.name ?? '재료 확인 필요'}</Text>
                 <Text style={styles.riQuantity}>{ri.quantity}{ri.unit}</Text>
               </View>
-              <View style={styles.riRight}>
+              {canSeeCost && <View style={styles.riRight}>
                 <NumericText style={styles.riCost}>
                   {ri.ingredient && ri.ingredient.last_price != null ? `${recipeLineCost(ri.quantity, ri.unit ?? ri.ingredient.unit, ri.ingredient).toLocaleString(undefined, { maximumFractionDigits: 0 })}원` : '확인 필요'}
                 </NumericText>
-              </View>
+              </View>}
             </View>
           ))}
         </View>
 
-        {isAdmin && canManageRecipes && recipe.store_id === store?.id && (
+        {canManageRecipes && recipe.store_id === store?.id && (
           <View style={styles.deleteContainer}>
             <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete} disabled={saving}>
               {saving ? <ActivityIndicator size="small" color={Colors.danger} /> : <Text style={styles.deleteBtnText}>레시피 삭제</Text>}
