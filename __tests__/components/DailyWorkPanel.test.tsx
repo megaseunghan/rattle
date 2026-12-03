@@ -197,3 +197,28 @@ test('돌려보내기는 이유를 적어야 누를 수 있다', () => {
   fireEvent.changeText(screen.getByLabelText('확인 메모'),'퇴근 시간 확인');
   expect(screen.getByRole('button',{name:'돌려보내기'})).not.toBeDisabled();
 });
+
+test('돌려보낸 날은 고치지 않아도 다시 저장해 확인할 수 있다', async () => {
+  mockRows=[{...row,status:'rejected'}];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByLabelText(/10월 2일\(금\) 8시간/));
+  expect(screen.getByRole('button',{name:'저장하기'})).not.toBeDisabled();
+  fireEvent.press(screen.getByText('저장하기'));
+  await waitFor(()=>expect(mockSave).toHaveBeenCalledWith('e','2026-10-02','480','휴게 제외',3));
+});
+test('메모를 바꾸면 저장할 수 있고, 앞뒤 공백만 붙인 메모는 바뀐 것으로 보지 않는다', () => {
+  mockRows=[row];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByLabelText('10월 2일(금) 8시간'));
+  fireEvent.changeText(screen.getByLabelText('일별 근무 입력 근거'),'휴게 제외 ');
+  expect(screen.getByRole('button',{name:'저장하기'})).toBeDisabled();
+  fireEvent.changeText(screen.getByLabelText('일별 근무 입력 근거'),'퇴근 기록 보고 고침');
+  expect(screen.getByRole('button',{name:'저장하기'})).not.toBeDisabled();
+});
+test('새 날 기본 시간은 그 달 가장 최근에 일한 날을 따른다', () => {
+  mockRows=[{...row,id:'a',work_date:'2026-10-01',worked_minutes:300},{...row,id:'b',work_date:'2026-10-05',worked_minutes:420},{...row,id:'c',work_date:'2026-10-06',worked_minutes:0,note:'휴무'}];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByText('다른 날 넣기'));
+  expect(within(screen.getByTestId('daily-sheet')).getByText('7시간')).toBeTruthy();
+  expect(within(screen.getByTestId('daily-sheet')).queryByText('5시간')).toBeNull();
+});
