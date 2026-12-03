@@ -295,6 +295,63 @@ it('S41 저장 중에 두 번 눌러도 한 번만 추가한다', async () => {
   fireEvent.press(screen.getByLabelText('품목 추가하기'));
   expect(mockCreate).toHaveBeenCalledTimes(1);
 });
+describe('S40 묶음 품목(RQ-43 A)', () => {
+  const packItem = () => ({ ...mockIngredient(), unit: 'g', current_stock: 10200, min_stock: 2000, pack_size: 1000, pack_label: '봉지' });
+  const read = () => require('../../lib/services/ingredients').getIngredientById as jest.Mock;
+  it('남은 양·기준을 봉지 수로 보이고, 손대지 않으면 저장된 g을 그대로 보낸다', async () => {
+    mockManage = true; mockAdmin = true;
+    read().mockResolvedValueOnce(packItem());
+    await renderAsync(<StockDetail />);
+    expect(screen.getByLabelText('지금 남은 양').props.value).toBe('10');
+    expect(screen.getByLabelText('적어요 기준').props.value).toBe('2');
+    expect(screen.getByText('한 봉지 1,000g')).toBeTruthy();
+    expect(screen.getByText('= 10,200g')).toBeTruthy();
+    expect(screen.getByText('뜯은 봉지는 이미 쓴 것으로 쳐요(재고 세기와 같아요).')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('품목 이름'), '새 원두');
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ name: '새 원두', current_stock: 10200, min_stock: 2000 }));
+  });
+  it('봉지 수를 고치면 봉지 수 × 한 봉지 양으로 저장한다', async () => {
+    mockManage = true; mockAdmin = true;
+    read().mockResolvedValueOnce(packItem());
+    await renderAsync(<StockDetail />);
+    fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '12');
+    fireEvent.changeText(screen.getByLabelText('적어요 기준'), '3');
+    expect(screen.getByText('= 12,000g')).toBeTruthy();
+    expect(screen.getByText('= 3,000g')).toBeTruthy();
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ current_stock: 12000, min_stock: 3000 }));
+  });
+  it('봉지 수가 정수가 아니면 칸 아래에 알리고 저장하지 않는다', async () => {
+    mockManage = true; mockAdmin = true;
+    read().mockResolvedValueOnce(packItem());
+    await renderAsync(<StockDetail />);
+    fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '2.5');
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(screen.getByText('봉지 수를 0 이상 정수로 적어 주세요.')).toBeTruthy();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+  it('묶음 크기를 바꾸는 중에는 저장된 묶음으로 적는다고 알린다', async () => {
+    mockManage = true; mockAdmin = true;
+    read().mockResolvedValueOnce(packItem());
+    await renderAsync(<StockDetail />);
+    fireEvent.changeText(screen.getByLabelText('한 봉지에 든 양, g'), '500');
+    expect(screen.getByText('남은 양은 저장된 묶음(한 봉지 1,000g)으로 적어요. 바꾼 묶음은 저장한 뒤부터 써요.')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '4');
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ current_stock: 4000, pack_size: 500, pack_label: '봉지' }));
+  });
+  it('파트타이머도 봉지 수로 적고 남은 양만 보낸다', async () => {
+    read().mockResolvedValueOnce(packItem());
+    await renderAsync(<StockDetail />);
+    expect(screen.getByText('유제품 · 한 봉지 1,000g')).toBeTruthy();
+    expect(screen.getByText('= 10,200g · 적어요 기준 2봉지')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '7');
+    expect(screen.getByText('= 7,000g · 적어요 기준 2봉지')).toBeTruthy();
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(mockUpdate).toHaveBeenCalledWith('i', { current_stock: 7000 });
+  });
+});
 it('재고 추가에서 단가 칸을 그대로 두면 0원이 아니라 모름(null)으로 저장한다', async () => {
   mockManage = true;
   render(<StockNew />);

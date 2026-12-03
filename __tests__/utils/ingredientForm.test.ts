@@ -1,4 +1,5 @@
 import {
+  amountTextToBase, baseAmountHint, initialAmountTexts, openedPackHelp,
   firstErrorField, packPriceHint, parseAmountOrZero, parsePriceInput, partTimeAmountHint, priceHelp, unitChangeNotice, validateIngredientForm,
 } from '../../lib/utils/ingredientForm';
 
@@ -49,6 +50,34 @@ it('묶음이 있으면 한 묶음 값을 보이고, 단가를 모르면 숨긴�
 });
 
 it('파트타이머 남은 양 아래에는 묶음 수와 적어요 기준을 함께 보인다', () => {
-  expect(partTimeAmountHint('10200', 2000, 'g', pack)).toBe('= 10봉지 · 적어요 기준 2,000g');
-  expect(partTimeAmountHint('10200', 2000, 'g', null)).toBe('적어요 기준 2,000g');
+  expect(partTimeAmountHint(10200, '2봉지', 'g', pack)).toBe('= 10,200g · 적어요 기준 2봉지');
+  expect(partTimeAmountHint(10200, '2,000g', 'g', null)).toBe('적어요 기준 2,000g');
+  expect(partTimeAmountHint(null, '2봉지', 'g', pack)).toBe('적어요 기준 2봉지');
+});
+
+describe('S40 묶음 품목은 남은 양·기준을 묶음 수로 적는다(RQ-43 A)', () => {
+  it('처음 글: 남은 양은 온전한 묶음만, 기준은 소수 묶음까지', () => {
+    expect(initialAmountTexts(10200, 2000, pack)).toEqual({ current: '10', min: '2' });
+    expect(initialAmountTexts(999, 1500, pack)).toEqual({ current: '0', min: '1.5' });
+    expect(initialAmountTexts(1234.5, 2000, null)).toEqual({ current: '1234.5', min: '2000' });
+  });
+  it('칸 글 → 저장할 양: 묶음 수 × 한 묶음 양, 빈칸은 0', () => {
+    expect(amountTextToBase('11', pack, 'current')).toBe(11000);
+    expect(amountTextToBase('', pack, 'current')).toBe(0);
+    expect(amountTextToBase('1.5', pack, 'current')).toBeNull(); // 남은 양은 정수 묶음만(재고 세기와 같음)
+    expect(amountTextToBase('1.5', pack, 'min')).toBe(1500);
+    expect(amountTextToBase('-1', pack, 'min')).toBeNull();
+    expect(amountTextToBase('1,200', null, 'current')).toBe(1200);
+    expect(amountTextToBase('3', { size: 0.355, label: '병' }, 'current')).toBe(1.065); // 소수 오차 정리
+  });
+  it('묶음 수가 정수가 아니면 묶음 이름으로 알린다', () => {
+    expect(validateIngredientForm({ ...base, currentText: '2.5', entryPack: pack }).current).toBe('봉지 수를 0 이상 정수로 적어 주세요.');
+    expect(validateIngredientForm({ ...base, currentText: '2', minText: '0.5', entryPack: pack })).toEqual({});
+  });
+  it('안내 문구', () => {
+    expect(baseAmountHint(10000, 'g')).toBe('= 10,000g');
+    expect(baseAmountHint(null, 'g')).toBeNull();
+    expect(openedPackHelp(pack)).toBe('뜯은 봉지는 이미 쓴 것으로 쳐요(재고 세기와 같아요).');
+    expect(openedPackHelp({ size: 1, label: '팩' })).toBe('뜯은 팩은 이미 쓴 것으로 쳐요(재고 세기와 같아요).');
+  });
 });

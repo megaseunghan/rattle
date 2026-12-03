@@ -3,8 +3,8 @@
  * 오류는 창 대신 칸 아래에 보이고, 화면은 첫 오류 칸으로 올라간다.
  * 재고·기준은 품목 단위(g·ml 등)로 적는다. 묶음은 아래 '= 10봉지' 환산만 보인다.
  */
-import { formatQuantity, parseQuantityInput } from './stockCheck';
-import { wholePacks, type Pack } from './pack';
+import { formatQuantity, josa, parseQuantityInput } from './stockCheck';
+import { packsToQuantity, parsePackCountInput, wholePacks, type Pack } from './pack';
 
 export type IngredientField = 'name' | 'pack' | 'current' | 'min' | 'price';
 export type IngredientFormErrors = Partial<Record<IngredientField, string>>;
@@ -43,14 +43,19 @@ export interface IngredientFormInput {
   canManage: boolean;
   /** 파트타이머는 단가를 보지도 보내지도 않는다. */
   canSeePrice: boolean;
+  /** S40 묶음 품목은 남은 양·기준을 묶음 수로 적는다(RQ-43 A). 없으면 품목 단위. */
+  entryPack?: Pack | null;
 }
 
 export function validateIngredientForm(input: IngredientFormInput): IngredientFormErrors {
   const errors: IngredientFormErrors = {};
   if (input.canManage && !input.name.trim()) errors.name = '품목 이름을 적어 주세요.';
   if (input.canManage && input.pack === 'invalid') errors.pack = `한 ${input.packLabel}에 든 양을 0보다 큰 숫자로 적어 주세요.`;
-  if (parseAmountOrZero(input.currentText) === null) errors.current = AMOUNT_ERROR;
-  if (input.canManage && parseAmountOrZero(input.minText) === null) errors.min = AMOUNT_ERROR;
+  const pack = input.entryPack ?? null;
+  if (amountTextToBase(input.currentText, pack, 'current') === null) {
+    errors.current = pack ? `${pack.label} 수를 0 이상 정수로 적어 주세요.` : AMOUNT_ERROR;
+  }
+  if (input.canManage && amountTextToBase(input.minText, pack, 'min') === null) errors.min = AMOUNT_ERROR;
   if (input.canManage && input.canSeePrice && parsePriceInput(input.priceText) === 'invalid') errors.price = PRICE_ERROR;
   return errors;
 }
@@ -78,10 +83,51 @@ export function packPriceHint(priceText: string, pack: Pack | null): string | nu
   return `1${pack.label} = ${Math.round(price * pack.size).toLocaleString('ko-KR')}원`;
 }
 
-/** 파트타이머 남은 양 칸 아래: '= 10봉지 · 적어요 기준 2,000g'. */
-export function partTimeAmountHint(currentText: string, minStock: number, unit: string, pack: Pack | null): string {
-  const min = `적어요 기준 ${formatQuantity(minStock)}${unit}`;
-  const current = parseAmountOrZero(currentText);
-  if (!pack || current === null) return min;
-  return `= ${formatQuantity(wholePacks(current, pack))}${pack.label} · ${min}`;
+/** 파트타이머 남은 양 칸 아래. 묶음이면 '= 10,000g · 적어요 기준 2봉지', 아니면 '적어요 기준 2,000g'. base는 저장할 양. */
+export function partTimeAmountHint(base: number | null, minLabel: string, unit: string, pack: Pack | null): string {
+  const min = `적어요 기준 ${minLabel}`;
+  if (!pack || base === null) return min;
+  return `= ${formatQuantity(base)}${unit} · ${min}`;
+}
+
+/**
+ * S40 남은 양·기준 칸의 처음 글(RQ-43 A, 2026-12-03). 저장된 묶음이 있으면 묶음 수로 보인다.
+ * 남은 양은 재고 세기 시트와 같이 온전한 묶음만 센다(뜯은 묶음은 이미 쓴 것, RQ-25).
+ * 기준은 묶음의 소수 둘째 자리까지 보인다(1,500g / 1,000g → '1.5').
+ */
+export function initialAmountTexts(current: number, min: number, pack: Pack | null): { current: string; min: string } {
+  const plain = (value: number) => formatQuantity(value).replace(/,/g, '');
+  if (!pack) return { current: plain(current), min: plain(min) };
+  return { current: String(wholePacks(current, pack)), min: plain(min / pack.size) };
+}
+
+/**
+ * 칸 글 → 저장할 품목 단위 양. 빈칸은 0. 묶음이면 남은 양은 정수 묶음 수, 기준은 소수 묶음 수도 받는다.
+ * 잘못 적었으면 null.
+ */
+export function amountTextToBase(text: string, pack: Pack | null, kind: 'current' | 'min'): number | null {
+  if (text.trim() === '') return 0;
+  if (!pack) return parseQuantityInput(text);
+  const count = kind === 'current' ? parsePackCountInput(text) : parseQuantityInput(text);
+  return count === null ? null : packsToQuantity(count, pack);
+}
+
+/** 묶음 칸 아래 '= 10,000g'. */
+export function baseAmountHint(base: number | null, unit: string): string | null {
+  return base === null ? null : `= ${formatQuantity(base)}${unit}`;
+}
+
+/** 묶음 품목 남은 양 카드 아래: '뜯은 봉지는 이미 쓴 것으로 쳐요(재고 세기와 같아요).' */
+export function openedPackHelp(pack: Pack): string {
+  return `뜯은 ${pack.label}${josa(pack.label, '은', '는')} 이미 쓴 것으로 쳐요(재고 세기와 같아요).`;
+}
+
+/** 묶음 설정을 바꿨을 때: 남은 양은 저장된 묶음으로 적는다(입력 중 묶음 크기가 바뀌어 숫자가 흔들리지 않게). */
+export function savedPackEntryNotice(pack: Pack, unit: string): string {
+  return `남은 양은 저장된 묶음(한 ${pack.label} ${formatQuantity(pack.size)}${unit})으로 적어요. 바꾼 묶음은 저장한 뒤부터 써요.`;
+}
+
+/** '한 봉지 1,000g' */
+export function packSizeLabel(pack: Pack, unit: string): string {
+  return `한 ${pack.label} ${formatQuantity(pack.size)}${unit}`;
 }
