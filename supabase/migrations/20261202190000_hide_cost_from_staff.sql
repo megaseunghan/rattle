@@ -7,12 +7,14 @@
 -- 방식: 칸 단위 SELECT 권한. 표 전체 SELECT를 회수하고 원가가 아닌 칸만 다시 준다.
 --   ※ 이 표들은 이제 select('*')로 읽을 수 없다. 앱은 칸 이름을 적어 읽는다.
 --   ※ 이 표에 칸을 새로 더하면 authenticated에 그 칸의 SELECT를 따로 GRANT해야 한다(원가가 아닌 칸만).
---   쓰기(INSERT/UPDATE) 권한과 RLS는 바꾸지 않는다. 매입 등록 함수(SECURITY DEFINER)의 단가 반영도 그대로다.
--- 재실행: REVOKE/GRANT와 CREATE OR REPLACE라 다시 실행해도 같은 결과다.
+--   쓰기(INSERT/UPDATE) 권한과 쓰기 RLS는 바꾸지 않는다. 7절은 원격과 같은 읽기 정책을 명시한다(DROP IF EXISTS 후 CREATE).
+--   매입 등록 함수(SECURITY DEFINER)의 단가 반영도 그대로다.
+-- 재실행: REVOKE/GRANT, CREATE OR REPLACE, DROP POLICY IF EXISTS 후 CREATE라 다시 실행해도 같은 결과다.
 -- 적용 순서(중요): 예전 앱은 select('*')·recipe_costs 직접 조회라 이 파일 적용 뒤 사장·점장 포함 전원의 재고·레시피 조회가 막힌다.
 --   새 앱(칸 지정 조회, 함수가 없으면 PGRST202일 때만 예전 경로)을 production에 발행하고 실기기 수신을 확인한 뒤에 적용한다.
 --   20261202191000(파트타이머 수량 저장 보정)은 이 파일과 독립이라 먼저 적용해도 된다.
 BEGIN;
+SET LOCAL lock_timeout = '5s';
 
 -- 1. 재료: 단가(last_price), 매입 전 단가(price_before_purchases)
 REVOKE SELECT ON public.ingredients FROM PUBLIC, anon, authenticated;

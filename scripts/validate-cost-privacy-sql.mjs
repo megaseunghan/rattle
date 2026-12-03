@@ -147,6 +147,10 @@ check((await rows(users.regular, `SELECT ${RECIPE_COLS} FROM public.recipes ORDE
 check((await rows(users.part, `SELECT r.name, ri.quantity, i.name AS ingredient, i.unit FROM public.recipes r
   JOIN public.recipe_ingredients ri ON ri.recipe_id = r.id JOIN public.ingredients i ON i.id = ri.ingredient_id
   WHERE r.id = '${recipe.latte}' ORDER BY i.name`)).map(r => r.ingredient), ['우유', '원두'], 'part-timer reads recipe ingredients (embed)');
+// 재료 줄 표를 직접 읽어도 그 매장 줄만(정책 범위: 승인된 매장 멤버).
+check((await rows(users.part, 'SELECT recipe_id FROM public.recipe_ingredients')).length, 4, 'part-timer reads only own store recipe lines');
+check((await rows(users.outsider, `SELECT 1 FROM public.recipe_ingredients WHERE recipe_id = '${recipe.latte}'`)).length, 0, 'outsider cannot read other store lines');
+check((await rows(users.pending, 'SELECT 1 FROM public.recipe_ingredients')).length, 0, 'pending member reads no lines');
 check((await rows(users.regular, 'SELECT id, order_id, ingredient_id, quantity, unit FROM public.order_items')).length, 1, 'regular reads order item without price');
 check((await rows(users.outsider, `SELECT id FROM public.ingredients WHERE store_id = '${store}'`)).length, 0, 'outsider still blocked by RLS');
 

@@ -113,8 +113,7 @@ it.each([false, true])('재고 추가: 정규직과 사장·점장(관리자 %s)
   render(<StockNew />);
   expect(screen.getByText(/가격 \(1/)).toBeTruthy();
   fireEvent.changeText(screen.getByPlaceholderText('예) 원두, 우유, 설탕'), '가상 품목');
-  // 단가 칸은 숫자 칸 중 마지막(개수·품절 기준 다음)
-  fireEvent.changeText(screen.getAllByDisplayValue('0').at(-1)!, '5');
+  fireEvent.changeText(screen.getByPlaceholderText('미확인'), '5');
   await fireEventAsync.press(screen.getByText('등록'));
   expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '가상 품목', last_price: 5 }));
 });
@@ -280,11 +279,10 @@ it.each([['정규직', false], ['사장·점장', true]] as const)('%s 레시피
   expect(screen.getByText('30원')).toBeTruthy();
   expect(screen.getByText(/단가 3원/)).toBeTruthy();
 });
-it('재고 추가에서 단가 칸을 비우면 0원이 아니라 모름(null)으로 저장한다', async () => {
+it('재고 추가에서 단가 칸을 그대로 두면 0원이 아니라 모름(null)으로 저장한다', async () => {
   mockManage = true;
   render(<StockNew />);
   fireEvent.changeText(screen.getByPlaceholderText('예) 원두, 우유, 설탕'), '가상 품목');
-  fireEvent.changeText(screen.getAllByDisplayValue('0').at(-1)!, '');
   await fireEventAsync.press(screen.getByText('등록'));
   expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ last_price: null }));
 });

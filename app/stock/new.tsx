@@ -25,6 +25,7 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 
 import { STOCK_UNITS } from '../../lib/utils/unit';
+import { parsePriceOrNull } from '../../lib/utils/price';
 
 export default function NewIngredientScreen() {
   const { canManageStock, permissionsReady, canSeeCost: canSeePrice } = useStorePermissions();
@@ -50,11 +51,12 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const [unit, setUnit] = useState<string>(STOCK_UNITS[0]);
   const [currentStock, setCurrentStock] = useState('0');
   const [minStock, setMinStock] = useState('0');
-  const [lastPrice, setLastPrice] = useState('0');
+  // 단가는 빈칸(모름)에서 시작한다. 0원과 구분한다.
+  const [lastPrice, setLastPrice] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const isDirty = name.trim().length > 0 || category !== initialCategory
-    || currentStock !== '0' || minStock !== '0' || lastPrice !== '0';
+    || currentStock !== '0' || minStock !== '0' || lastPrice !== '';
   const bypassLeaveGuard = useConfirmLeave(isDirty, { message: '지금 나가면 입력한 재고 정보가 저장되지 않아요.' });
 
   async function handleSubmit() {
@@ -74,8 +76,8 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
         current_stock: parseFloat(currentStock) || 0,
         min_stock: parseFloat(minStock) || 0,
         // 단가를 볼 수 없는 역할이 추가한 품목은 단가 '모름'으로 둔다.
-        // 빈칸은 '모름'(null), 0원과 구분한다.
-        last_price: canSeePrice && lastPrice.trim() !== '' ? parseFloat(lastPrice) || 0 : null,
+        // 빈칸·숫자가 아닌 값은 '모름'(null), 0원과 구분한다.
+        last_price: canSeePrice ? parsePriceOrNull(lastPrice) : null,
       });
       bypassLeaveGuard();
       router.back();
@@ -180,7 +182,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
               value={lastPrice}
               onChangeText={setLastPrice}
               keyboardType="numeric"
-              placeholder="0"
+              placeholder="미확인"
               placeholderTextColor={Colors.gray400}
             />
           </>}

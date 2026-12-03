@@ -44,6 +44,7 @@ import { updateIngredient } from '../../lib/services/ingredients';
 import { Ingredient } from '../../types';
 import { recipeLineCost, recipeUnitOptionsFor } from '../../lib/utils/unit';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
+import { parsePriceOrNull } from '../../lib/utils/price';
 
 interface RecipeIngredientForm {
   ingredient: Ingredient;
@@ -245,8 +246,8 @@ function NewRecipeScreenForm() {
         name: newName.trim(),
         unit: newUnit.trim(),
         // 단가를 볼 수 없는 역할은 단가를 적지 않는다(모름으로 두고 매입·관리자가 채움).
-        // 빈칸은 '모름'(null), 0원과 구분한다.
-        last_price: canSeeCost && newPrice.trim() !== '' ? parseFloat(newPrice) || 0 : null,
+        // 빈칸·숫자가 아닌 값은 '모름'(null), 0원과 구분한다.
+        last_price: canSeeCost ? parsePriceOrNull(newPrice) : null,
         category: '기타',
         current_stock: 0,
         min_stock: 0,
