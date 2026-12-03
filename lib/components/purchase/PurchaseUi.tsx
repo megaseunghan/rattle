@@ -116,7 +116,7 @@ export function FieldError({ message }: { message?: string }) {
 /** 이보다 낮으면 화면 아래에 붙은 키보드가 아니라 떠 있는 키보드·도구막대로 본다(바 아래 여백 유지) */
 const MIN_DOCKED_KEYBOARD_HEIGHT = 120;
 
-function useKeyboardShown(): boolean {
+export function useKeyboardShown(): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -138,6 +138,38 @@ export function BottomBar({ total, children, onLayout }: { total: number; childr
       <Text style={ui.barValue} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{won(total)}<Text style={ui.barUnit}>원</Text></Text>
     </View>
     {children}
+  </SafeAreaView>;
+}
+
+/**
+ * 매입 등록 맨 위 합계 카드(S29 v2 A안, 2026-11-30): 적는 즉시 바뀌는 합계와 개수만 둔다(카테고리별 합 막대는 없음).
+ * 처음엔 0원을 회색으로 보이고 '아직 적은 게 없어요'라고 알린다(입력이 0건인 실제 0원이라 미확인 금액이 아니다).
+ */
+export function PurchaseTotalCard({ total, count, unit }: { total: number; count: number; unit: '품목' | '카테고리' }) {
+  return <View style={ui.totalWrap}>
+    <View style={ui.totalCard}>
+      <View style={ui.totalMain} accessible accessibilityLabel={`합계 ${won(total)}원`}>
+        <Text style={ui.totalLabel}>합계</Text>
+        <Text style={[ui.totalValue, !total && ui.totalZero]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>
+          {won(total)}<Text style={ui.totalUnit}>원</Text>
+        </Text>
+      </View>
+      <Text style={ui.totalCount} numberOfLines={1}>{count ? `${unit} ${count}개` : '아직 적은 게 없어요'}</Text>
+    </View>
+  </View>;
+}
+
+/** 매입 등록 아래 고정 '저장하기'. 저장할 수 없으면 꺼 두고 이유를 한 줄로 알린다. */
+export function PurchaseSaveBar({ label, accessibilityLabel, hint, disabled, onPress, onLayout }: {
+  label: string; accessibilityLabel: string; hint?: string; disabled: boolean; onPress: () => void; onLayout?: (event: LayoutChangeEvent) => void;
+}) {
+  const keyboardShown = useKeyboardShown();
+  return <SafeAreaView testID="purchase-save-bar" edges={keyboardShown ? [] : ['bottom']} style={ui.saveBar} onLayout={onLayout}>
+    {!!hint && <Text style={ui.saveHint}>{hint}</Text>}
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled }} disabled={disabled}
+      onPress={onPress} style={[ui.saveButton, disabled && ui.saveButtonOff]}>
+      <Text style={[ui.saveText, disabled && ui.saveTextOff]}>{label}</Text>
+    </TouchableOpacity>
   </SafeAreaView>;
 }
 
@@ -244,4 +276,18 @@ export const ui = StyleSheet.create({
   input: { minHeight: 44, borderWidth: 1, borderColor: Colors.homeBorder, borderRadius: 10, paddingHorizontal: 10, backgroundColor: Colors.white, fontFamily: Fonts.geistSemiBold, fontVariant: ['tabular-nums'], fontSize: 15, color: Colors.black },
   hint: { width: '100%', fontFamily: Fonts.wantedRegular, fontSize: 12.5, color: Colors.gray600 },
   rowLine: { borderTopWidth: 1, borderTopColor: Colors.hairline },
+  totalWrap: { paddingHorizontal: 16, paddingBottom: 12, backgroundColor: Colors.homeCanvas },
+  totalCard: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, paddingHorizontal: 20, paddingVertical: 16, borderRadius: 20, backgroundColor: Colors.white },
+  totalMain: { flexShrink: 1, minWidth: 0 },
+  totalLabel: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.gray500 },
+  totalValue: { marginTop: 2, fontFamily: Fonts.geistSemiBold, fontVariant: ['tabular-nums'], fontSize: 24, letterSpacing: -0.3, color: Colors.black },
+  totalZero: { color: Colors.gray400 },
+  totalUnit: { fontFamily: Fonts.wantedSemiBold, fontSize: 19 },
+  totalCount: { flexShrink: 0, paddingBottom: 4, fontFamily: Fonts.wantedMedium, fontSize: 13, color: Colors.gray500 },
+  saveBar: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, backgroundColor: Colors.homeCanvas },
+  saveHint: { marginBottom: 8, textAlign: 'center', fontFamily: Fonts.wantedMedium, fontSize: 13, color: Colors.gray500 },
+  saveButton: { minHeight: 56, borderRadius: 16, backgroundColor: Colors.action, alignItems: 'center', justifyContent: 'center' },
+  saveButtonOff: { backgroundColor: Colors.gray200 },
+  saveText: { fontFamily: Fonts.wantedBold, fontSize: 17, color: Colors.white },
+  saveTextOff: { color: Colors.gray400 },
 });

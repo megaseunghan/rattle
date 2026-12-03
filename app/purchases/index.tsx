@@ -5,7 +5,7 @@
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { useAuth } from '../../lib/contexts/AuthContext';
@@ -24,6 +24,7 @@ import { CategoryManageModal } from '../../lib/components/CategoryManageModal';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { usePurchaseCategories } from '../../lib/hooks/usePurchaseCategories';
 import { usePurchaseLedger } from '../../lib/hooks/usePurchaseLedger';
+import { usePurchaseTempDrafts } from '../../lib/hooks/usePurchaseTempDrafts';
 import { useRefreshOnReturn } from '../../lib/query/useRefreshOnReturn';
 
 type LedgerTab = 'calendar' | 'list';
@@ -51,6 +52,10 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
 
   const category = usePurchaseCategories({ active });
   useRefreshOnReturn({ active, storeId: store?.id, domains: PURCHASE_SCREEN_DOMAINS });
+  // 매입 등록에서 임시 저장하고 돌아오면 바로 보이게, 화면에 돌아올 때마다 기기 안 목록을 다시 읽는다.
+  const tempDrafts = usePurchaseTempDrafts();
+  const { reload: reloadTempDrafts } = tempDrafts;
+  useFocusEffect(useCallback(() => { if (active) void reloadTempDrafts(); }, [active, reloadTempDrafts]));
   const openPurchase = useCallback((id: string) => { setOpenDate(null); router.push(`/purchases/${id}`); }, []);
   const resetSupplier = useCallback(() => setSupplier(null), [setSupplier]);
   const ledger = usePurchaseLedger({ month, today, active, categories: category.categories, categoriesLoading: category.loading, supplier,
@@ -87,6 +92,8 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(shiftMonth(month, -1))} onNext={() => changeMonth(shiftMonth(month, 1))} tabs={TABS} activeTab={tab} onTab={setTab} />
         <LedgerSummaryCard title={ledger.title} state={summary} bars={{ items: ledger.bars, onSelect: changeMonth }} />
+        {tempDrafts.drafts.length > 0 && <LedgerNote text={`임시 저장한 매입이 ${tempDrafts.drafts.length}건 있어요`} actionLabel="이어서 적기"
+          onAction={() => { setOpenDate(null); router.push('/purchases/new'); }} />}
         {ledger.summary.kind === 'error' && ledger.summary.stale && <LedgerNote text="마지막으로 받은 매입이에요. 다시 불러와 확인해 주세요." actionLabel="다시 불러오기" onAction={retry} />}
         {ledger.supplierNotice && <LedgerNote text="고른 거래처의 매입이 이 달에 없어 거래처 거르기를 풀었어요." actionLabel="확인" onAction={ledger.dismissSupplierNotice} />}
         {showBody && ledger.hasFilter && <LedgerNote text={`${filterText}만 보고 있어요`} actionLabel="풀기"
