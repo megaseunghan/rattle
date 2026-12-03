@@ -1,20 +1,35 @@
 import { supabase } from '../supabase';
 import { AppNotification, NotificationCategory } from '../../types';
+import { UserFacingError } from '../utils/error';
 
-export interface NotificationSettingDef {
-  key: string;
-  group: '재고' | '매출·손익';
+/** 사람마다 켜고 끄는 알림(질문함 #32, 권한 표 ④). 실제로 오는 알림만 둔다. 행이 없으면 켜짐. */
+export type NotificationPreferenceKey = 'stock_low' | 'attendance' | 'member_requests';
+export type NotificationPreferences = Record<NotificationPreferenceKey, boolean>;
+
+export interface NotificationPreferenceDef {
+  key: NotificationPreferenceKey;
+  group: '재고' | '근무' | '매장 참여';
   label: string;
   description: string;
-  default: boolean;
+  /** 사장·점장만 받는 알림(근태 소식·매장 참여 요청은 서버가 관리자에게만 보여 준다). */
+  managersOnly: boolean;
 }
 
-export const NOTIFICATION_SETTING_DEFS: NotificationSettingDef[] = [
-  { key: 'stock_low', group: '재고', label: '품절 임박 알림', description: '설정한 안전 수량 이하로 떨어졌을 때', default: true },
-  { key: 'stock_reported', group: '재고', label: '품절 보고 알림', description: '직원이 품절 품목을 보고했을 때', default: false },
-  { key: 'sales_daily_report', group: '매출·손익', label: '일일 마감 리포트', description: '영업 마감 시각에 그날의 매출·손익 요약', default: true },
-  { key: 'sales_margin_drop', group: '매출·손익', label: '마진율 급락 알림', description: '전월 대비 마진율이 5%p 이상 떨어졌을 때', default: false },
+export const NOTIFICATION_PREFERENCE_DEFS: readonly NotificationPreferenceDef[] = [
+  { key: 'stock_low', group: '재고', label: '품절 임박', description: '안전 수량 아래로 떨어지면 알려 줘요', managersOnly: false },
+  { key: 'attendance', group: '근무', label: '출퇴근 확인', description: '퇴근 기록이 빠졌거나, 인건비 기록에 실패했거나, 직원이 출퇴근 휴대폰을 바꿨을 때', managersOnly: true },
+  { key: 'member_requests', group: '매장 참여', label: '매장 참여 요청', description: '새 직원이 참여 코드로 신청했을 때', managersOnly: true },
 ];
+
+const PREFERENCE_KEYS = new Set<string>(NOTIFICATION_PREFERENCE_DEFS.map(def => def.key));
+
+/** 알림이 어느 설정을 따르는지. 매출·손익처럼 설정이 없는 종류는 null(항상 보인다). */
+export function preferenceKeyOf(notification: Pick<AppNotification, 'category'>): NotificationPreferenceKey | null {
+  if (notification.category === 'stock') return 'stock_low';
+  if (notification.category === 'attendance') return 'attendance';
+  if (notification.category === 'members') return 'member_requests';
+  return null;
+}
 
 /** 근태 알림은 서버가 만드는 종류만 보여 준다(기기 바뀜은 2026-12-03 권한 표: 사장·점장에게 알림). */
 const SHOWN_ATTENDANCE_TYPES = new Set(['attendance_missing_checkout', 'attendance_labor_failed', 'attendance_device_changed']);
@@ -65,10 +80,6 @@ export async function dismissNotification(storeId: string, userId: string, notif
   if (!confirmed.data) throw new Error('알림 삭제 결과를 확인하지 못했어요. 목록을 다시 확인해 주세요.');
 }
 
-export async function getUnreadCount(storeId: string): Promise<number> {
-  return (await getNotifications(storeId)).filter(notification => !notification.is_read).length;
-}
-
 export async function markNotificationRead(id: string): Promise<void> {
   const { error } = await supabase.from('notifications').update({ is_read: true }).eq('id', id);
   if (error) throw new Error(error.message);
@@ -79,35 +90,72 @@ export async function markAllNotificationsRead(storeId: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-export async function getNotificationSettings(storeId: string): Promise<Record<string, boolean>> {
-  const { data, error } = await supabase.from('notification_settings').select('setting_key, enabled').eq('store_id', storeId);
-  if (error) throw new Error(error.message);
-  const map: Record<string, boolean> = {};
-  NOTIFICATION_SETTING_DEFS.forEach(d => { map[d.key] = d.default; });
-  (data ?? []).forEach((row: any) => { map[row.setting_key] = row.enabled; });
-  return map;
+function defaultPreferences(): NotificationPreferences {
+  return { stock_low: true, attendance: true, member_requests: true };
 }
 
-export async function setNotificationSetting(storeId: string, key: string, enabled: boolean): Promise<void> {
-  const { error } = await supabase
-    .from('notification_settings')
-    .upsert({ store_id: storeId, setting_key: key, enabled }, { onConflict: 'store_id,setting_key' });
-  if (error) throw new Error(error.message);
+/** 20261204130000 적용 전 서버에는 사람별 설정 표가 없다. 표가 없을 때만 해당하며 권한·연결 오류는 그대로 올린다. */
+function missingPreferences(error: NotificationError): boolean {
+  const description = [error.message, error.details, error.hint].filter(Boolean).join(' ');
+  return description.includes('notification_user_settings') && (error.code === '42P01' || error.code === 'PGRST205');
+}
+export const PREFERENCES_UPDATE_MESSAGE = '알림 설정은 아직 준비 중이에요. 잠시 뒤에 다시 열어 주세요.';
+
+/** 내 알림 설정. 저장한 적 없는 항목은 켜짐으로 본다. */
+export async function getNotificationPreferences(storeId: string, userId: string): Promise<NotificationPreferences> {
+  const { data, error } = await supabase.from('notification_user_settings').select('setting_key, enabled')
+    .eq('store_id', storeId).eq('user_id', userId);
+  if (error) throw missingPreferences(error) ? new UserFacingError(PREFERENCES_UPDATE_MESSAGE) : new Error(error.message);
+  const preferences = defaultPreferences();
+  for (const row of (data ?? []) as { setting_key: string; enabled: boolean }[]) {
+    if (PREFERENCE_KEYS.has(row.setting_key)) preferences[row.setting_key as NotificationPreferenceKey] = row.enabled;
+  }
+  return preferences;
 }
 
-/** 설정이 켜져 있을 때만, dedupe_key 기준으로 중복 없이 알림 생성. 이미 존재하면 조용히 무시 */
+/** 내 알림 하나를 켜고 끈다. 같은 값을 다시 보내도 결과가 같다(다시 시도 안전). */
+export async function setNotificationPreference(storeId: string, userId: string, key: NotificationPreferenceKey, enabled: boolean): Promise<void> {
+  if (!storeId || !userId || !PREFERENCE_KEYS.has(key)) throw new UserFacingError('알림 설정을 다시 열어 주세요.');
+  const { error } = await supabase.from('notification_user_settings').upsert(
+    { store_id: storeId, user_id: userId, setting_key: key, enabled, updated_at: new Date().toISOString() },
+    { onConflict: 'store_id,user_id,setting_key' },
+  );
+  if (error) throw missingPreferences(error) ? new UserFacingError(PREFERENCES_UPDATE_MESSAGE) : new Error(error.message);
+}
+
+/** 내가 꺼 둔 알림을 뺀 목록. 목록과 안 읽은 수가 같은 결과를 쓴다. */
+export function filterByPreferences(notifications: AppNotification[], preferences: NotificationPreferences): AppNotification[] {
+  return notifications.filter(notification => {
+    const key = preferenceKeyOf(notification);
+    return key === null || preferences[key];
+  });
+}
+
+/** 알림 화면·탭 배지가 읽는 목록. 사람별 설정 표가 아직 없는 서버면 모두 켜짐으로 보여 준다(그 밖의 오류는 그대로 실패). */
+export async function getMyNotifications(storeId: string, userId: string, allowFinancial: boolean): Promise<AppNotification[]> {
+  const [notifications, preferences] = await Promise.all([
+    getNotifications(storeId, undefined, allowFinancial),
+    getNotificationPreferences(storeId, userId).catch((error: unknown) => {
+      if (error instanceof UserFacingError && error.message === PREFERENCES_UPDATE_MESSAGE) return defaultPreferences();
+      throw error;
+    }),
+  ]);
+  return filterByPreferences(notifications, preferences);
+}
+
+/**
+ * dedupe_key 기준으로 중복 없이 알림을 만든다. 이미 있으면 조용히 무시한다.
+ * 받을지 말지는 사람마다 다르므로(2026-12-03, 질문함 #32) 매장 설정으로 막지 않고, 각자 목록에서 settingKey로 거른다.
+ */
 export async function notifyIfEnabled(input: {
   storeId: string;
-  settingKey: string;
+  settingKey: NotificationPreferenceKey;
   category: NotificationCategory;
   type: string;
   title: string;
   message: string;
   dedupeKey: string;
 }): Promise<void> {
-  const settings = await getNotificationSettings(input.storeId);
-  if (!settings[input.settingKey]) return;
-
   await supabase.from('notifications').upsert(
     {
       store_id: input.storeId,

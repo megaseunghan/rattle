@@ -15,7 +15,8 @@ import { AppIcon } from '../../../icons/AppIcon';
 import { Skeleton, SkeletonGroup } from '../../skeleton';
 import { AlertCard, AlertCardShadow, STACK_STEP, type AlertCardItem } from './AlertCard';
 
-const TITLES: Record<HomeAlert['kind'], string> = {
+/** 알림 화면(S20) '확인할 일'도 같은 분류 이름을 쓴다. */
+export const TITLES: Record<HomeAlert['kind'], string> = {
   stock: '재고', fixedExpenseMissing: '고정비', tossNotSynced: '매출 동기화', monthClose: '월마감',
 };
 

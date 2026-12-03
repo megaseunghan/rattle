@@ -93,7 +93,7 @@ export function MoreTab({ active }: { active: boolean }) {
   }
 
   const storeRows = storeMenuRows(access);
-  const accountRows: MenuRowSpec[] = accountMenuRows({ isPreviewing, canChangePassword: provider === 'email' && canWrite(), canManageStore });
+  const accountRows: MenuRowSpec[] = accountMenuRows({ isPreviewing, canChangePassword: provider === 'email' && canWrite() });
   return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} testID="more-tab">
     <View style={styles.profile} accessible accessibilityLabel={`${displayName}, ${roleLabel}${store?.name ? `, ${store.name}` : ''}`}>
       <View style={styles.avatar}><Text style={styles.avatarText}>{displayName.slice(0, 1)}</Text></View>

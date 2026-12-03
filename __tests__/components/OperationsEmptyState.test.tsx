@@ -24,11 +24,11 @@ beforeEach(()=>{
 });
 it('체크리스트 조회 오류를 항목 미등록으로 표시하지 않는다',()=>{
  mockCleaning={...mockCleaning,error:'조회 실패',itemsReady:false}; render(<CleaningScreen/>);
- expect(screen.getByText('조회 실패')).toBeTruthy();expect(screen.queryByText('등록된 체크리스트가 없어요')).toBeNull();
+ expect(screen.getByText('조회 실패')).toBeTruthy();expect(screen.queryByText('아직 체크 항목이 없어요')).toBeNull();
  fireEvent.press(screen.getByText('다시 시도'));expect(mockRead).toHaveBeenCalledTimes(1);
 });
 it('체크리스트를 정상 조회한 빈 상태만 미등록으로 표시한다',()=>{
- render(<CleaningScreen/>);expect(screen.getByText('등록된 체크리스트가 없어요')).toBeTruthy();
+ render(<CleaningScreen/>);expect(screen.getByText('아직 체크 항목이 없어요')).toBeTruthy();
 });
 // 요청함(S17)은 근무표 편집 신청 목록으로 보내는 이동 화면이 됐다(2026-12-03 RQ-34) — RequestApprovalsRedirect.test.tsx
 it('직접 입력 매출 조회 실패는 매출 없음·0원으로 표시하지 않는다',async()=>{

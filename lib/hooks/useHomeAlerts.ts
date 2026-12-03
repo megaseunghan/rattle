@@ -99,9 +99,18 @@ export function useHomeAlerts(todaySales?: number, selectedStore?: Store, financ
       tossNotSynced: financial && tossLinked && todaySales === 0,
     }).filter(alert => !read.has(alert.key) && (alert.kind !== 'tossNotSynced' || todaySales === 0));
   }, [source, now, financial, tossLinked, todaySales]);
+  /** S20 '확인할 일'용: 홈에서 숨긴 것도 hidden 표시로 남긴다(처리하면 원천에서 사라진다). */
+  const allAlerts = useMemo(() => {
+    if (!source) return [];
+    const read = new Set(source.read);
+    return buildHomeAlerts({
+      stock: source.stock, now, fixedExpenseMissing: financial ? !source.hasFixed : undefined,
+      tossNotSynced: financial && tossLinked && todaySales === 0,
+    }).filter(alert => alert.kind !== 'tossNotSynced' || todaySales === 0).map(alert => ({ ...alert, hidden: read.has(alert.key) }));
+  }, [source, now, financial, tossLinked, todaySales]);
   const hasTarget = !!storeId && !!userId;
   const initialLoading = !!storeId && (!hasTarget || query.isPending && !query.isError);
   // initialLoading: 아직 한 번도 받은 적 없는 첫 불러오기(스켈레톤용). loading은 재조회까지 포함한다.
-  return { scope, alerts: hasTarget ? alerts : [], initialLoading, loading: initialLoading || !!storeId && query.isFetching,
+  return { scope, alerts: hasTarget ? alerts : [], allAlerts: hasTarget ? allAlerts : [], initialLoading, loading: initialLoading || !!storeId && query.isFetching,
     error: hasTarget && query.isError ? READ_ERROR : null, refetch, markRead, restoreRead };
 }

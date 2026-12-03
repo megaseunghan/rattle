@@ -53,7 +53,7 @@ it('손익을 공유받은 파트타이머는 매출(보기만)·재고·레시�
   expect(mockOpenSection).toHaveBeenCalledWith('sales');
 });
 
-it('파트타이머는 손익 공유가 없으면 재고·레시피 바로가기와 내 매장(청소)만 보고 멤버 목록을 부르지 않는다', () => {
+it('파트타이머는 손익 공유가 없으면 재고·레시피 바로가기와 내 매장(청소)·알림 설정을 보고 멤버 목록을 부르지 않는다', () => {
   mockRole = 'part_timer'; mockFinancial = false;
   render(<MoreTab active />);
   expect(screen.queryByRole('button', { name: '매출' })).toBeNull();
@@ -61,7 +61,8 @@ it('파트타이머는 손익 공유가 없으면 재고·레시피 바로가기
   expect(screen.getByRole('button', { name: '재고' })).toBeTruthy();
   expect(screen.getByText('내 매장')).toBeTruthy();
   expect(screen.queryByText('매장 관리')).toBeNull();
-  expect(screen.queryByText('알림 설정')).toBeNull();
+  // 권한 표 ④: 알림 설정은 사람마다 본인 것이라 파트타이머도 연다.
+  expect(screen.getByText('알림 설정')).toBeTruthy();
   expect(mockMembersRefetch).not.toHaveBeenCalled();
 });
 
@@ -74,7 +75,7 @@ it('맨 아래 작은 글자로 약관·개인정보처리방침·회원 탈퇴�
   mockCanWrite = false;
   view.rerender(<MoreTab active />);
   expect(screen.queryByText('회원 탈퇴')).toBeNull();
-  expect(screen.queryByText('비밀번호 변경')).toBeNull();
+  expect(screen.queryByText('비밀번호 바꾸기')).toBeNull();
 });
 
 it('로그아웃은 아래 시트에서 확인한 뒤에만 실행한다', async () => {

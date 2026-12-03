@@ -27,7 +27,7 @@ export default function RootLayout() {
   }
 
   if (scannerLaunch.checking) return <LoadingSpinner />;
-  if (scannerLaunch.error) return <ErrorMessage message="매장폰 등록 상태를 확인하지 못했어요. 다시 확인해주세요" onRetry={() => { void scannerLaunch.refetch(); }} />;
+  if (scannerLaunch.error) return <ErrorMessage message={"매장폰 등록 상태를 확인하지 못했어요.\n잠시 뒤 다시 시도해 주세요."} onRetry={() => { void scannerLaunch.refetch(); }} />;
   // Scanner mode has a navigator for replace(), with no route slot or app sync effects.
   // Rendering this surface for every incoming path also blocks links into other screens.
   if (scannerLaunch.scanner) {

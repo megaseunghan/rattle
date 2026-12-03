@@ -115,3 +115,10 @@ it('복원 저장 후 조회 실패는 복원 완료로 표시하지 않고 재�
   await act(async () => { expect(await result.current.restoreRead('stock:one')).toBe(true); });
   expect(result.current.alerts.map(alert => alert.key)).toContain('stock:one');
 });
+it('알림 화면용 전체 목록은 홈에서 숨긴 것도 숨김 표시로 남긴다', async () => {
+  mockGetReads.mockResolvedValue(['stock:one']);
+  const { result } = renderHook(() => useHomeAlerts());
+  await act(async () => { await result.current.refetch(); });
+  expect(result.current.alerts.map(alert => alert.key)).toEqual(['stock:two']);
+  expect(result.current.allAlerts.map(alert => [alert.key, alert.hidden])).toEqual([['stock:one', true], ['stock:two', false]]);
+});

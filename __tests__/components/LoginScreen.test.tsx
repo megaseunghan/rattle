@@ -78,3 +78,23 @@ it('역할별 시뮬레이터 링크는 지정 계정으로 한 번만 로그인
   await waitFor(() => expect(signInForQa).toHaveBeenCalledTimes(1));
   expect(signInForQa).toHaveBeenCalledWith('regular');
 });
+it('로그인 실패는 창 대신 버튼 아래 안내로 알리고 다시 누르면 지운다', async () => {
+  const alert = jest.spyOn(Alert, 'alert');
+  (signInWithSocialProvider as jest.Mock).mockRejectedValueOnce(new Error('cancel')).mockResolvedValueOnce(false);
+  render(<LoginScreen />);
+  await act(async () => fireEvent.press(screen.getByText('카카오로 시작하기')));
+  expect(screen.getByText('카카오 로그인을 마치지 못했어요. 다시 시도해 주세요.')).toBeTruthy();
+  expect(alert).not.toHaveBeenCalled();
+  await act(async () => fireEvent.press(screen.getByLabelText('Google로 계속하기')));
+  expect(screen.queryByText('카카오 로그인을 마치지 못했어요. 다시 시도해 주세요.')).toBeNull();
+  alert.mockRestore();
+});
+it('약관은 한 문장 안의 링크로 연다', () => {
+  render(<LoginScreen />);
+  fireEvent.press(screen.getByText('이용약관'));
+  fireEvent.press(screen.getByText('개인정보처리방침'));
+  const { router } = require('expo-router');
+  expect(router.push).toHaveBeenCalledWith('/legal/terms');
+  expect(router.push).toHaveBeenCalledWith('/legal/privacy');
+  expect(screen.getByText('매장폰으로 쓰기')).toBeTruthy();
+});

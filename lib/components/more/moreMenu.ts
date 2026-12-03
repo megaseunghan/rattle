@@ -57,15 +57,12 @@ export function storeMenuRows(access: MoreAccess): MenuRowSpec[] {
   ];
 }
 
-/**
- * '계정' 묶음. 2026-11-30 결정은 알림 설정을 직원에게도 보이는 것이지만, 지금 설정 항목이 재고·매출 손익 알림뿐이라
- * 직원용 근무 알림 항목이 생길 때까지 사장·점장에게만 보인다.
- */
-export function accountMenuRows({ isPreviewing, canChangePassword, canManageStore }: { isPreviewing: boolean; canChangePassword: boolean; canManageStore: boolean }): MenuRowSpec[] {
+/** '계정' 묶음. 알림 설정은 사람마다 본인 것을 고르므로 모든 역할에게 보인다(권한 표 ④, 2026-12-03). */
+export function accountMenuRows({ isPreviewing, canChangePassword }: { isPreviewing: boolean; canChangePassword: boolean }): MenuRowSpec[] {
   return [
     ...(isPreviewing ? [] : [{ id: 'account', label: '내 계정', icon: 'person-outline', path: '/settings/account' }]),
-    ...(canManageStore ? [{ id: 'notifications', label: '알림 설정', icon: 'notifications-outline', path: '/notifications/settings' }] : []),
-    ...(canChangePassword ? [{ id: 'password', label: '비밀번호 변경', icon: 'lock-closed-outline', path: '/settings/password' }] : []),
+    { id: 'notifications', label: '알림 설정', icon: 'notifications-outline', path: '/notifications/settings' },
+    ...(canChangePassword ? [{ id: 'password', label: '비밀번호 바꾸기', icon: 'lock-closed-outline', path: '/settings/password' }] : []),
   ];
 }
 

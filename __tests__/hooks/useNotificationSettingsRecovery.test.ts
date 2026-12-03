@@ -1,136 +1,131 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
+import { notifyManager } from '@tanstack/react-query';
 import { useNotificationSettings } from '../../lib/hooks/useNotificationSettings';
+import { clearQueryData } from '../../lib/query/client';
+import { queryClient } from '../../lib/query';
+
 const mockRead = jest.fn(), mockWrite = jest.fn();
 let mockStoreId = 's1';
 let mockPreviewMode = 'self';
-let mockUserId: string | null = 'u';
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: mockStoreId }, devPreviewMode: mockPreviewMode, user: mockUserId ? { id: mockUserId } : null }) }));
-jest.mock('../../lib/services/notifications', () => ({ getNotificationSettings: (...args: unknown[]) => mockRead(...args), setNotificationSetting: (...args: unknown[]) => mockWrite(...args) }));
-function deferred<T>() { let resolve!: (v: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { resolve, promise }; }
-beforeEach(() => { jest.clearAllMocks(); mockStoreId = 's1'; mockPreviewMode = 'self'; mockUserId = 'u'; mockRead.mockReset().mockResolvedValue({ low: true }); mockWrite.mockReset().mockResolvedValue(undefined); });
-it('조회 실패를 기본 설정으로 표시하지 않고 재조회로 복구한다', async () => {
+let mockManager = true;
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
+  store: { id: mockStoreId }, user: { id: 'u' }, realRole: 'admin', currentRole: 'admin', canReadFinancials: true, memberRoles: {},
+  canManageStore: mockManager, devPreviewMode: mockPreviewMode,
+}) }));
+jest.mock('../../lib/services/notifications', () => ({
+  ...jest.requireActual('../../lib/services/notifications'),
+  getNotificationPreferences: (...args: unknown[]) => mockRead(...args),
+  setNotificationPreference: (...args: unknown[]) => mockWrite(...args),
+}));
+function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: Error) => void; const promise = new Promise<T>((r, j) => { resolve = r; reject = j; }); return { resolve, reject, promise }; }
+const all = { stock_low: true, attendance: true, member_requests: true };
+
+beforeAll(() => { notifyManager.setNotifyFunction(callback => { act(() => callback()); }); });
+afterAll(() => { notifyManager.setNotifyFunction(callback => callback()); });
+beforeEach(async () => {
+  await act(async () => { await clearQueryData(); });
+  mockStoreId = 's1'; mockPreviewMode = 'self'; mockManager = true;
+  mockRead.mockReset().mockResolvedValue(all); mockWrite.mockReset().mockResolvedValue(undefined);
+});
+afterEach(async () => { await act(async () => { await clearQueryData(); }); });
+
+it('사장·점장은 세 가지, 직원·파트는 품절 임박만 고른다', async () => {
+  const { result, rerender } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  expect(result.current.defs.map(def => def.key)).toEqual(['stock_low', 'attendance', 'member_requests']);
+  mockManager = false; rerender({});
+  expect(result.current.defs.map(def => def.key)).toEqual(['stock_low']);
+  expect(mockRead).toHaveBeenCalledWith('s1', 'u');
+});
+
+it('조회 실패면 기본값 스위치 대신 오류를 보이고 다시 읽어 복구한다', async () => {
   mockRead.mockRejectedValueOnce(new Error('offline'));
   const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  expect(result.current.ready).toBe(false); expect(result.current.error).toBeTruthy();
-  await act(async () => { await result.current.toggle('low', false); });
+  await waitFor(() => expect(result.current.error).toBeTruthy());
+  expect(result.current.preferences).toBeNull();
+  await act(async () => { await result.current.toggle('stock_low', false); });
   expect(mockWrite).not.toHaveBeenCalled();
   await act(async () => { await result.current.refetch(); });
-  expect(result.current).toMatchObject({ ready: true, error: null, settings: { low: true } });
+  await waitFor(() => expect(result.current).toMatchObject({ error: null, preferences: all }));
 });
-it('저장 실패 시 이전값을 복구하고 재조회 전 추가 저장을 막는다', async () => {
-  const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  mockWrite.mockRejectedValueOnce(new Error('offline'));
-  await act(async () => { await result.current.toggle('low', false); });
-  expect(result.current).toMatchObject({ settings: { low: true }, ready: false, savingKey: null });
-  expect(result.current.error).toContain('다시 불러와');
-  await act(async () => { await result.current.toggle('low', false); });
-  expect(mockWrite).toHaveBeenCalledTimes(1);
-});
-it('같은 틱의 토글 연타도 하나만 저장한다', async () => {
+
+it('스위치마다 바로 저장하고 그 줄에 저장 중·저장함을 보인다', async () => {
   const pending = deferred<void>(); mockWrite.mockReturnValueOnce(pending.promise);
   const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
   let write!: Promise<void>;
-  act(() => { write = result.current.toggle('low', false); void result.current.toggle('low', true); });
-  expect(mockWrite).toHaveBeenCalledTimes(1); expect(result.current.savingKey).toBe('low');
-  await act(async () => { pending.resolve(); await write; });
-  expect(result.current.settings.low).toBe(false);
-});
-it('매장 변경 후 이전 조회 응답은 새 매장 상태를 바꾸지 않는다', async () => {
-  const oldRead = deferred<Record<string, boolean>>(); mockRead.mockReturnValueOnce(oldRead.promise);
-  const { result, rerender } = renderHook(() => useNotificationSettings());
-  let first!: Promise<void>; act(() => { first = result.current.refetch(); });
-  mockStoreId = 's2'; rerender({});
-  await act(async () => { await result.current.refetch(); });
-  await act(async () => { oldRead.resolve({ low: false }); await first; });
-  expect(result.current.settings.low).toBe(true);
-});
-it('가장 최근 재조회만 반영한다', async () => {
-  const old = deferred<Record<string, boolean>>(); mockRead.mockReturnValueOnce(old.promise).mockResolvedValueOnce({ low: false });
-  const { result } = renderHook(() => useNotificationSettings());
-  let first!: Promise<void>; act(() => { first = result.current.refetch(); });
-  await act(async () => { await result.current.refetch(); });
-  await act(async () => { old.resolve({ low: true }); await first; });
-  await waitFor(() => expect(result.current.settings.low).toBe(false));
-});
-
-it('이전 매장 저장의 지연 실패가 새 매장의 조회 결과를 되돌리지 않는다', async () => {
-  let reject!: (error: Error) => void;
-  mockWrite.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
-  const { result, rerender } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  let write!: Promise<void>; act(() => { write = result.current.toggle('low', false); });
-  mockStoreId = 's2'; rerender({});
-  mockRead.mockResolvedValueOnce({ low: false });
-  await act(async () => { await result.current.refetch(); });
-  await act(async () => { reject(new Error('old store failed')); await write; });
-  expect(result.current).toMatchObject({ ready: true, error: null, savingKey: null, settings: { low: false } });
-});
-it('재조회 직후 이전 렌더의 토글 함수를 호출해도 저장하지 않는다', async () => {
-  const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  const oldToggle = result.current.toggle;
-  const read = deferred<Record<string, boolean>>(); mockRead.mockReturnValueOnce(read.promise);
-  let pending!: Promise<void>;
-  act(() => { pending = result.current.refetch(); void oldToggle('low', false); });
-  expect(mockWrite).not.toHaveBeenCalled();
-  await act(async () => { read.resolve({ low: true }); await pending; });
-});
-it('저장 여부가 불명인 오류 후 오래된 토글 함수로 재저장하지 않는다', async () => {
-  const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  const oldToggle = result.current.toggle; mockWrite.mockRejectedValueOnce(new Error('lost response'));
-  await act(async () => { await oldToggle('low', false); await oldToggle('low', false); });
-  expect(mockWrite).toHaveBeenCalledTimes(1); expect(result.current.ready).toBe(false);
-});
-it('저장 응답 유실 뒤 재조회에서 서버에 반영된 값을 복원한다', async () => {
-  const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  mockWrite.mockRejectedValueOnce(new Error('response lost'));
-  await act(async () => { await result.current.toggle('low', false); });
-  mockRead.mockResolvedValueOnce({ low: false });
-  await act(async () => { await result.current.refetch(); });
-  expect(result.current).toMatchObject({ ready: true, error: null, settings: { low: false } });
+  await act(async () => { write = result.current.toggle('stock_low', false); });
+  expect(result.current.rows.stock_low).toEqual({ status: 'saving' });
+  await waitFor(() => expect(result.current.preferences?.stock_low).toBe(false));
+  // 같은 줄 연타는 하나만 저장한다.
+  await act(async () => { await result.current.toggle('stock_low', true); });
   expect(mockWrite).toHaveBeenCalledTimes(1);
-});
-it('매장 미선택 상태는 무한 로딩이나 기본값 목록으로 표시하지 않는다', async () => {
-  mockStoreId = ''; const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  expect(result.current).toMatchObject({ loading: false, ready: false, settings: {} });
-  expect(mockRead).not.toHaveBeenCalled(); expect(mockWrite).not.toHaveBeenCalled();
-});
-it('로그아웃하면 설정을 숨기고 이전 함수로 저장하지 않는다', async () => {
-  const { result, rerender } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); }); const oldToggle = result.current.toggle;
-  mockUserId = null; rerender({});
-  await act(async () => { await oldToggle('low', false); await result.current.refetch(); });
-  expect(result.current).toMatchObject({ loading: false, ready: false, settings: {} });
-  expect(mockWrite).not.toHaveBeenCalled(); expect(mockRead).toHaveBeenCalledTimes(1);
-});
-it('저장 중 재조회가 낙관 표시를 덮어쓰지 않는다', async () => {
-  const response = deferred<void>(); mockWrite.mockReturnValueOnce(response.promise);
-  const { result } = renderHook(() => useNotificationSettings());
-  await act(async () => { await result.current.refetch(); });
-  let pending!: Promise<void>; act(() => { pending = result.current.toggle('low', false); });
-  await act(async () => { await result.current.refetch(); }); expect(mockRead).toHaveBeenCalledTimes(1);
-  await act(async () => { response.resolve(); await pending; });
-  expect(result.current).toMatchObject({ settings: { low: false }, ready: true, savingKey: null, error: null });
-});
-it('같은 매장에서 계정이 바뀌어도 이전 조회는 새 계정 설정을 덮지 않는다', async () => {
-  const old = deferred<Record<string, boolean>>(); mockRead.mockReturnValueOnce(old.promise);
-  const { result, rerender } = renderHook(() => useNotificationSettings());
-  let pending!: Promise<void>; act(() => { pending = result.current.refetch(); });
-  mockUserId = 'another'; rerender({}); mockRead.mockResolvedValueOnce({ low: false });
-  await act(async () => { await result.current.refetch(); });
-  await act(async () => { old.resolve({ low: true }); await pending; });
-  expect(result.current).toMatchObject({ settings: { low: false }, ready: true });
+  await act(async () => { pending.resolve(); await write; });
+  expect(mockWrite).toHaveBeenCalledWith('s1', 'u', 'stock_low', false);
+  expect(result.current.rows.stock_low).toEqual({ status: 'saved' });
+  expect(result.current.rows.attendance).toBeUndefined();
 });
 
-it('미리보기에서 실제 매장 알림 설정을 저장하지 않는다', async () => {
- mockPreviewMode='regular'; const {result}=renderHook(()=>useNotificationSettings());
- await act(async()=>{await result.current.refetch();});
- await act(async()=>{await result.current.toggle('low',false);});
- expect(mockWrite).not.toHaveBeenCalled();
+it('저장 실패면 그 줄에 다시 시도를 남기고 실제 값을 다시 읽는다', async () => {
+  const { result } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  mockWrite.mockRejectedValueOnce(new Error('offline'));
+  await act(async () => { await result.current.toggle('attendance', false); });
+  expect(result.current.rows.attendance).toEqual({ status: 'failed', enabled: false });
+  await waitFor(() => expect(result.current.preferences?.attendance).toBe(true));
+  expect(mockRead).toHaveBeenCalledTimes(2);
+  await act(async () => { await result.current.toggle('attendance', false); });
+  expect(result.current.rows.attendance).toEqual({ status: 'saved' });
+});
+
+it('저장하면 알림 목록 캐시를 무효화해 꺼 둔 알림이 목록·배지에서 빠지게 한다', async () => {
+  const { result } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+  await act(async () => { await result.current.toggle('stock_low', false); });
+  const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
+  expect(keys.some(key => key.endsWith('"s1","notifications"]'))).toBe(true);
+  invalidate.mockRestore();
+});
+
+it('역할 미리보기 중에는 저장하지 않는다', async () => {
+  mockPreviewMode = 'part_timer';
+  const { result } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  expect(result.current.canSave).toBe(false);
+  await act(async () => { await result.current.toggle('stock_low', false); });
+  expect(mockWrite).not.toHaveBeenCalled();
+});
+
+it('매장을 바꾸면 이전 매장 줄 상태가 새 매장에 남지 않는다', async () => {
+  const { result, rerender } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  await act(async () => { await result.current.toggle('stock_low', false); });
+  expect(result.current.rows.stock_low).toEqual({ status: 'saved' });
+  mockStoreId = 's2'; rerender({});
+  expect(result.current.rows).toEqual({});
+  await waitFor(() => expect(mockRead).toHaveBeenLastCalledWith('s2', 'u'));
+});
+
+it('저장에 성공하면 알림 목록(탭 배지 포함)을 무효화해 새 설정으로 다시 읽는다', async () => {
+  const cancel = jest.spyOn(queryClient, 'cancelQueries');
+  const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+  const { result } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  await act(async () => { await result.current.toggle('stock_low', false); });
+  const listCall = invalidate.mock.calls.find(([filters]) => (filters?.queryKey as unknown[] | undefined)?.at(-1) === 'notifications');
+  expect(listCall?.[0]).toEqual(expect.objectContaining({ exact: true }));
+  expect((listCall?.[0]?.queryKey as unknown[]).slice(2)).toEqual(['s1', 'notifications']);
+  const cancelOrder = cancel.mock.invocationCallOrder.at(-1)!, invalidateOrder = invalidate.mock.invocationCallOrder[invalidate.mock.calls.indexOf(listCall!)];
+  expect(cancelOrder).toBeLessThan(invalidateOrder);
+  cancel.mockRestore(); invalidate.mockRestore();
+});
+it('저장에 실패하면 알림 목록은 건드리지 않는다', async () => {
+  mockWrite.mockRejectedValueOnce(new Error('offline'));
+  const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
+  const { result } = renderHook(() => useNotificationSettings());
+  await waitFor(() => expect(result.current.preferences).toEqual(all));
+  await act(async () => { await result.current.toggle('stock_low', false); });
+  expect(invalidate.mock.calls.some(([filters]) => (filters?.queryKey as unknown[] | undefined)?.at(-1) === 'notifications')).toBe(false);
+  invalidate.mockRestore();
 });
