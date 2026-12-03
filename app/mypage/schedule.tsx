@@ -226,7 +226,7 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
       if (alive.current) Alert.alert('요청 실패', getErrorMessage(reason, '잠시 후 다시 시도해주세요.'));
     } finally { saving.current = false; }
   }
-  return <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
     <View style={styles.intro}>
       <Text style={styles.note}>{storeName} · {employeeName}</Text>
       <Text style={styles.title}>{headline}</Text>

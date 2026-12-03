@@ -31,7 +31,7 @@ export default function MyAttendanceQrScreen() {
   const qr = useAttendanceQr(employee?.id, focused);
   const title = qr.state === 'rate_limited' ? '잠시 후 다시 시도해주세요' : qr.state === 'loading' ? 'QR을 불러오고 있어요' : qr.state === 'unknown' ? '등록됐는지 확인하고 있어요' : qr.state === 'error' ? 'QR을 불러오지 못했어요' : qr.state === 'pending' ? '이 휴대폰 등록이 끝나지 않았어요' : qr.state === 'unregistered' ? '이 휴대폰으로 출퇴근할까요?' : qr.state === 'replaced' ? '다른 휴대폰으로 출퇴근하고 있어요' : qr.state === 'denied' ? '직원 등록 상태를 확인해주세요' : '매장폰에 QR을 보여주세요';
   return <SafeAreaView style={s.root}><GlassBackdrop /><AppBar transparent title="내 출퇴근 QR" onBack={() => router.back()} />
-    <ScrollView contentContainerStyle={s.content}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       <Text style={s.note}>{store?.name}</Text>
       {today.loading ? <SkeletonGroup label="오늘 내 기록 불러오는 중" style={s.recordSkeleton}>
         <Skeleton width="30%" height={14} />

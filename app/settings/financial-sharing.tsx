@@ -85,7 +85,7 @@ function FinancialSharingForm() {
   return <SafeAreaView style={styles.page}>
     <AppBar title="손익 공유" onBack={() => router.back()} />
     {!owner ? <Text style={styles.restricted}>매장 소유자만 공유 대상을 변경할 수 있어요.</Text> : <>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <View style={styles.context}><Text style={styles.store}>{store.name}</Text><Text style={styles.body}>적용 중 · {titleFor(applied)}</Text></View>
         <View style={styles.intro}><Text style={styles.heading}>매장 손익을 누구와 공유할까요?</Text><Text style={styles.body}>선택한 구성원에게 손익 요약과 영업이익을 보여줘요.</Text></View>
         <FinancialSharingChoices value={value} onChange={next => { setValue(next); setSaved(false); setError(null); }} disabled={saving || !!reconcile} />

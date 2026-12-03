@@ -113,7 +113,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
-      <ScrollView
+      <ScrollView keyboardShouldPersistTaps="handled"
         ref={fold.scrollRef}
         scrollEnabled={!innerGestureActive}
         contentContainerStyle={styles.scroll}

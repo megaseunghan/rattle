@@ -64,7 +64,7 @@ export function LaborerSheet({ open, saving, onClose, onSave, onToggleActive }: 
           onPress={() => onToggleActive(target)} disabled={saving} />}
       </>}>
       <SectionLabel text="이름" />
-      <TextBox label="이름" value={draft.name} onChange={set('name')} placeholder="홍길동" maxLength={50} />
+      <TextBox label="이름" value={draft.name} onChange={set('name')} placeholder="홍길동" maxLength={50} autoFocus={!target} />
       <SectionLabel text="휴대폰 번호" hint="선택" />
       <TextBox label="휴대폰 번호" value={draft.phone} onChange={set('phone')} placeholder="010-0000-0000" keyboardType="phone-pad" maxLength={20} />
       <SectionLabel text="평일 일당" />

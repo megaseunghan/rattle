@@ -20,7 +20,7 @@ export default function NotificationSettingsScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <AppBar title="알림 설정" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {loading ? (
           <SkeletonGroup label="알림 설정 불러오는 중" style={styles.skeleton}>
             {GROUPS.map(group => <View key={group} style={styles.group}>

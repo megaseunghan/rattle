@@ -107,7 +107,7 @@ export function StoreFillScreen() {
   return (
     <SafeAreaView style={styles.root} edges={['top']}>
       <Header />
-      <ScrollView contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body} showsVerticalScrollIndicator={false}>
         <Text style={styles.title} accessibilityRole="header">매장 정보 마저 채우기</Text>
         <Text style={styles.description}>{description}</Text>
         <View style={styles.progress} accessible accessibilityLabel={`4개 중 ${filled}개 채웠어요`}>

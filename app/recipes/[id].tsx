@@ -126,7 +126,7 @@ export default function RecipeDetailScreen() {
         </TouchableOpacity> : <View style={styles.editBtn} accessible={false} />}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
         <View style={styles.card}>
           <View style={styles.recipeHeader}>
             <View style={styles.recipeNameBlock}>

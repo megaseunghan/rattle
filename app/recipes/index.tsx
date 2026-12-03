@@ -246,7 +246,7 @@ export function RecipesScreen({ menuOpen = false, onMenuClose }: RecipesScreenPr
         <Text style={s.meta} accessibilityLabel={`${current} ${shown.length}개`}>
           {current} <Text style={s.metaStrong}>{shown.length}</Text>개
         </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.tabsScroll} contentContainerStyle={s.tabs}
+        <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} style={s.tabsScroll} contentContainerStyle={s.tabs}
           accessibilityRole="tablist" accessibilityLabel="레시피 카테고리">
           {tabs.map(tab => <Pressable key={tab} onPress={() => setActiveCategory(tab)} accessibilityRole="tab"
             accessibilityState={{ selected: tab === current }} style={s.tab}>
@@ -270,7 +270,7 @@ export function RecipesScreen({ menuOpen = false, onMenuClose }: RecipesScreenPr
   }
 
   return <View style={s.container}>
-    <ScrollView contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
       {body}
     </ScrollView>

@@ -34,7 +34,7 @@ export default function RequestApprovalsScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <AppBar title="요청함" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {(error || actionError) && <ErrorMessage message={error || actionError!} onRetry={() => { void refetch(); }} />}
         {loading || refreshing ? (
           <SkeletonGroup label="요청 불러오는 중" style={styles.section}>

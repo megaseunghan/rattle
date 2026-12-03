@@ -30,6 +30,14 @@ export interface DraftInput {
 
 export type DraftResult = { ok: true; payload: DraftPayload } | { ok: false; errors: DraftErrors };
 
+/**
+ * 아무것도 안 적은 품목 줄. 매입 등록은 맨 아래에 늘 빈 줄 하나를 두고(docs/intent/키보드-입력-흐름.md),
+ * 빈 줄은 저장·합계·개수·검증·임시 저장에서 뺀다. 카테고리·단위만 바꾼 줄도 적기 시작한 줄로 본다.
+ */
+export function isBlankReceiptRow(row: Pick<ReceiptDraftRow, 'name' | 'inputName' | 'amount' | 'quantity' | 'unit' | 'category' | 'ingredient'>): boolean {
+  return !row.ingredient && !(row.inputName ?? row.name).trim() && !row.amount && !row.quantity.trim() && !row.unit && row.category === undefined;
+}
+
 /** 품목 한 줄의 금액·수량 확인. 등록과 상세가 같은 규칙을 쓴다. */
 export function itemAmountError(amountText: string, quantity: number): string | undefined {
   if (!/^\d+$/.test(amountText) || Number(amountText) >= MAX_TOTAL) return '금액을 입력해 주세요.';
@@ -67,7 +75,7 @@ export function validatePurchaseDraft(input: DraftInput): DraftResult {
       unit: row.ingredient?.unit ?? row.unit?.trim() ?? '',
       amount: Number(row.amount),
     }));
-    if (!items.length) errors.form ??= '품목을 한 개 이상 추가해 주세요.';
+    if (!items.length) errors.form ??= '품목을 한 개 이상 적어 주세요.';
     if (items.length > MAX_ROWS) errors.form ??= '품목은 한 번에 300개까지 저장할 수 있어요.';
     input.rows.forEach((row, index) => {
       const message = rowError(row, items[index], input.categories);
