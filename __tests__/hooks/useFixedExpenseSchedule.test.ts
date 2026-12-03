@@ -28,12 +28,13 @@ it('사장은 관리자 조회를 한다', async () => {
   expect(read).toHaveBeenCalledWith('s', '2026-11', true);
 });
 
-it('파트타이머는 서버를 부르지 않고 빈 발생분으로 예전 화면과 같게 본다(새로고침도)', async () => {
+it('손익을 공유받은 파트타이머도 읽기 전용 조회로 매달 나가는 고정비를 받는다(권한 표 ③ 2026-12-03)', async () => {
   mockAuth = { store: { id: 's' }, user: { id: 'p' }, storeRole: 'part_timer', canManageStore: false };
   const { result } = renderHook(() => useFixedExpenseSchedule('2026-11'));
-  expect(result.current).toMatchObject({ data: { occurrences: [], adoptedSourceIds: [] }, loading: false, error: null });
+  await waitFor(() => expect(result.current.data).toEqual(schedule));
+  expect(read).toHaveBeenCalledWith('s', '2026-11', false);
   await act(async () => { await result.current.refetch(); });
-  expect(read).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it('조회 실패는 빈 고정비로 바꾸지 않고 오류로 돌려준다', async () => {

@@ -56,8 +56,9 @@ jest.mock('../../lib/hooks/useRecurringFixedExpenses', () => ({ useRecurringFixe
 
 // 2026-11-29(일) 낮 12시(KST)
 const NOW = Date.UTC(2026, 10, 29, 3);
-const owner = { user: { id: 'u' }, store: { id: 's' }, storeRole: 'owner', canManageStore: true, devPreviewMode: 'self' };
-const employee = { user: { id: 'e' }, store: { id: 's' }, storeRole: 'employee', canManageStore: false, devPreviewMode: 'self' };
+const owner = { user: { id: 'u' }, store: { id: 's' }, storeRole: 'owner', canManageStore: true, canReadFinancials: true, permissionsReady: true, devPreviewMode: 'self' };
+const employee = { user: { id: 'e' }, store: { id: 's' }, storeRole: 'employee', canManageStore: false, canReadFinancials: true, permissionsReady: true, devPreviewMode: 'self' };
+const partTimer = { user: { id: 'p' }, store: { id: 's' }, storeRole: 'part_timer', canManageStore: false, canReadFinancials: true, permissionsReady: true, devPreviewMode: 'self' };
 const expense = (id: string, category: string, amount: number, occurred_on: string | null, year_month = '2026-11') =>
   ({ id, store_id: 's', year_month, category, name: id, amount, occurred_on, created_at: '' });
 const occurrence = (rule: string, date: string, amount: number) => ({ id: `recurring:${rule}:2026-11`, rule_id: rule, year_month: '2026-11', name: rule, amount,
@@ -109,18 +110,31 @@ it('고정비 발생분을 못 받으면 부분 합계를 보이지 않고 다�
   expect(screen.queryByText('400,000원')).toBeNull();
 });
 
-it('정규직은 고정비 합계를 보지만 고칠 수 없고, 적기에서 고정비는 막힌다', async () => {
+it('정규직도 고정비를 고치고 적을 수 있다(권한 표 ③ 2026-12-03)', async () => {
   withFixedSchedule();
   mockAuth = employee;
   await renderScreen();
   expect(screen.getByText('3,200,000원')).toBeTruthy();
   const fixed = screen.getByTestId('expense-group-고정비');
-  expect(within(fixed).getByText('고정비는 사장·점장만 고칠 수 있어요')).toBeTruthy();
-  expect(within(fixed).queryByRole('button', { name: /월세/ })).toBeNull();
+  expect(within(fixed).queryByText(/사장·점장만/)).toBeNull();
+  expect(within(fixed).getByRole('button', { name: /월세/ })).toBeTruthy();
+  expect(screen.queryByText(/여기서는 보기만 해요/)).toBeNull();
   fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
   fireEvent.press(screen.getByText('비용 추가하기'));
-  expect(screen.getByRole('radio', { name: '고정비' }).props.accessibilityState.disabled).toBe(true);
-  expect(screen.getByText('고정비는 사장·점장만 적을 수 있어요.')).toBeTruthy();
+  expect(screen.getByRole('radio', { name: '고정비' }).props.accessibilityState.disabled).toBe(false);
+});
+
+it('손익을 공유받은 파트타이머는 합계를 보기만 하고 적기·고치기가 없다', async () => {
+  withFixedSchedule();
+  mockAuth = partTimer;
+  await renderScreen();
+  expect(screen.getByText('3,200,000원')).toBeTruthy();
+  expect(screen.getAllByText('비용은 사장·점장·직원이 적어요. 여기서는 보기만 해요.').length).toBeGreaterThan(0);
+  const fixed = screen.getByTestId('expense-group-고정비');
+  expect(within(fixed).queryByRole('button', { name: /월세/ })).toBeNull();
+  expect(screen.queryByLabelText(/적기$/)).toBeNull();
+  fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+  expect(screen.queryByText('비용 추가하기')).toBeNull();
 });
 
 it('날짜를 눌러 적으면 분류를 골라야 저장되고, 그 날짜로 저장한 뒤 증빙을 위해 열어 둔다', async () => {
@@ -218,8 +232,8 @@ it('이번 달 나가지 않는 반복 고정비 규칙도 사장은 고정비 �
   expect(screen.getByLabelText('고정비 항목명').props.value).toBe('렌탈');
 });
 
-it('정규직에게는 나가지 않는 반복 고정비 줄을 보이지 않는다', async () => {
-  mockAuth = employee;
+it('파트타이머에게는 나가지 않는 반복 고정비 줄을 보이지 않는다', async () => {
+  mockAuth = partTimer;
   mockRecurringData = { rules: [{ id: 'stop', source_expense_id: null, latest_revision: 1,
     latest: { name: '렌탈', amount: 1, payment_day: 1, effective_month: '2026-10', end_month: null, active: false } }], occurrences: [], adoptedSourceIds: [] };
   await renderScreen();

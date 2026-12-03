@@ -39,12 +39,13 @@ export interface ExpenseLedgerInput {
   month: string;
   today: string;
   active: boolean;
-  isAdmin: boolean;
+  /** 비용을 적고 고칠 수 있는지(사장·점장·정규직). 파트타이머는 보기만. */
+  canWrite: boolean;
   /** 줄을 누름(고칠 수 있는 줄만 넘어온다) */
   onOpenEntry: (entry: ExpenseEntry) => void;
 }
 
-export function useExpenseLedger({ month, today, active, isAdmin, onOpenEntry }: ExpenseLedgerInput) {
+export function useExpenseLedger({ month, today, active, canWrite, onOpenEntry }: ExpenseLedgerInput) {
   const current = useMonthEntries(month, today, active);
   const previous = useMonthEntries(shiftMonth(month, -1), today, active);
   const older = useMonthEntries(shiftMonth(month, -2), today, active);
@@ -52,12 +53,12 @@ export function useExpenseLedger({ month, today, active, isAdmin, onOpenEntry }:
   const entries = current.entries;
 
   const rowItem = useCallback((entry: ExpenseEntry, grouped: boolean): LedgerRowItem => {
-    const editable = entry.kind !== 'recurring' ? (entry.category !== '고정비' || isAdmin) : isAdmin;
+    const editable = canWrite;
     const sub = expenseSubline(entry, grouped);
     const amount = entry.scheduled ? `${formatWon(entry.amount)} 예정` : formatWon(entry.amount);
     return { key: entry.key, title: entry.name, sub, amount, scheduled: entry.scheduled, icon: grouped ? undefined : expenseIconOf(entry.category),
       accessibilityLabel: `${entry.name}, ${sub}, ${amount}${editable ? ', 고치기' : ''}`, onPress: editable ? () => onOpenEntry(entry) : undefined };
-  }, [isAdmin, onOpenEntry]);
+  }, [canWrite, onOpenEntry]);
 
   const summary: ExpenseSummary = useMemo(() => {
     if (current.error) return { kind: 'error', stale: !!entries };

@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench · design-system: DESIGN.md · designed-as-app
  * 매입 등록 확정 시안 S29 v2 A안(2026-11-30): 상단 바 '매장 › 매입 등록' → 맨 위 합계 카드(합계·개수) → 매입일·거래처 → 적은 내용(품목별 · 금액별)
- * → 증빙 사진(사장·점장·정규직) → 고정 지출에 추가(사장·점장, 정규직은 회색 안내) · 아래 고정 '저장하기'.
+ * → 증빙 사진(사장·점장·정규직) → 고정 지출에 추가(사장·점장·정규직, 권한 표 ③ 2026-12-03) · 아래 고정 '저장하기'.
  * 뒤로 가면 임시 저장 시트, 다시 열면 '적다 만 매입' 시트(기기 안·사용자·매장별, docs/intent/매입-등록-화면.md). */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';

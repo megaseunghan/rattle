@@ -1,6 +1,6 @@
 /**
  * 비용 적기·고치기 시트(S06 v2). 예전 비용 패널(ExpensesPanel)의 저장 규칙을 그대로 옮겼다.
- * - 적기: 분류 네 버튼(고정비는 사장·점장만) + 이름 + 금액 + '쓴 날'(달력에서 누른 날, 이 달 안·오늘까지만 바꿀 수 있음).
+ * - 적기: 분류 네 버튼(사장·점장·정규직, 파트타이머는 이 시트를 열지 않음) + 이름 + 금액 + '쓴 날'(달력에서 누른 날, 이 달 안·오늘까지만 바꿀 수 있음).
  * - 고정비는 매달 반복 일정 편집기(RecurringFixedExpensesPanel)로 넘긴다.
  * - 저장 후 시트를 닫지 않고 증빙 첨부를 보인다('완료'로 닫기). 고치기에서 '항목 삭제'.
  * - 예전 월 단위 고정비 이월은 날짜를 모두 골라야 이번 달로 전체 복사한다(일부만 저장하지 않음).
@@ -37,16 +37,16 @@ export interface ExpenseEditorHandle {
   openEntry: (entry: ExpenseEntry) => void;
   /** 예전 월 단위 고정비를 날짜를 정해 이번 달로 전체 복사 */
   openCopy: () => void;
-  /** 이번 달 발생분이 없는 반복 고정비 규칙 고치기(사장·점장) */
+  /** 이번 달 발생분이 없는 반복 고정비 규칙 고치기(적을 수 있는 사람) */
   openRule: (ruleId: string) => void;
 }
 
 export interface ExpenseEditorSheetProps {
   yearMonth: string;
   today: string;
-  isAdmin: boolean;
+  canWrite: boolean;
   ledger: ReturnType<typeof useExpenses>;
-  /** 반복 고정비 규칙(사장·점장 편집용, 화면이 한 번만 받아 넘긴다) */
+  /** 반복 고정비 규칙(편집용, 화면이 한 번만 받아 넘긴다) */
   recurring: ReturnType<typeof useRecurringFixedExpenses>;
   /** 이번 달에 보이는 예전 월 단위 고정비 이월 */
   legacyCarried: readonly DatedExpense[];
@@ -61,7 +61,7 @@ const toDate = (value: string) => new Date(Number(value.slice(0, 4)), Number(val
 const fromDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorSheetProps>(function ExpenseEditorSheet(
-  { yearMonth, today, isAdmin, ledger, recurring, legacyCarried, onChanged, onSaved }, ref) {
+  { yearMonth, today, canWrite, ledger, recurring, legacyCarried, onChanged, onSaved }, ref) {
   const { store, user, storeRole, canManageStore, devPreviewMode } = useAuth();
   const fixedEditor = useRef<FixedExpenseEditorHandle>(null);
   const [visible, setVisible] = useState(false);
@@ -91,11 +91,12 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
 
   useImperativeHandle(ref, () => ({
     openAdd: (day, preset) => {
-      if (preset === '고정비') { if (isAdmin) fixedEditor.current?.openNew(); return; }
+      if (!canWrite) return;
+      if (preset === '고정비') { fixedEditor.current?.openNew(); return; }
       reset('add'); setCategory(preset ?? null); setEditing(null); setName(''); setAmount(''); setDate(day); setVisible(true);
     },
     openEntry: entry => {
-      if (!canEditCategory(entry.category, isAdmin)) return;
+      if (!canEditCategory(entry.category, canWrite)) return;
       if (entry.kind === 'recurring') {
         const rule = recurring.data?.rules.find(item => item.id === entry.ruleId);
         if (rule) fixedEditor.current?.openRule(rule);
@@ -109,21 +110,21 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
       setDate(item.occurred_on ?? ''); setVisible(true);
     },
     openRule: ruleId => {
-      const rule = isAdmin ? recurring.data?.rules.find(item => item.id === ruleId) : undefined;
+      const rule = canWrite ? recurring.data?.rules.find(item => item.id === ruleId) : undefined;
       if (rule) fixedEditor.current?.openRule(rule);
     },
     openCopy: () => {
-      if (!isAdmin || legacyCarried.length === 0) return;
+      if (!canWrite || legacyCarried.length === 0) return;
       reset('copy'); setCategory('고정비'); setEditing(null); setCopyDates(Object.fromEntries(legacyCarried.map(item => [item.id, ''])));
       setVisible(true);
     },
-  }), [isAdmin, recurring.data, legacyCarried]);
+  }), [canWrite, recurring.data, legacyCarried]);
 
   function close() { if (!savingRef.current) setVisible(false); }
 
   function pickCategory(next: ExpenseCategory) {
     if (next === '고정비') {
-      if (!isAdmin) return;
+      if (!canWrite) return;
       setVisible(false);
       fixedEditor.current?.openNew();
       return;
@@ -195,7 +196,7 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   const pickerStart = latestAllowed;
 
   return <>
-    {isAdmin && <RecurringFixedExpensesPanel ref={fixedEditor} rowsVisible={false} recurring={recurring} yearMonth={yearMonth}
+    {canWrite && <RecurringFixedExpensesPanel ref={fixedEditor} rowsVisible={false} recurring={recurring} yearMonth={yearMonth}
       legacyExpenses={[...ledger.expenses, ...ledger.carriedFixedExpenses]} onChanged={onChanged}
       onDeleteSource={(id, onDeleted) => confirmDelete(id, onDeleted)} />}
     <SheetModal visible={visible} onRequestClose={close}>
@@ -228,7 +229,7 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
             </> : <>
               {mode === 'add' && <View style={s.categories} accessibilityRole="radiogroup" accessibilityLabel="분류">
                 {EXPENSE_CATEGORIES.map(item => {
-                  const allowed = canEditCategory(item, isAdmin);
+                  const allowed = canEditCategory(item, canWrite);
                   const on = category === item;
                   const icon = expenseIconOf(item);
                   return <Pressable key={item} onPress={() => pickCategory(item)} disabled={!allowed || locked} accessibilityRole="radio"
@@ -239,7 +240,6 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
                   </Pressable>;
                 })}
               </View>}
-              {mode === 'add' && !isAdmin && <Text style={s.hint}>고정비는 사장·점장만 적을 수 있어요.</Text>}
               <Field editable={!locked} label="이름" value={name} onChangeText={setName} placeholder="예: 인스타그램 광고, 전기 요금" />
               <Field editable={!locked} label="금액" value={amount} onChangeText={setAmount} placeholder="0" keyboardType="numeric" />
               <Pressable onPress={() => setPicker(open => (open === 'entry' ? null : 'entry'))} disabled={locked} accessibilityRole="button"

@@ -7,6 +7,7 @@ import { Fonts } from '../../constants/fonts';
 import { AppIcon } from '../icons/AppIcon';
 import { Colors } from '../../constants/colors';
 import { useAuth } from '../contexts/AuthContext';
+import { useStorePermissions } from '../hooks/useStorePermissions';
 import type { useRecurringFixedExpenses } from '../hooks/useRecurringFixedExpenses';
 import { getErrorMessage, UserFacingError } from '../utils/error';
 import { koreaExpenseMonth, nextExpenseMonth, recurringExpenseDate, validateRecurringExpense } from '../utils/recurringExpense';
@@ -26,7 +27,9 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
   rowsVisible?: boolean; onDeleteSource?: (id: string, onDeleted: () => void) => void;
   yearMonth: string; legacyExpenses: DatedExpense[]; onChanged: () => Promise<void>; recurring: ReturnType<typeof useRecurringFixedExpenses>;
 }>(function FixedExpenseEditor({ yearMonth, legacyExpenses, onChanged, recurring, rowsVisible = true, onDeleteSource }, ref) {
-  const { store, canManageStore, devPreviewMode } = useAuth();
+  const { store } = useAuth();
+  // 고정비를 적을 수 있는 사람(사장·점장·정규직, 손익 공유 매장, 미리보기 아님) — 권한 표 ③ 2026-12-03.
+  const { canWriteLedger } = useStorePermissions();
   const insets = useSafeAreaInsets();
   const { identity, data, loading, error, refetch, save } = recurring;
   const scope = useRef(identity); scope.current = identity;
@@ -63,9 +66,9 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
       effective: [nextExpenseMonth(source.year_month), koreaExpenseMonth()].sort().at(-1)!, end: '', active: true, finite: false });
   }
   useImperativeHandle(ref, () => ({
-    openNew: () => { if (!loading && !error && canManageStore && devPreviewMode === 'self') open(); },
-    openRule: rule => { if (canManageStore && devPreviewMode === 'self') open(rule); },
-    openSource: source => { if (canManageStore && devPreviewMode === 'self') openSource(source); },
+    openNew: () => { if (!loading && !error && canWriteLedger) open(); },
+    openRule: rule => { if (canWriteLedger) open(rule); },
+    openSource: source => { if (canWriteLedger) openSource(source); },
   }));
   function patch(values: Partial<Draft>) { if (!busy && !savedRuleId) { setFormError(''); setDraft(prev => prev ? { ...prev, ...values } : prev); } }
   function minimumMonth(field: 'effective' | 'end') {
@@ -142,7 +145,7 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
     : `${nextVersion.effective_month}부터 발생 중단` : null;
   const canDeleteSource = !!onDeleteSource && draftSource?.year_month === yearMonth && !data?.adoptedSourceIds.includes(draftSource.id);
 
-  if (!canManageStore || devPreviewMode !== 'self') return null;
+  if (!canWriteLedger) return null;
   return <View style={styles.section}>
     {rowsVisible && (loading ? <Text>고정비 불러오는 중</Text> : error ? <>
       <Text accessibilityRole="alert">고정비 조회 실패: {error}</Text>

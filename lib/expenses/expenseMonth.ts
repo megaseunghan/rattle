@@ -145,13 +145,16 @@ export function emptyCategoryNote(month: string, category: ExpenseCategory): str
   return `${Number(month.slice(5, 7))}월에 적은 ${category}${particle} 없어요`;
 }
 
-/** 고정비는 사장·점장만 고친다. 정규직은 마케팅·공과금·시설보수만 적고 고친다. */
-export function canEditCategory(category: ExpenseCategory, isAdmin: boolean): boolean {
-  return category !== '고정비' || isAdmin;
+/**
+ * 비용을 적을 수 있는 사람(사장·점장·정규직, 손익 공유 매장)은 고정비까지 모든 분류를 적고 고친다.
+ * 파트타이머는 보기만 한다(권한 표 ③ 2026-12-03). 분류 인자는 호출부 호환용으로 둔다.
+ */
+export function canEditCategory(_category: ExpenseCategory, canWrite: boolean): boolean {
+  return canWrite;
 }
 
 /**
- * 이번 달 발생분이 없는 반복 고정비 규칙(사장·점장이 다시 켜거나 고칠 수 있게 고정비 카드 아래에 보인다).
+ * 이번 달 발생분이 없는 반복 고정비 규칙(고정비를 적을 수 있는 사람이 다시 켜거나 고칠 수 있게 고정비 카드 아래에 보인다).
  * 이번 달 직접 적은 원본에서 나온 규칙은 그 원본 줄로 고치므로 뺀다(예전 화면과 같은 규칙).
  */
 export function idleRulesOf(month: RecurringFixedExpenseMonth | null, expenses: readonly DatedExpense[], yearMonth: string):

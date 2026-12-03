@@ -21,11 +21,11 @@ export interface FinancialRouteAccess {
 }
 
 /**
- * 손익 화면 경로를 막을지. 손익 공유가 없으면 모두 막고, 파트타이머는 공유받아도 매출(보기만)까지만 연다 —
- * 매입·비용 화면은 추가·삭제 버튼을 역할로 나누지 않기 때문이다(사용자 결정 2026-12-02). 메뉴 숨김과 같은 기준이다.
+ * 손익 화면 경로를 막을지. 손익 공유가 없으면 모두 막는다. 파트타이머는 공유받으면 매출·매입·비용을 보기만 하고
+ * 매입 등록 화면만 막는다(권한 표 ③ 2026-12-03, docs/intent/점장-권한.md). 화면 안의 쓰기 버튼은 각 화면이 숨기고 서버 RLS가 막는다.
  */
 export function isBlockedFinancialRoute(path: string, access: FinancialRouteAccess): boolean {
   if (!isFinancialRoute(path)) return false;
   if (!access.canReadFinancials) return true;
-  return !access.canManageStore && access.storeRole === 'part_timer' && /^\/(purchases|expenses)(\/|$)/.test(path);
+  return !access.canManageStore && access.storeRole === 'part_timer' && /^\/purchases\/new(\/|\?|$)/.test(path);
 }

@@ -12,7 +12,7 @@ let mockIdentity='u:s:admin:self:2026-11';
 let mockData:any;
 let mockRole='admin';
 jest.mock('expo-crypto',()=>({randomUUID:()=> 'stable-rule-id'}));
-jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({store:{id:'s'},canManageStore:mockRole==='admin',devPreviewMode:'self'})}));
+jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({user:{id:'u'},store:{id:'s'},storeRole:mockRole==='admin'?'owner':'part_timer',permissionsReady:true,canReadFinancials:true,canManageStore:mockRole==='admin',devPreviewMode:'self'})}));
 jest.mock('../../lib/hooks/useRecurringFixedExpenses',()=>({useRecurringFixedExpenses:()=>({identity:mockIdentity,data:mockData,loading:false,error:null,refetch:mockRefetch,save:mockSave})}));
 jest.mock('../../lib/components/ui/SheetModal',()=>({SheetModal:({visible,children}:any)=>visible?children:null}));
 const legacy:any={id:'legacy',name:'임대료',amount:100,category:'고정비',year_month:'2020-01',occurred_on:null};
