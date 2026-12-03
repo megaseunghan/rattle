@@ -198,3 +198,12 @@ it('역할이 파트타이머가 아닌 편집 불가 멤버에게는 파트타�
   mockRole = 'none'; render(<CleaningEditScreen />);
   expect(screen.getByText('항목을 고칠 권한이 없어요. 사장님·점장님에게 물어봐 주세요.')).toBeTruthy();
 });
+it('저장이 서버에서 거절되면 최신 목록으로 다시 맞춘다(이미 지운 항목이 줄로 남지 않음)', async () => {
+  mockRemove.mockRejectedValueOnce(new Error('이 항목을 지울 수 없어요. 목록을 다시 불러왔어요.'));
+  render(<CleaningEditScreen />);
+  fireEvent.press(screen.getByLabelText('홀 정돈 고치기'));
+  fireEvent.press(screen.getByText('이 항목 지우기'));
+  await act(async () => fireEvent.press(screen.getByLabelText('이 항목 지우기 확인')));
+  expect(screen.getAllByText('홀 정돈').length).toBeGreaterThan(0);
+  expect(screen.getByText('기기 확인')).toBeTruthy();
+});

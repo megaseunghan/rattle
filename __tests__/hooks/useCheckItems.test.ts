@@ -5,7 +5,7 @@ const mockPush = jest.fn(), mockLoad = jest.fn(), mockHomeAlerts = jest.fn();
 let mockToss: { todaySales: number; error: string | null };
 let mockManage = true, mockScheduleCount: number | null = 0;
 jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 's1' }, canManageStore: mockManage }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 's1' }, canManageStore: mockManage, canReadFinancials: true }) }));
 jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ ...mockToss, loadTodaySales: mockLoad }) }));
 jest.mock('../../lib/hooks/useHomeAlerts', () => ({ useHomeAlerts: (...args: unknown[]) => mockHomeAlerts(...args) }));
 jest.mock('../../lib/hooks/useStoreFillPrompt', () => ({ useStoreFillPrompt: () => ({ closeDayAlert: null, paydayAlert: null }) }));

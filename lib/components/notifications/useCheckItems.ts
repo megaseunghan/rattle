@@ -31,12 +31,13 @@ export interface CheckItemsState {
 }
 
 export function useCheckItems(active: boolean): CheckItemsState {
-  const { store, canManageStore } = useAuth();
+  const { store, canManageStore, canReadFinancials } = useAuth();
   const { todaySales, loadTodaySales, error: salesError } = useTossSync();
   // 오늘 매출을 이 화면에서 직접 읽은 뒤에만 넘긴다. 모르는 동안 0으로 넘기면 '매출 동기화' 카드가 잘못 뜬다.
   const [salesKnownFor, setSalesKnownFor] = useState<string | null>(null);
-  const salesTarget = active && canManageStore && store?.id ? store.id : null;
+  const salesTarget = active && canManageStore && canReadFinancials && store?.id ? store.id : null;
   useEffect(() => {
+    setSalesKnownFor(null);
     if (!salesTarget) return;
     let alive = true;
     void loadTodaySales().then(() => { if (alive) setSalesKnownFor(salesTarget); });

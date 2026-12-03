@@ -13,7 +13,7 @@ import { AppBar } from '../../lib/components/ui';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
-import { updateUserProfile } from '../../lib/services/profile';
+import { updateUserProfileField } from '../../lib/services/profile';
 import { getErrorMessage } from '../../lib/utils/error';
 import { formatPhone } from '../../lib/components/join/joinQuestions';
 import { ProfileField, ProfileFieldSheet } from '../../lib/components/account/ProfileFieldSheet';
@@ -36,6 +36,7 @@ export default function AccountScreen() {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const mounted = useRef(true);
+  const userIdRef = useRef(user?.id); userIdRef.current = user?.id;
   useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => { setProfile(readProfile()); setField(null); setSaved(null); }, [user?.id]);
 
@@ -47,13 +48,15 @@ export default function AccountScreen() {
   async function save(value: string) {
     if (!field || saving) return;
     const target = field;
-    const next: Profile = { ...profile, [target]: value };
+    const startedFor = user?.id;
+    const stored = target === 'phone' ? value.replace(/\D/g, '') : value.trim();
     setSaving(true); setError(null);
     try {
       if (!canWrite()) { setError('역할 미리보기 중에는 저장할 수 없어요.'); return; }
-      await updateUserProfile({ name: next.name.trim(), phone: next.phone.trim() || null });
-      if (!mounted.current) return;
-      setProfile(next); setField(null); setSaved(SAVED_LABELS[target]);
+      // 그 항목만 저장한다(다른 항목은 서버 값을 건드리지 않는다).
+      await updateUserProfileField(target, stored);
+      if (!mounted.current || userIdRef.current !== startedFor) return;
+      setProfile(previous => ({ ...previous, [target]: stored })); setField(null); setSaved(SAVED_LABELS[target]);
     } catch (e: unknown) {
       if (mounted.current) setError(getErrorMessage(e, '저장하지 못했어요. 적은 내용은 그대로 두었어요.'));
     } finally {

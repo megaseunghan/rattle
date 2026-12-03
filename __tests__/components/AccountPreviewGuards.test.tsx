@@ -18,7 +18,7 @@ jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
   user: { id: 'u', email: 'qa@example.com', user_metadata: { full_name: '가상 이름', phone: '01012345678' }, app_metadata: { provider: mockProvider } },
   devPreviewMode: mockMode,
 }) }));
-jest.mock('../../lib/services/profile', () => ({ updateUserProfile: (...a: unknown[]) => mockProfile(...a), updatePassword: undefined, updateUserPassword: (...a: unknown[]) => mockPassword(...a) }));
+jest.mock('../../lib/services/profile', () => ({ updateUserProfileField: (...a: unknown[]) => mockProfile(...a), updateUserPassword: (...a: unknown[]) => mockPassword(...a) }));
 beforeEach(() => {
   jest.clearAllMocks(); mockMode = 'self'; mockProvider = 'email';
   mockProfile.mockResolvedValue(undefined); mockPassword.mockResolvedValue(undefined);
@@ -36,11 +36,12 @@ describe('S33 내 정보', () => {
     expect(screen.getByText('이메일로 로그인했어요')).toBeTruthy();
     expect(screen.getByText('010-1234-5678')).toBeTruthy();
     fireEvent.press(screen.getByLabelText('이름, 가상 이름'));
-    expect(screen.getByText('매장 사람들에게 보이는 이름이에요.')).toBeTruthy();
+    expect(screen.getByText('내 계정에 쓰는 이름이에요.')).toBeTruthy();
     expect(screen.getByLabelText('이름 저장하기').props.accessibilityState.disabled).toBe(true);
     fireEvent.changeText(screen.getByLabelText('이름'), '새 이름');
     await act(async () => fireEvent.press(screen.getByLabelText('이름 저장하기')));
-    expect(mockProfile).toHaveBeenCalledWith({ name: '새 이름', phone: '01012345678' });
+    // 그 항목만 보낸다(휴대폰 번호는 건드리지 않는다).
+    expect(mockProfile).toHaveBeenCalledWith('name', '새 이름');
     expect(screen.queryByTestId('sheet')).toBeNull();
     expect(screen.getByText('이름을 저장했어요')).toBeTruthy();
     expect(Alert.alert).not.toHaveBeenCalled();
@@ -51,7 +52,7 @@ describe('S33 내 정보', () => {
     fireEvent.changeText(screen.getByLabelText('휴대폰 번호'), '01098765432');
     expect(screen.getByLabelText('휴대폰 번호').props.value).toBe('010-9876-5432');
     await act(async () => fireEvent.press(screen.getByLabelText('휴대폰 번호 저장하기')));
-    expect(mockProfile).toHaveBeenCalledWith({ name: '가상 이름', phone: '010-9876-5432' });
+    expect(mockProfile).toHaveBeenCalledWith('phone', '01098765432');
   });
   it('이름을 비우면 저장할 수 없고 칸 아래에 알린다', () => {
     render(<Account />);
@@ -79,7 +80,31 @@ describe('S33 내 정보', () => {
   });
 });
 
+describe('S33 휴대폰 번호 확인', () => {
+  it('끝까지 적지 않은 번호는 저장할 수 없고 칸 아래에 알린다', () => {
+    render(<Account />);
+    fireEvent.press(screen.getByLabelText('휴대폰 번호, 010-1234-5678'));
+    fireEvent.changeText(screen.getByLabelText('휴대폰 번호'), '01012');
+    expect(screen.getByText('휴대폰 번호를 끝까지 적어 주세요')).toBeTruthy();
+    expect(screen.getByLabelText('휴대폰 번호 저장하기').props.accessibilityState.disabled).toBe(true);
+  });
+  it('번호를 비우면 지우기로 저장한다', async () => {
+    render(<Account />);
+    fireEvent.press(screen.getByLabelText('휴대폰 번호, 010-1234-5678'));
+    fireEvent.changeText(screen.getByLabelText('휴대폰 번호'), '');
+    await act(async () => fireEvent.press(screen.getByLabelText('휴대폰 번호 저장하기')));
+    expect(mockProfile).toHaveBeenCalledWith('phone', '');
+  });
+});
+
 describe('S36 비밀번호 바꾸기', () => {
+  it('다시 해도 안 되는 서버 거절은 다음 행동을 알려 준다', async () => {
+    mockPassword.mockRejectedValueOnce(Object.assign(new Error('same'), { code: 'same_password' }));
+    render(<Password />);
+    fillPassword('rattle2026', 'rattle2026');
+    await act(async () => fireEvent.press(screen.getAllByText('비밀번호 바꾸기').at(-1)!));
+    expect(screen.getByText('지금 비밀번호와 다르게 적어 주세요.')).toBeTruthy();
+  });
   it('짧으면 칸 아래 오류, 6자 이상이면 확인 표시를 보인다(창 없음)', () => {
     render(<Password />);
     expect(screen.getAllByText('비밀번호 바꾸기')).toHaveLength(2);

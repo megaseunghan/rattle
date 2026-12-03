@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
@@ -32,7 +32,19 @@ export default function PasswordScreen() {
   </SafeAreaView>;
 }
 
+/** 다시 시도해도 풀리지 않는 서버 거절은 다음 행동을 알려 준다. */
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  same_password: '지금 비밀번호와 다르게 적어 주세요.',
+  weak_password: '더 길거나 섞인 비밀번호로 적어 주세요.',
+  reauthentication_needed: '다시 로그인한 뒤 바꿔 주세요.',
+};
+function passwordErrorMessage(e: unknown): string {
+  const code = typeof e === 'object' && e !== null && 'code' in e ? String((e as { code: unknown }).code) : '';
+  return AUTH_ERROR_MESSAGES[code] ?? getErrorMessage(e, '비밀번호를 바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+}
+
 function PasswordForm() {
+  const insets = useSafeAreaInsets();
   const canWrite = useScopedWriteGuard([]);
   const confirmInput = useRef<TextInput>(null);
   const mounted = useRef(true);
@@ -60,7 +72,7 @@ function PasswordForm() {
       if (!mounted.current) return;
       setNewPw(''); setConfirmPw(''); setTouched({ next: false, confirm: false }); setDone(true);
     } catch (e: unknown) {
-      if (mounted.current) setError(getErrorMessage(e, '비밀번호를 바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요.'));
+      if (mounted.current) setError(passwordErrorMessage(e));
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -83,7 +95,7 @@ function PasswordForm() {
       {error && <View style={styles.notice}><GrayNotice text={error} /></View>}
       {done && <Text accessibilityLiveRegion="polite" style={styles.done}>비밀번호를 바꿨어요</Text>}
     </ScrollView>
-    <View style={styles.bottom}>
+    <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom, 16) }]}>
       <Pressable accessibilityRole="button" accessibilityState={{ disabled: !canSubmit, busy: saving }} disabled={!canSubmit} onPress={() => { void submit(); }}
         style={({ pressed }) => [styles.button, !canSubmit && styles.off, pressed && styles.pressed]}>
         {saving ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.buttonText}>비밀번호 바꾸기</Text>}

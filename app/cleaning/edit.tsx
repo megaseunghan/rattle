@@ -99,7 +99,9 @@ function CleaningEditor({ scope, initialSegment }: { scope: string; initialSegme
     return () => { show.remove(); hide.remove(); };
   }, []);
   useFocusEffect(useCallback(() => { void refetch(); }, [refetch]));
-  useEffect(() => { if (!dragging.current && !mutation.current) setOrderedItems(items.filter(i => i.segment === segment).sort((a, b) => a.sort_order - b.sort_order)); }, [items, segment]);
+  // 실패 뒤(resyncTick)에도 최신 목록으로 다시 맞춘다. 다른 기기에서 이미 지운 항목이 줄로 남지 않게.
+  const [resyncTick, setResyncTick] = useState(0);
+  useEffect(() => { if (!dragging.current && !mutation.current) setOrderedItems(items.filter(i => i.segment === segment).sort((a, b) => a.sort_order - b.sort_order)); }, [items, segment, resyncTick]);
 
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken<CleaningItem>[] }) => {
     if (scrollTarget.current && viewableItems.some(row => row.item.id === scrollTarget.current?.id)) {
@@ -124,7 +126,7 @@ function CleaningEditor({ scope, initialSegment }: { scope: string; initialSegme
     if (!mounted.current || mutation.current || dragging.current || !itemsReady) return false;
     mutation.current = true; setPending(kind); setWriteError(null); setAddError(null); setSheetError(null); return true;
   }
-  function finish() { mutation.current = false; if (mounted.current) setPending(null); }
+  function finish(failed = false) { mutation.current = false; if (mounted.current) { setPending(null); if (failed) setResyncTick(tick => tick + 1); } }
 
   async function handleAdd() {
     const title = draft.title.trim();
@@ -146,28 +148,28 @@ function CleaningEditor({ scope, initialSegment }: { scope: string; initialSegme
   }
   async function handleSave(title: string, weekday: number | undefined) {
     const id = sheetId;
-    if (!id || !begin('edit')) return;
+    if (!id || !begin('edit')) return; let failed = false;
     try {
       await editItem(id, title, weekday);
       if (mounted.current) { setOrderedItems(previous => previous.map(item => item.id === id ? { ...item, title, ...(weekday === undefined ? {} : { weekday }) } : item)); setSheetId(null); }
-    } catch (e) { if (mounted.current) setSheetError(getErrorMessage(e, '저장하지 못했어요. 적은 내용은 그대로 두었어요.')); }
-    finally { finish(); }
+    } catch (e) { failed = true; if (mounted.current) setSheetError(getErrorMessage(e, '저장하지 못했어요. 적은 내용은 그대로 두었어요.')); }
+    finally { finish(failed); }
   }
   async function handleDelete() {
     const id = sheetId;
-    if (!id || !begin('delete')) return;
+    if (!id || !begin('delete')) return; let failed = false;
     try {
       await removeItem(id);
       if (mounted.current) { setOrderedItems(previous => previous.filter(row => row.id !== id)); setSheetId(null); }
-    } catch (e) { if (mounted.current) setSheetError(getErrorMessage(e, '지우지 못했어요. 항목은 그대로 있어요.')); }
-    finally { finish(); }
+    } catch (e) { failed = true; if (mounted.current) setSheetError(getErrorMessage(e, '지우지 못했어요. 항목은 그대로 있어요.')); }
+    finally { finish(failed); }
   }
   async function saveOrder(data: CleaningItem[], original: CleaningItem[]) {
-    if (!begin('reorder')) return;
+    if (!begin('reorder')) return; let failed = false;
     setOrderedItems(data);
     try { await reorder(data); }
-    catch (e) { if (mounted.current) { setOrderedItems(original); setWriteError(getErrorMessage(e, '순서를 저장하지 못했어요. 이전 순서로 돌렸어요.')); } }
-    finally { finish(); }
+    catch (e) { failed = true; if (mounted.current) { setOrderedItems(original); setWriteError(getErrorMessage(e, '순서를 저장하지 못했어요. 이전 순서로 돌렸어요.')); } }
+    finally { finish(failed); }
   }
   function handleDragEnd(data: CleaningItem[], revision: number) {
     if (!mounted.current || !dragging.current || revision !== dragRevisionRef.current) return;

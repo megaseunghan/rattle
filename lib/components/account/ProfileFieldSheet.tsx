@@ -13,7 +13,7 @@ import { formatPhone } from '../join/joinQuestions';
 export type ProfileField = 'name' | 'phone';
 
 const FIELD_COPY: Record<ProfileField, { title: string; description: string; placeholder: string }> = {
-  name: { title: '이름', description: '매장 사람들에게 보이는 이름이에요.', placeholder: '이름' },
+  name: { title: '이름', description: '내 계정에 쓰는 이름이에요.', placeholder: '이름' },
   phone: { title: '휴대폰 번호', description: '매장 관리자에게만 보여요.', placeholder: '010-0000-0000' },
 };
 
@@ -33,8 +33,10 @@ export function ProfileFieldSheet({ field, initialValue, saving, error, onClose,
   const trimmed = value.trim();
   const isPhone = field === 'phone';
   const nameMissing = field === 'name' && !trimmed;
+  // 휴대폰 번호는 비우면 지우고, 적으면 직원 정보와 같은 규칙으로 확인한다.
+  const phoneInvalid = isPhone && !!trimmed && !/^01[016789]\d{7,8}$/.test(trimmed.replace(/\D/g, ''));
   const unchanged = trimmed === (isPhone ? formatPhone(initialValue) : initialValue.trim());
-  const canSave = !!field && !saving && !nameMissing && !unchanged;
+  const canSave = !!field && !saving && !nameMissing && !phoneInvalid && !unchanged;
   const submit = () => { if (canSave) onSave(trimmed); };
 
   return <TitledSheet visible={!!field} title={copy?.title ?? ''} onClose={() => { if (!saving) onClose(); }}>
@@ -46,6 +48,7 @@ export function ProfileFieldSheet({ field, initialValue, saving, error, onClose,
         maxLength={isPhone ? 13 : 30} returnKeyType="done" onSubmitEditing={submit} />
       {isPhone && <Text style={styles.hint}>숫자만 적으면 - 는 자동으로 들어가요.</Text>}
       {nameMissing && <Text style={styles.error}>이름을 적어 주세요</Text>}
+      {phoneInvalid && <Text style={styles.error}>휴대폰 번호를 끝까지 적어 주세요</Text>}
       {error && <View style={styles.notice}><GrayNotice text={error} /></View>}
       <View style={styles.actions}>
         <Pressable accessibilityRole="button" disabled={saving} onPress={onClose} style={({ pressed }) => [styles.button, styles.secondary, pressed && styles.pressed]}>

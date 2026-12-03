@@ -26,7 +26,7 @@ it('바뀐 행이 있으면 고치기·지우기는 성공한다', async () => {
 });
 it('0행으로 끝난 지우기는 실패로 알린다', async () => {
   mockResults.push({ data: null, error: null });
-  await expect(removeCleaningItem('a')).rejects.toThrow('이 항목을 고칠 수 없어요');
+  await expect(removeCleaningItem('a')).rejects.toThrow('이 항목을 지울 수 없어요');
 });
 it('순서 저장 중 한 줄이라도 0행이면 실패로 알린다', async () => {
   mockResults.push({ data: [{ id: 'a' }], error: null }, { data: [], error: null });
