@@ -90,7 +90,7 @@ export default function CleaningScreen() {
 
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <AppBar title="청소 체크리스트" onBack={() => router.back()} rightSlot={editButton} />
-    <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
       <TextTabs tabs={tabs} value={segment} onChange={key => { setSegment(key); setToggleError(null); }} />
       {body}
     </ScrollView>

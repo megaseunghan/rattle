@@ -34,7 +34,7 @@ function ManagerForm() {
       <View style={s.card}><Skeleton width="28%" height={16} /><Skeleton width="44%" height={24} /><Skeleton width="72%" height={14} /></View>
       <View style={s.card}>{[0, 1, 2].map(i => <View key={i} style={s.skeletonCandidate}><Skeleton width={24} height={24} radius={12} /><View style={{ flex: 1 }}><Skeleton width={i % 2 ? '40%' : '52%'} height={14} /></View></View>)}</View>
     </SkeletonGroup> : state.error || members.error || employees.error ? <ErrorMessage message={state.error || members.error || '직원 정보를 불러오지 못했어요. 다시 확인해주세요'} onRetry={() => { void state.refetch(true); void members.refetch(); void employees.refetch().catch(() => {}); }} /> : <>
-      <ScrollView contentContainerStyle={s.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
         <Text style={s.heading}>점장을 골라주세요</Text>
         <View style={s.card}><Text style={s.label}>지금 점장</Text><Text style={current ? s.person : s.body}>{current ? `${currentName}님` : '아직 점장을 지정하지 않았어요'}</Text>
           {current ? <><Text style={s.body}>급여·직원·출퇴근을 관리해요.</Text><Pressable accessibilityRole="button" disabled={locked} style={s.action} onPress={() => setConfirm('remove')}><Text style={s.link}>해제하기</Text></Pressable></> : <Text style={s.body}>기존 관리자는 직원으로 바뀌어요. 이 일을 맡길 점장을 지정해주세요.</Text>}

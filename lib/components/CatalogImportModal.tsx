@@ -86,7 +86,7 @@ export function CatalogImportModal({ visible, items, onConfirm, onClose }: Catal
         </View>
 
         {/* 품목 목록 */}
-        <ScrollView
+        <ScrollView keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.list}
           showsVerticalScrollIndicator={false}
         >

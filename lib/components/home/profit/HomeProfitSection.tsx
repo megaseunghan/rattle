@@ -101,7 +101,7 @@ export function HomeProfitSection({ active, refreshKey, onOpenPayroll }: Props) 
       {data.error && !data.bars.some(item => item.values) ? <View style={styles.failure}>
         <Text style={styles.caption}>손익을 불러오지 못했어요</Text>
         <Pressable accessibilityRole="button" onPress={() => { void data.refetch(); }} style={styles.textButton}><Text style={styles.action}>다시 불러오기</Text></Pressable>
-      </View> : <ScrollView ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+      </View> : <ScrollView keyboardShouldPersistTaps="handled" ref={pager} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
         onLayout={event => setPageWidth(event.nativeEvent.layout.width)} onScroll={onScroll}
         onScrollBeginDrag={lock.on} onScrollEndDrag={lock.off} onMomentumScrollEnd={settle} onTouchEnd={lock.off} onTouchCancel={lock.off}
         style={styles.pager} accessibilityLabel={`${METRIC_LABELS[metric]} 그래프, 좌우로 밀어 항목을 바꿔요`}>

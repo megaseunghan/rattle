@@ -165,7 +165,7 @@ export default function MembersScreen() {
           </View>
         </SkeletonGroup>
       ) : (
-        <ScrollView contentContainerStyle={styles.scroll}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
           {error && <ErrorMessage message={error} onRetry={loadMembers} />}
           <Text style={styles.emptyText}>신청 정보를 확인·수정한 뒤 최종 합류를 승인해주세요. 확정 전에는 인건비에 반영되지 않아요.</Text>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="직원 참여코드 공유" disabled={busy} onPress={handleInvite} style={styles.approveBtn}>

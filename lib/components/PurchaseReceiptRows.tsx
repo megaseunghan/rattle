@@ -1,6 +1,9 @@
-/* design-system: DESIGN.md — 매입 품목 행(확정 1안): 이름+금액 한 줄, 금액은 그 자리에서 고치고 칩은 눌러 펼친다. 왼쪽으로 밀어 뺀다. */
+/* design-system: DESIGN.md — 매입 품목 행(확정 1안): 이름+금액 한 줄, 금액은 그 자리에서 고치고 칩은 눌러 펼친다. 왼쪽으로 밀어 뺀다.
+ * 맨 아래에는 늘 빈 줄 하나(이름·금액 칸만)가 있고, 적기 시작하면 칩이 나오고 다음 빈 줄이 생긴다(docs/intent/키보드-입력-흐름.md). */
 import { useState } from 'react';
 import { useReceiptIngredientSearch } from '../hooks/useReceiptIngredientSearch';
+import { useFocusNext } from '../hooks/useFocusNext';
+import { isBlankReceiptRow } from '../utils/purchaseDraft';
 import { Keyboard, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
@@ -56,19 +59,22 @@ export function PurchaseReceiptRows({ rows, change, remove, create, inventory, c
   const term = (active?.ingredient?.name ?? active?.inputName ?? active?.name ?? '').trim();
   const { result, retry } = useReceiptIngredientSearch(storeId, term, inventory, complete);
   const toggle = (id: string, field: Field) => setOpen(current => current?.id === id && current.field === field ? null : { id, field });
+  // 단위를 고르면 그 줄 수량 칸으로 커서를 돌려준다(단위 버튼이 키보드를 내렸으므로).
+  const quantityInputs = useFocusNext();
   return <View>
-    {!rows.length && <Text style={styles.empty}>품목을 추가해 주세요.</Text>}
     {rows.map((row, index) => {
+      // 맨 아래 빈 줄: 칩·밀어서 빼기 없이 이름·금액 칸만 둔다.
+      const trailingBlank = index === rows.length - 1 && isBlankReceiptRow(row);
       const label = (row.ingredient?.name ?? row.inputName ?? row.name) || `${index + 1}번째 품목`;
       const field = open?.id === row.id ? open.field : null;
       const category = row.category ?? defaultCategory;
       const unit = row.ingredient?.unit ?? row.unit ?? '';
       const quantityLabel = row.quantity ? `${row.quantity}${unit}` : '수량';
-      return <SwipeRemoveRow key={row.id} id={row.id} label={label} onRemove={() => { setOpen(null); remove(row); }}>
+      return <SwipeRemoveRow key={row.id} id={row.id} label={label} disabled={trailingBlank} onRemove={() => { setOpen(null); remove(row); }}>
         <View style={[styles.item, index > 0 && ui.rowLine]}>
         <View style={styles.line1}>
           <TextInput style={styles.name} accessibilityLabel={`${label} 항목명`} value={row.ingredient?.name ?? row.inputName ?? row.name}
-            placeholder="품목 검색" placeholderTextColor={Colors.gray400} selectTextOnFocus maxLength={200}
+            placeholder={trailingBlank && index > 0 ? '다음 품목 적기' : '품목 검색'} placeholderTextColor={Colors.gray400} selectTextOnFocus maxLength={200}
             onFocus={event => { setLimit(5); setActiveId(row.id); setOpen(null); focus(event.currentTarget); }}
             onBlur={() => setActiveId(undefined)}
             onChangeText={inputName => { setLimit(5); setActiveId(row.id); change(row.id, { inputName, ingredient: undefined }); }} />
@@ -91,11 +97,11 @@ export function PurchaseReceiptRows({ rows, change, remove, create, inventory, c
           {result?.matches && result.matches.length > limit && <TouchableOpacity accessibilityRole="button" style={styles.option}
             onPress={() => setLimit(count => count + 5)}><Text style={styles.link}>검색 결과 더 보기</Text></TouchableOpacity>}
         </View>}
-        <View style={styles.line2}>
+        {!trailingBlank && <View style={styles.line2}>
           <EditChip label={category} tinted open={field === 'cat'} accessibilityLabel={`${label} 카테고리 ${category}`} onPress={() => toggle(row.id, 'cat')} />
           <EditChip label={quantityLabel} open={field === 'qty' || field === 'unit'} accessibilityLabel={`${label} 수량 ${row.quantity ? quantityLabel : '입력 전'}`} onPress={() => toggle(row.id, 'qty')} />
           <Text style={styles.unitPrice}>{unitPriceLabel(row.amount, row.quantity)}</Text>
-        </View>
+        </View>}
         {field === 'cat' && <MiniPanel>
           {categories.map(name => <TouchableOpacity key={name} accessibilityRole="radio" accessibilityLabel={`${label} 카테고리 ${name}`}
             accessibilityState={{ checked: category === name }} style={[styles.opt, category === name && styles.optOn]}
@@ -104,7 +110,7 @@ export function PurchaseReceiptRows({ rows, change, remove, create, inventory, c
           </TouchableOpacity>)}
         </MiniPanel>}
         {(field === 'qty' || field === 'unit') && <MiniPanel>
-          <TextInput style={[ui.input, styles.qty]} value={row.quantity} accessibilityLabel={`${label} 수량`} keyboardType="decimal-pad" autoFocus={field === 'qty'}
+          <TextInput ref={quantityInputs.register(row.id)} style={[ui.input, styles.qty]} value={row.quantity} accessibilityLabel={`${label} 수량`} keyboardType="decimal-pad" autoFocus={field === 'qty'}
             placeholder="수량" placeholderTextColor={Colors.gray400} onFocus={event => focus(event.currentTarget)}
             onChangeText={quantity => change(row.id, { quantity: quantity.replace(/[^\d.]/g, '') })} />
           <TouchableOpacity accessibilityRole="button" accessibilityLabel={row.ingredient ? `${label} 단위 ${unit}, 재고 품목이라 고정` : `${label} 단위 ${unit || '없음'}`}
@@ -113,7 +119,7 @@ export function PurchaseReceiptRows({ rows, change, remove, create, inventory, c
             <Text style={[styles.unitText, !unit && styles.pricePlaceholder]}>{unit || '단위'}</Text>
             {!row.ingredient && <AppIcon name="chevron-down" size={14} color={Colors.gray500} />}
           </TouchableOpacity>
-          {field === 'unit' ? <UnitGrid value={unit} onPick={value => { change(row.id, { unit: value }); setOpen({ id: row.id, field: 'qty' }); }} />
+          {field === 'unit' ? <UnitGrid value={unit} onPick={value => { change(row.id, { unit: value }); setOpen({ id: row.id, field: 'qty' }); quantityInputs.focusNext(row.id); }} />
             : <Text style={ui.hint}>{row.ingredient ? '재고 품목이라 단위는 재고와 같아요. ' : ''}수량을 바꿔도 금액은 그대로예요.</Text>}
         </MiniPanel>}
         <FieldError message={errors[row.id]} />
@@ -136,7 +142,6 @@ function UnitGrid({ value, onPick }: { value: string; onPick: (unit: string) => 
 }
 
 const styles = StyleSheet.create({
-  empty: { fontFamily: Fonts.wantedRegular, fontSize: 14, color: Colors.gray500, paddingVertical: 12 },
   item: { paddingTop: 12, paddingBottom: 10 },
   line1: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   name: { flex: 1, minHeight: 44, paddingVertical: 0, fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.black },

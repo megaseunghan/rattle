@@ -65,7 +65,7 @@ export default function LoginScreen() {
   const locked = loading !== null;
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={styles.inner} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.inner} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
           <Image source={require('../../assets/Rattle_192x192.png')} style={styles.logo} accessibilityLabel="Rattle" />
           <Text accessibilityRole="header" style={styles.headline}>매장별 매출부터{'\n'}손익까지</Text>

@@ -55,7 +55,7 @@ export default function NotificationsScreen() {
 
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <AppBar title="알림" onBack={() => router.back()} rightSlot={allRead || undefined} />
-    <GestureDetector gesture={scrollGesture}><ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+    <GestureDetector gesture={scrollGesture}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void refetch(); void checks.refetch(); }} />}>
       {firstLoad ? <LoadingSkeleton />
         : nothing ? <EmptyState icon="notifications-outline" title="새 알림이 없어요" description="확인할 일과 매장 소식이 생기면 여기 모여요." />

@@ -56,7 +56,7 @@ export default function NotificationSettingsScreen() {
 
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <AppBar title="알림 설정" onBack={() => router.back()} />
-    <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
       {body}
       <Text style={styles.foot}>이 설정은 나에게만 적용돼요{store?.name ? ` · ${store.name}` : ''}</Text>
     </ScrollView>

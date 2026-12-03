@@ -61,7 +61,7 @@ export function WheelColumn({ label, options, index, onChange, disabled = false,
     accessibilityValue={{ text: options[index] != null ? `${options[index]}${unit}` : '' }} accessibilityState={{ disabled }}
     accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
     onAccessibilityAction={event => choose(index + (event.nativeEvent.actionName === 'increment' ? 1 : -1))}>
-    <Animated.ScrollView ref={scroll} testID={`wheel-${label}`} style={styles.scroll}
+    <Animated.ScrollView keyboardShouldPersistTaps="handled" ref={scroll} testID={`wheel-${label}`} style={styles.scroll}
       contentContainerStyle={styles.content} contentOffset={initialOffset}
       scrollEnabled={!disabled} snapToInterval={WHEEL_ROW} decelerationRate="fast" bounces={false}
       showsVerticalScrollIndicator={false} scrollEventThrottle={16} nestedScrollEnabled

@@ -61,7 +61,7 @@ export const StoreCarousel = forwardRef<StoreCarouselHandle, Props>(function Sto
   };
 
   return <View>
-    <ScrollView ref={scroll} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
+    <ScrollView keyboardShouldPersistTaps="handled" ref={scroll} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
       onLayout={event => {
         const next = event.nativeEvent.layout.width;
         if (next !== width) { setWidth(next); requestAnimationFrame(() => scroll.current?.scrollTo({ x: index * next, animated: false })); }

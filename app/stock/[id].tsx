@@ -179,7 +179,7 @@ export default function EditIngredientScreen() {
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           {savedNeedsRefresh && <TouchableOpacity accessibilityRole="button" onPress={() => setReload(n => n + 1)}><Text style={styles.unitHelp}>저장된 재고 다시 불러오기</Text></TouchableOpacity>}
           {!canManageStock && <Text style={styles.unitHelp}>현재 재고 수량만 수정할 수 있어요.</Text>}
           <Text style={styles.label}>식자재명 *</Text>
