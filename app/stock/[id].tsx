@@ -56,8 +56,8 @@ export default function EditIngredientScreen() {
   const [lastPrice, setLastPrice] = useState('0');
   const [packDraft, setPackDraft] = useState<PackDraft>(() => packDraftOf(null));
   const [errors, setErrors] = useState<IngredientFormErrors>({});
-  // 불러온 때의 남은 양·기준 칸 글. 손대지 않았으면 저장된 양을 그대로 보낸다(묶음 수로 보이며 뜯은 묶음이 빠져도 덮어쓰지 않게).
-  const [initialTexts, setInitialTexts] = useState({ current: '0', min: '0' });
+  // 칸을 손댔는지. 손대지 않았으면 저장된 양을 그대로 보낸다(묶음 수로 보이며 뜯은 묶음 몫이 지워지지 않게). 묶음 수 칸은 온전한 묶음만 보이므로(10,200g → '10') 같은 글을 다시 적어도 손댄 것으로 본다(재고 세기 시트와 같게).
+  const [touched, setTouched] = useState({ current: false, min: false });
   const [reload, setReload] = useState(0);
   const [savedNeedsRefresh, setSavedNeedsRefresh] = useState(false);
   const savingLock = useRef(false);
@@ -84,7 +84,7 @@ export default function EditIngredientScreen() {
         setCategory(item.category);
         setUnit(item.unit);
         const texts = initialAmountTexts(item.current_stock, item.min_stock, packOf(item));
-        setInitialTexts(texts);
+        setTouched({ current: false, min: false });
         setCurrentStock(texts.current);
         setMinStock(texts.min);
         setLastPrice(String(item.last_price ?? ''));
@@ -96,11 +96,11 @@ export default function EditIngredientScreen() {
   }, [id, store?.id, reload, canSeePrice]);
 
   const isDirty = !!ingredient && (
-    currentStock !== initialTexts.current
+    (touched.current && amountTextToBase(currentStock, packOf(ingredient), 'current') !== ingredient.current_stock)
     || (canManageStock && (name !== ingredient.name
       || category !== ingredient.category
       || unit !== ingredient.unit
-      || minStock !== initialTexts.min
+      || (touched.min && amountTextToBase(minStock, packOf(ingredient), 'min') !== ingredient.min_stock)
       || packPayload(packDraft, ingredient) !== null
       || (canSeePrice && lastPrice !== String(ingredient.last_price ?? ''))))
   );
@@ -125,8 +125,10 @@ export default function EditIngredientScreen() {
   const locked = submitting || savedNeedsRefresh;
   // 남은 양·기준을 적는 단위: 저장된 묶음이 있으면 묶음 수(RQ-43 A). 화면에서 바꾸는 중인 묶음은 저장한 뒤부터 쓴다.
   const entryPack = packOf(ingredient);
-  const currentBase = currentStock === initialTexts.current ? ingredient.current_stock : amountTextToBase(currentStock, entryPack, 'current');
-  const minBase = minStock === initialTexts.min ? ingredient.min_stock : amountTextToBase(minStock, entryPack, 'min');
+  const currentBase = touched.current ? amountTextToBase(currentStock, entryPack, 'current') : ingredient.current_stock;
+  const minBase = touched.min ? amountTextToBase(minStock, entryPack, 'min') : ingredient.min_stock;
+  const editCurrent = (text: string) => { setCurrentStock(text); setTouched(prev => ({ ...prev, current: true })); clearError('current'); };
+  const editMin = (text: string) => { setMinStock(text); setTouched(prev => ({ ...prev, min: true })); clearError('min'); };
   const packChanged = canManageStock && !!entryPack && packPayload(packDraft, ingredient) !== null;
   const clearError = (field: keyof IngredientFormErrors) => { if (errors[field]) setErrors(prev => ({ ...prev, [field]: undefined })); };
   const inputFocus = { onFocus: (event: { currentTarget: unknown }) => focusInput(event.currentTarget), onBlur: blurInput };
@@ -134,8 +136,8 @@ export default function EditIngredientScreen() {
   async function handleSubmit() {
     if (savingLock.current || savedNeedsRefresh || !canAdjustStock || !ingredient || ingredient.store_id !== store?.id || ingredient.id !== id) return;
     // 손대지 않은 남은 양·기준은 검사하지 않고 그대로 보낸다(매입을 지우면 남은 양이 음수일 수 있어, 이름만 고쳐도 막히지 않게).
-    const currentUnchanged = currentStock === initialTexts.current;
-    const minUnchanged = minStock === initialTexts.min;
+    const currentUnchanged = !touched.current;
+    const minUnchanged = !touched.min;
     const nextErrors = validateIngredientForm({ name, currentText: currentUnchanged ? '' : currentStock, minText: minUnchanged ? '' : minStock,
       priceText: lastPrice, pack: draftPack, packLabel: packDraft.label, canManage: canManageStock, canSeePrice, entryPack });
     const first = firstErrorField(nextErrors);
@@ -206,24 +208,24 @@ export default function EditIngredientScreen() {
               disabled={locked} error={errors.pack} />
           </FormCard>
 
-          <FormCard title="남은 양" meta={entryPack ? packSizeLabel(entryPack, ingredient.unit) : undefined} onLayout={onCardLayout('amount')}>
+          <FormCard title="남은 양" meta={entryPack ? packSizeLabel(entryPack, unit) : undefined} onLayout={onCardLayout('amount')}>
             <TwoColumns>
               <Column>
                 <FieldLabel>지금 남은 양</FieldLabel>
-                <AmountField value={currentStock} onChangeText={text => { setCurrentStock(text); clearError('current'); }} suffix={entryPack?.label ?? unit}
+                <AmountField value={currentStock} onChangeText={editCurrent} suffix={entryPack?.label ?? unit}
                   accessibilityLabel="지금 남은 양" editable={canAdjustStock && !locked} error={errors.current} {...inputFocus} />
                 {entryPack ? <BaseHint base={currentBase} unit={unit} /> : <PackAmountHint pack={shownPack} text={currentStock} kind="current" />}
               </Column>
               <Column>
                 <FieldLabel>적어요 기준</FieldLabel>
-                <AmountField value={minStock} onChangeText={text => { setMinStock(text); clearError('min'); }} suffix={entryPack?.label ?? unit}
+                <AmountField value={minStock} onChangeText={editMin} suffix={entryPack?.label ?? unit}
                   accessibilityLabel="적어요 기준" editable={!locked} error={errors.min} {...inputFocus} />
                 {entryPack ? <BaseHint base={minBase} unit={unit} /> : <PackAmountHint pack={shownPack} text={minStock} kind="min" />}
               </Column>
             </TwoColumns>
             {entryPack ? <HelpText>{openedPackHelp(entryPack)}</HelpText> : !unitNotice && <HelpText>{AMOUNT_HELP}</HelpText>}
             {unitNotice && <InfoNote>{unitNotice}</InfoNote>}
-            {packChanged && entryPack && <InfoNote>{savedPackEntryNotice(entryPack, ingredient.unit)}</InfoNote>}
+            {packChanged && entryPack && <InfoNote>{savedPackEntryNotice(entryPack, unit)}</InfoNote>}
           </FormCard>
 
           {canSeePrice && <FormCard title="단가" meta="파트타이머에게는 안 보여요" onLayout={onCardLayout('price')}>
@@ -236,7 +238,7 @@ export default function EditIngredientScreen() {
           <FormCard title={ingredient.name} meta={`${ingredient.category} · ${entryPack ? packSizeLabel(entryPack, ingredient.unit) : ingredient.unit}`}
             onLayout={onCardLayout('amount')}>
             <FieldLabel>지금 남은 양</FieldLabel>
-            <AmountField value={currentStock} onChangeText={text => { setCurrentStock(text); clearError('current'); }} suffix={entryPack?.label ?? ingredient.unit}
+            <AmountField value={currentStock} onChangeText={editCurrent} suffix={entryPack?.label ?? ingredient.unit}
               accessibilityLabel="지금 남은 양" editable={canAdjustStock && !locked} error={errors.current} {...inputFocus} />
             <NumberHint>{partTimeAmountHint(currentBase, formatMinStock(ingredient), ingredient.unit, entryPack)}</NumberHint>
             {entryPack && <HelpText>{openedPackHelp(entryPack)}</HelpText>}

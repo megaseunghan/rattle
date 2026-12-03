@@ -322,6 +322,15 @@ describe('S40 묶음 품목(RQ-43 A)', () => {
     await fireEventAsync.press(screen.getByText('저장하기'));
     expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ current_stock: 12000, min_stock: 3000 }));
   });
+  it('같은 봉지 수를 다시 적으면 뜯은 봉지를 빼고 봉지 수 그대로 맞춘다(재고 세기와 같게)', async () => {
+    mockManage = true; mockAdmin = true;
+    read().mockResolvedValueOnce(packItem());
+    await renderAsync(<StockDetail />);
+    fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '10');
+    expect(screen.getByText('= 10,000g')).toBeTruthy();
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ current_stock: 10000, min_stock: 2000 }));
+  });
   it('봉지 수가 정수가 아니면 칸 아래에 알리고 저장하지 않는다', async () => {
     mockManage = true; mockAdmin = true;
     read().mockResolvedValueOnce(packItem());

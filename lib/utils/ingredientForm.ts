@@ -1,7 +1,8 @@
 /**
  * S40 품목 정보·S41 품목 추가 입력 검사와 안내 문구(2026-12-03 질문함 RQ-42 시안).
  * 오류는 창 대신 칸 아래에 보이고, 화면은 첫 오류 칸으로 올라간다.
- * 재고·기준은 품목 단위(g·ml 등)로 적는다. 묶음은 아래 '= 10봉지' 환산만 보인다.
+ * S41은 재고·기준을 품목 단위(g·ml 등)로 적고 아래 '= 10봉지'를 보인다.
+ * S40은 저장된 묶음이 있으면 묶음 수로 적고 아래 '= 10,000g'을 보인다(RQ-43 A). 저장은 언제나 품목 단위.
  */
 import { formatQuantity, josa, parseQuantityInput } from './stockCheck';
 import { packsToQuantity, parsePackCountInput, wholePacks, type Pack } from './pack';
@@ -96,9 +97,9 @@ export function partTimeAmountHint(base: number | null, minLabel: string, unit: 
  * 기준은 묶음의 소수 둘째 자리까지 보인다(1,500g / 1,000g → '1.5').
  */
 export function initialAmountTexts(current: number, min: number, pack: Pack | null): { current: string; min: string } {
-  const plain = (value: number) => formatQuantity(value).replace(/,/g, '');
-  if (!pack) return { current: plain(current), min: plain(min) };
-  return { current: String(wholePacks(current, pack)), min: plain(min / pack.size) };
+  // 묶음이 없으면 저장값 그대로(반올림하지 않음). 묶음 기준은 소수 둘째 자리까지, 손대지 않으면 저장값을 보낸다.
+  if (!pack) return { current: String(current), min: String(min) };
+  return { current: String(wholePacks(current, pack)), min: formatQuantity(min / pack.size).replace(/,/g, '') };
 }
 
 /**
