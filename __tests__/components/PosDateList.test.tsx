@@ -29,3 +29,11 @@ it('예전 /pos/new처럼 날짜가 아닌 주소나 조회 범위가 없는 주
   mockParams = { date: '2026-10-01' };
   expect(render(<PosDateScreen />).getByText('이동:/pos')).toBeTruthy();
 });
+it('S24 B안: 금액 큰 순으로 보이고 줄마다 그날 매출 중 몫(%)을 붙인다', () => {
+  const view = render(<PosDateScreen />);
+  expect(view.getByText('10월 1일(목) 품목별 매출')).toBeTruthy();
+  expect(view.getByLabelText('이날 매출 110원, 팔린 개수 2개')).toBeTruthy();
+  expect(view.getByLabelText('국밥, 식사 · 1개, 100원, 이날 매출의 91%')).toBeTruthy();
+  expect(view.getByLabelText('국밥, 음료 · 1개, 10원, 이날 매출의 9%')).toBeTruthy();
+  expect(view.getByLabelText('전체 2개')).toBeTruthy();
+});
