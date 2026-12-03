@@ -50,7 +50,7 @@ export function storeMenuRows(access: MoreAccess): MenuRowSpec[] {
     { id: 'store', label: '매장 정보', icon: 'storefront-outline', path: '/settings/store' },
     ...(access.isOwner ? [
       { id: 'manager', label: '점장 지정', icon: 'person-outline', path: '/settings/store-manager' },
-      { id: 'sharing', label: '손익 공유 범위', icon: 'eye-outline', path: '/settings/store-visibility' },
+      { id: 'sharing', label: '열람 설정', icon: 'eye-outline', path: '/settings/store-visibility' },
     ] : []),
     { id: 'pos', label: '포스 연결', icon: 'desktop-outline', path: '/settings/pos-sync' },
     { id: 'scanner', label: '매장폰', icon: 'time-outline', path: '/settings/scanner-pairing' },

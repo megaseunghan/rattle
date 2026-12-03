@@ -17,17 +17,12 @@ import { HomeActionId, HomePhase } from '../../types';
 import { HomeWorkflowEditor } from './HomeWorkflowEditor';
 import { Skeleton, SkeletonGroup } from './skeleton';
 import { HomeSectionHeader } from './home/HomeSectionHeader';
-import { TASK_PREVIEW_LIMIT, TILE_TONES, tileCopy, type ChecklistState } from './home/tasks/taskTiles';
+import { HOME_ACTION_ICONS, TASK_PREVIEW_LIMIT, TILE_TONES, tileCopy, type ChecklistState } from './home/tasks/taskTiles';
 
 const PHASES: { id: HomePhase; label: string }[] = [
   { id: 'open', label: '오픈' }, { id: 'business', label: '영업 중' }, { id: 'close', label: '마감' },
 ];
-type IconName = keyof typeof AppIcon.glyphMap;
-const ICONS: Record<HomeActionId, IconName> = {
-  open_check: 'checkbox-outline', close_check: 'checkbox-outline', weekday_check: 'checkbox-outline', stock: 'cube-outline',
-  stock_edit: 'create-outline', schedule: 'calendar-outline', purchase: 'cart-outline', recipes: 'restaurant-outline',
-  sales: 'stats-chart-outline', expenses: 'receipt-outline',
-};
+const ICONS = HOME_ACTION_ICONS;
 
 export const DailyOperationsHome = memo(function DailyOperationsHome({ active, refreshKey, canUseFinancialTabs, canViewSales = false, isAdmin }: {
   active: boolean; refreshKey: number; canUseFinancialTabs: boolean; canViewSales?: boolean; isPartTime?: boolean; isAdmin: boolean;
