@@ -146,7 +146,7 @@ export default function AttendanceScannerScreen({ onLeft }: { onLeft?: () => voi
     {cameraReady && <ScannerFrame size={size} top={top} left={(width - size) / 2} color={frameColor}
       phase={processing ? 'checking' : result || scanner.state === 'unknownSetup' ? 'result' : 'waiting'}
       symbol={success ? '✓' : failed ? '×' : repeat ? '!' : ''} staticFrame={staticFrame} />}
-    {(cameraReady || showNotice || !!unresolvedLabel) && <ScrollView
+    {(cameraReady || showNotice || !!unresolvedLabel) && <ScrollView keyboardShouldPersistTaps="handled"
       key={scanner.state} testID="scanner-notice-scroll"
       style={[s.noticeZone, { top: cameraReady ? top + size + 20 : height * 0.44, bottom: insets.bottom }]}
       contentContainerStyle={s.noticeContent}>

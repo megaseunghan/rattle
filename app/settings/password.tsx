@@ -58,7 +58,7 @@ export default function PasswordScreen() {
         <View style={{ width: 44 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
         {isEmailUser ? (
           <>
             <Text style={styles.label}>새 비밀번호</Text>

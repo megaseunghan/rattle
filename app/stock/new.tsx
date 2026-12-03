@@ -117,7 +117,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
           <Text style={styles.label}>식자재명 *</Text>
           <TextInput
             style={styles.input}

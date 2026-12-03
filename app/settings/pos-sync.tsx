@@ -91,7 +91,7 @@ export default function PosSyncScreen() {
         <View style={{ width: 44 }} />
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
         <View style={styles.storeContext}><Text style={styles.storeLabel}>연결할 매장</Text><Text style={styles.storeName}>{store?.name ?? '매장 확인 필요'}</Text></View>
         {loadError && <Text style={{ color: Colors.gray600, paddingBottom: 16 }}>연결 상태를 확인하지 못했어요. 잠시 후 다시 확인할게요.</Text>}
         {checking ? <View style={styles.card}><Text style={styles.sectionTitle}>{loadError ? '연결 상태 확인 필요' : '연결 상태를 확인하고 있어요'}</Text>{loadError ? <Button label="다시 확인" variant="secondary" onPress={() => { void load(); }} /> : <SkeletonGroup label="연결 상태 불러오는 중" style={styles.skeleton}><Skeleton width="72%" height={14} /><Skeleton width="48%" height={14} /><Skeleton height={48} radius={12} /></SkeletonGroup>}</View> : status === 'connected' ? (

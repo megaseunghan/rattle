@@ -85,7 +85,7 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
 
   return <SafeAreaView style={s.container} edges={['top', 'left', 'right']}>
     <AppBar title="근무표 편집" onBack={goBack} />
-    <ScrollView contentContainerStyle={[s.scroll, { paddingBottom: SAVE_BAR_SPACE + insets.bottom }]} showsVerticalScrollIndicator={false}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.scroll, { paddingBottom: SAVE_BAR_SPACE + insets.bottom }]} showsVerticalScrollIndicator={false}>
       <View style={[s.body, model.saving && s.busy]} pointerEvents={model.saving ? 'none' : 'auto'}>
         {ready && model.schedulesStale && <View style={s.inline}>
           <Text style={s.muted}>근무표를 새로 받지 못했어요</Text>

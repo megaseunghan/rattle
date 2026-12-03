@@ -45,7 +45,7 @@ export function ClosingTimeWheel({ label, options, index, disabled, onChange, on
     accessibilityValue={{ text: options[index], min: 0, max: options.length - 1, now: index }}
     accessibilityState={{ disabled }} accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
     onAccessibilityAction={event => choose(index + (event.nativeEvent.actionName === 'increment' ? 1 : -1))}>
-    <Animated.ScrollView ref={scroll} testID={testID ?? `closing-wheel-${label}`} style={styles.scroll}
+    <Animated.ScrollView keyboardShouldPersistTaps="handled" ref={scroll} testID={testID ?? `closing-wheel-${label}`} style={styles.scroll}
       contentContainerStyle={styles.content} contentOffset={initialOffset}
       scrollEnabled={!disabled} snapToInterval={ROW} decelerationRate="fast" bounces={false}
       showsVerticalScrollIndicator={false} scrollEventThrottle={16} nestedScrollEnabled

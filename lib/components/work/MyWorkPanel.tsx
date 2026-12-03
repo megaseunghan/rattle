@@ -25,7 +25,7 @@ export function MyWorkPanel({ active = true }: { active?: boolean }) {
   const myEmployee = resolveSelfEmployee(employees, user?.id, devPreviewEmployeeId);
   useEffect(() => { if (active) void refetch(); }, [active, refetch]);
   const scope = `${user?.id}:${store?.id}:${myEmployee?.id}:${devPreviewMode}:${devPreviewEmployeeId}`;
-  return <ScrollView contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false} testID="my-work">
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false} testID="my-work">
     {isPreviewing && <View style={s.previewBanner}>
       <AppIcon name="eye-outline" size={16} color={Colors.warningStroke} />
       <Text style={s.previewBannerText}>{myEmployee ? `${myEmployee.name}님 화면을 미리 보는 중이에요` : '오른쪽 아래 테스트 보기 버튼에서 직원을 선택해주세요'}</Text>

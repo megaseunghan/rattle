@@ -19,7 +19,7 @@ export default function PrivacyPolicyScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <AppBar title="개인정보처리방침" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <Text style={styles.updatedAt}>공지일 2026년 11월 20일 · 시행일 2026년 11월 27일</Text>
         <Text style={styles.notice}>
           1.1.0 개정 안내: QR 출퇴근과 증빙 첨부 기능에 맞춰 처리하는 정보와 이용 목적을 추가하고, 회원 탈퇴 및 매장 삭제 시 기록의 처리 방법을 명시했습니다.

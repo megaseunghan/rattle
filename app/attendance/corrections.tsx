@@ -70,7 +70,7 @@ export default function AttendanceCorrectionsScreen() {
 
   return <SafeAreaView style={s.root} edges={['top', 'left', 'right']}>
     <AppBar title="출퇴근 정정 요청 내역" onBack={() => router.back()} />
-    <ScrollView contentContainerStyle={s.content}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void refresh(); }} />}>
       {content()}
       {!!state.outcome && !!OUTCOME_TEXT[state.outcome] && <Text accessibilityLiveRegion="polite"

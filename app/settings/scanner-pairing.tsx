@@ -72,7 +72,7 @@ export default function ScannerPhonesScreen() {
 
   return <SafeAreaView style={s.root} edges={['top', 'left', 'right']}>
     <AppBar title="매장폰" onBack={() => router.back()} />
-    <ScrollView contentContainerStyle={s.content}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       {listCard()}
       {list.outcome === 'revoked' && <Text style={s.ok} accessibilityLiveRegion="polite">매장폰 등록을 해제했어요</Text>}
       {list.outcome === 'failed' && <Text style={s.bad} accessibilityRole="alert">해제하지 못했어요. 잠시 후 다시 눌러 주세요</Text>}

@@ -3,7 +3,7 @@ import { CategoryManageButton } from './CategoryManageButton';
 import { Colors } from '../../constants/colors';
 export function LedgerFilters({ label, options, selected, onSelect, onManage }: { label: string; options: string[]; selected: string; onSelect: (value: string) => void; onManage?: () => void }) {
   return <View style={styles.root}><Text style={styles.label}>{label}</Text><View style={styles.row}>
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
+    <ScrollView keyboardShouldPersistTaps="handled" horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.options}>
       {options.map(option => <Pressable key={option} accessibilityRole="button" accessibilityLabel={`${label} ${option}`} accessibilityState={{ selected: selected === option }} onPress={() => onSelect(option)} style={({ pressed }) => [styles.chip, selected === option && styles.selected, pressed && { opacity: 0.7 }]}>
         <Text style={[styles.text, selected === option && styles.selectedText]}>{option}</Text>
       </Pressable>)}
