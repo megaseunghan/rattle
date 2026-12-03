@@ -276,6 +276,25 @@ it('S32 빈 칸으로 추가하면 창 대신 칸마다 아래에 알리고 저�
   expect(screen.queryByText('판매가를 적어 주세요.')).toBeNull();
   alert.mockRestore();
 });
+it('S40 매입을 지워 남은 양이 음수여도 이름만 고치면 그대로 저장한다', async () => {
+  mockManage = true; mockAdmin = true;
+  const read = require('../../lib/services/ingredients').getIngredientById as jest.Mock;
+  read.mockResolvedValueOnce({ ...mockIngredient(), current_stock: -3 });
+  await renderAsync(<StockDetail />);
+  fireEvent.changeText(screen.getByLabelText('품목 이름'), '새 우유');
+  await fireEventAsync.press(screen.getByText('저장하기'));
+  expect(screen.queryByText('0 이상 숫자로 적어 주세요.')).toBeNull();
+  expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ name: '새 우유', current_stock: -3 }));
+});
+it('S41 저장 중에 두 번 눌러도 한 번만 추가한다', async () => {
+  mockManage = true;
+  mockCreate.mockReturnValueOnce(new Promise(() => undefined));
+  render(<StockNew />);
+  fireEvent.changeText(screen.getByLabelText('품목 이름'), '가상 품목');
+  fireEvent.press(screen.getByLabelText('품목 추가하기'));
+  fireEvent.press(screen.getByLabelText('품목 추가하기'));
+  expect(mockCreate).toHaveBeenCalledTimes(1);
+});
 it('재고 추가에서 단가 칸을 그대로 두면 0원이 아니라 모름(null)으로 저장한다', async () => {
   mockManage = true;
   render(<StockNew />);

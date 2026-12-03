@@ -111,6 +111,8 @@ function NewRecipeScreenForm() {
   const [errors, setErrors] = useState<RecipeFormErrors>({});
   const { onCardLayout, scrollToCard } = useCardScroll<RecipeCardKey>(scrollRef);
   const nameRef = useRef<TextInput>(null);
+  // 다시 그려지기 전에 두 번 눌러도 한 번만 저장한다.
+  const savingLock = useRef(false);
 
   const existingCategories = useMemo(() => {
     return Array.from(new Set(recipes.filter(r => r.category !== '기타').map(r => r.category))).sort();
@@ -318,7 +320,7 @@ function NewRecipeScreenForm() {
   }
 
   async function handleSubmit() {
-    if (!store || (isEdit && originalStoreId !== store.id) || savingIngredient) return;
+    if (savingLock.current || !store || (isEdit && originalStoreId !== store.id) || savingIngredient) return;
     const sp = Number(sellingPrice.replace(/,/g, '').trim());
     const nextErrors: RecipeFormErrors = {
       ...(!name.trim() && { name: '레시피 이름을 적어 주세요.' }),
@@ -333,6 +335,7 @@ function NewRecipeScreenForm() {
     }
     if (nextErrors.items) { scrollToCard('items'); return; }
 
+    savingLock.current = true;
     setSubmitting(true);
     try {
       const ingredientData = items.map(i => ({
@@ -361,6 +364,7 @@ function NewRecipeScreenForm() {
     } catch (e: any) {
       Alert.alert('오류', getErrorMessage(e, '작업에 실패했습니다.'));
     } finally {
+      savingLock.current = false;
       setSubmitting(false);
     }
   }

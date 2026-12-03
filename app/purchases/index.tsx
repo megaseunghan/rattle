@@ -39,7 +39,9 @@ const READ_ONLY_NOTE = '매입은 사장·점장·직원이 적어요. 여기서
 
 export function PurchasesScreen({ active = true }: { active?: boolean }) {
   const { store, canManageStore } = useAuth();
-  const { canWriteLedger: canWrite } = useStorePermissions();
+  const { canWriteLedger: canWrite, permissionsReady } = useStorePermissions();
+  // 권한을 확인하는 동안에는 '보기만' 안내를 띄우지 않는다(쓸 수 있는 사람에게 잠깐 보였다 사라지지 않게).
+  const showReadOnly = permissionsReady && !canWrite;
   const { selectedMonth, setSelectedMonth, viewState, setViewState } = useTabPager();
   const today = kstDate();
   const month = MONTH.test(selectedMonth) ? selectedMonth : today.slice(0, 7);
@@ -96,7 +98,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(shiftMonth(month, -1))} onNext={() => changeMonth(shiftMonth(month, 1))} tabs={TABS} activeTab={tab} onTab={setTab} />
         <LedgerSummaryCard title={ledger.title} state={summary} bars={{ items: ledger.bars, onSelect: changeMonth }} />
-        {!canWrite && <LedgerNote text={READ_ONLY_NOTE} />}
+        {showReadOnly && <LedgerNote text={READ_ONLY_NOTE} />}
         {canWrite && tempDrafts.drafts.length > 0 && <LedgerNote text={`임시 저장한 매입이 ${tempDrafts.drafts.length}건 있어요`} actionLabel="이어서 적기"
           onAction={() => { setOpenDate(null); router.push('/purchases/new'); }} />}
         {ledger.summary.kind === 'error' && ledger.summary.stale && <LedgerNote text="마지막으로 받은 매입이에요. 다시 불러와 확인해 주세요." actionLabel="다시 불러오기" onAction={retry} />}

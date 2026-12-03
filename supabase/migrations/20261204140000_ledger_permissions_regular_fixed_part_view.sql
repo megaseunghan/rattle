@@ -11,6 +11,10 @@
 --   20261202120000_fixed_expense_schedule_reader.sql(can_read_fixed_expense_schedule), 20261202130000_ledger_write_roles.sql,
 --   20261202235000_rls_store_ids_initplan.sql(expenses 정책을 rls.*_store_ids() 모양으로 바꾼 뒤 상태를 전제).
 --   이 파일 다음: 없음. 원격 적용은 별도 승인 필요.
+-- 배포 순서: 이 SQL을 먼저 적용하고 앱을 발행한다(앱이 먼저 나가면 정규직 고정비 쓰기·파트타이머 고정비 읽기가 서버에서 거절된다).
+-- 되돌림 주의: supabase/operations/rollback-rls-store-ids-initplan.sql은 expenses_* 정책 식이 바뀐 것을 보고
+--   RLS_STORE_IDS_ROLLBACK_POLICY_CHANGED로 멈춘다. 그 백업 행을 손으로 되돌리면 고정비 관리자 전용 조건이 되살아나므로,
+--   되돌려야 하면 이 파일의 ALTER POLICY를 먼저 반대로 적용한 뒤 그 스크립트를 실행한다.
 -- 방식: 함수는 선행 파일 본문을 그대로 옮기고 권한 확인 줄만 바꾼다(계산·반환·잠금은 같음). 비용 표 정책은 ALTER POLICY로
 --   고정비 관리자 조건만 뗀다(역할·이름 유지). 고정비를 포함한 비용 쓰기는 이미 RESTRICTIVE ledger_write_roles_*(can_write_store_sales)와
 --   financial_sharing_gate가 막고, 트리거가 한 번 더 확인한다.

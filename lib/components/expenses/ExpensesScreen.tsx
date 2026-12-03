@@ -37,7 +37,9 @@ const READ_ONLY_NOTE = '비용은 사장·점장·직원이 적어요. 여기서
 
 export function ExpensesScreen({ active = true }: { active?: boolean }) {
   const { store } = useAuth();
-  const { canWriteLedger: canWrite } = useStorePermissions();
+  const { canWriteLedger: canWrite, permissionsReady } = useStorePermissions();
+  // 권한을 확인하는 동안에는 '보기만' 안내를 띄우지 않는다(쓸 수 있는 사람에게 잠깐 보였다 사라지지 않게).
+  const showReadOnly = permissionsReady && !canWrite;
   const { selectedMonth, setSelectedMonth, viewState, setViewState } = useTabPager();
   const today = kstDate();
   const month = MONTH.test(selectedMonth) ? selectedMonth : today.slice(0, 7);
@@ -104,7 +106,7 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(shiftMonth(month, -1))} onNext={() => changeMonth(shiftMonth(month, 1))} tabs={TABS} activeTab={tab} onTab={setTab} />
         <LedgerSummaryCard title={ledger.title} state={summary} bars={{ items: ledger.bars, onSelect: changeMonth }} />
-        {!canWrite && <LedgerNote text={READ_ONLY_NOTE} />}
+        {showReadOnly && <LedgerNote text={READ_ONLY_NOTE} />}
         {showBody && (tab === 'calendar'
           ? <>
             <AmountCalendar month={month} today={today} amounts={ledger.calendar.amounts} dashed={ledger.calendar.scheduledDays}

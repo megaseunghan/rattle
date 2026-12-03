@@ -122,8 +122,11 @@ export default function EditIngredientScreen() {
 
   async function handleSubmit() {
     if (savingLock.current || savedNeedsRefresh || !canAdjustStock || !ingredient || ingredient.store_id !== store?.id || ingredient.id !== id) return;
-    const nextErrors = validateIngredientForm({ name, currentText: currentStock, minText: minStock, priceText: lastPrice,
-      pack: draftPack, packLabel: packDraft.label, canManage: canManageStock, canSeePrice });
+    // 손대지 않은 남은 양·기준은 검사하지 않고 그대로 보낸다(매입을 지우면 남은 양이 음수일 수 있어, 이름만 고쳐도 막히지 않게).
+    const currentUnchanged = currentStock === String(ingredient.current_stock);
+    const minUnchanged = minStock === String(ingredient.min_stock);
+    const nextErrors = validateIngredientForm({ name, currentText: currentUnchanged ? '' : currentStock, minText: minUnchanged ? '' : minStock,
+      priceText: lastPrice, pack: draftPack, packLabel: packDraft.label, canManage: canManageStock, canSeePrice });
     const first = firstErrorField(nextErrors);
     setErrors(nextErrors);
     if (first) {
@@ -134,7 +137,7 @@ export default function EditIngredientScreen() {
     const price = parsePriceInput(lastPrice);
     const pack = canManageStock ? packPayload(packDraft, ingredient) : null;
     if (pack === 'invalid' || price === 'invalid') return;
-    const current = parseAmountOrZero(currentStock) ?? 0;
+    const current = currentUnchanged ? ingredient.current_stock : parseAmountOrZero(currentStock) ?? 0;
     savingLock.current = true;
     setSubmitting(true);
     try {
@@ -145,7 +148,7 @@ export default function EditIngredientScreen() {
         category: category.trim() || '기타',
         unit,
         current_stock: current,
-        min_stock: parseAmountOrZero(minStock) ?? 0,
+        min_stock: minUnchanged ? ingredient.min_stock : parseAmountOrZero(minStock) ?? 0,
         // 단가를 못 받은 역할은 단가를 보내지 않는다(받지 못한 '모름'으로 덮어쓰지 않게).
         ...(canSeePrice && price !== ingredient.last_price && { last_price: price }),
       } : { current_stock: current });

@@ -55,6 +55,8 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const [errors, setErrors] = useState<IngredientFormErrors>({});
   const [submitting, setSubmitting] = useState(false);
   const nameRef = useRef<TextInput>(null);
+  // 다시 그려지기 전에 두 번 눌러도 한 번만 추가한다.
+  const savingLock = useRef(false);
   const { scrollRef, focusInput, blurInput, onScroll } = useKeyboardScroll();
   const { onCardLayout, scrollToCard } = useCardScroll(scrollRef);
 
@@ -68,7 +70,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const inputFocus = { onFocus: (event: { currentTarget: unknown }) => focusInput(event.currentTarget), onBlur: blurInput };
 
   async function handleSubmit() {
-    if (submitting || !store) return;
+    if (savingLock.current || !store) return;
     const nextErrors = validateIngredientForm({ name, currentText: currentStock, minText: minStock, priceText: lastPrice,
       pack: draftPack, packLabel: packDraft.label, canManage: true, canSeePrice });
     const first = firstErrorField(nextErrors);
@@ -83,6 +85,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
     if (pack === 'invalid') return;
     const price = parsePriceInput(lastPrice);
 
+    savingLock.current = true;
     setSubmitting(true);
     try {
       await create({
@@ -101,6 +104,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
     } catch (e: unknown) {
       Alert.alert('품목을 추가하지 못했어요', getErrorMessage(e, '잠시 뒤 다시 눌러 주세요.'));
     } finally {
+      savingLock.current = false;
       setSubmitting(false);
     }
   }
