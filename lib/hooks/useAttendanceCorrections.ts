@@ -14,12 +14,18 @@ export const UNKNOWN_SETTLE_MS = 30_000;
 /** 서버·기기 시계 차이를 감안해 '보낸 뒤 만들어진 요청'으로 볼 여유 */
 const CLOCK_SKEW_MS = 2 * 60_000;
 
-/** 결과를 모르는 보내기(내용·시각) 또는 취소(요청 ID) */
-export type UnknownWrite = { kind: 'submit'; args: CorrectionArgs; at: number } | { kind: 'cancel'; id: string; at: number };
+/** 결과를 모르는 보내기(내용·시각·보내기 전에 있던 요청 ID) 또는 취소(요청 ID) */
+export type UnknownWrite =
+  | { kind: 'submit'; args: CorrectionArgs; at: number; known: ReadonlySet<string> }
+  | { kind: 'cancel'; id: string; at: number };
 
-/** 결과를 몰랐던 요청이 실제로 들어갔는지: 보낸 뒤 만들어진 같은 내용의 요청이 있으면 들어간 것이다(이미 승인·반려됐어도) */
-export function matchesSubmitted(row: AttendanceCorrectionWithHistory, args: CorrectionArgs, at: number): boolean {
-  if (row.action !== args.p_action || Date.parse(row.created_at) < at - CLOCK_SKEW_MS) return false;
+/**
+ * 결과를 몰랐던 요청이 실제로 들어갔는지: 보내기 전에 없던, 보낸 뒤 만들어진 같은 내용의 요청이 있으면 들어간 것이다(이미 승인·반려됐어도).
+ * 취소된 요청은 보지 않는다(새로 들어간 요청은 잠금 중이라 이 앱에서 취소될 수 없다. 방금 취소한 같은 내용의 요청과 섞지 않는다).
+ */
+export function matchesSubmitted(row: AttendanceCorrectionWithHistory, args: CorrectionArgs, at: number, known: ReadonlySet<string> = new Set()): boolean {
+  if (known.has(row.id) || row.status === 'cancelled') return false;
+  if (row.action !== args.p_action || !(Date.parse(row.created_at) >= at - CLOCK_SKEW_MS)) return false;
   if ((row.target_punch_id ?? null) !== (args.p_target_punch_id ?? null)) return false;
   if (args.p_action === 'void') return true;
   if (args.p_kind && row.kind !== args.p_kind) return false;
@@ -34,10 +40,12 @@ export function matchesSubmitted(row: AttendanceCorrectionWithHistory, args: Cor
  */
 export function settleUnknown(write: UnknownWrite, rows: readonly AttendanceCorrectionWithHistory[], nowMs: number): '' | 'saved' | 'cancelled' | 'unknown' {
   if (write.kind === 'submit') {
-    if (rows.some(row => matchesSubmitted(row, write.args, write.at))) return 'saved';
+    if (rows.some(row => matchesSubmitted(row, write.args, write.at, write.known))) return 'saved';
   } else {
     const row = rows.find(item => item.id === write.id);
-    if (row && row.status !== 'pending') return 'cancelled';
+    if (row?.status === 'cancelled') return 'cancelled';
+    // 그사이 관리자가 승인·반려했으면 취소는 되지 않았지만 더 기다릴 것도 없다.
+    if (row && row.status !== 'pending') return '';
   }
   return nowMs - write.at >= UNKNOWN_SETTLE_MS ? '' : 'unknown';
 }
@@ -47,6 +55,8 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
   const canWrite = useScopedWriteGuard([employeeId]);
   const { user, store, devPreviewMode, permissionRevision } = useAuth();
   const scope = `${user?.id}:${store?.id}:${employeeId}:${devPreviewMode}:${permissionRevision}`;
+  /** 결과를 모르는 쓰기를 잊는 기준: 사람·매장·직원이 바뀔 때만(권한 다시 읽기·미리보기 전환으로는 잊지 않는다) */
+  const owner = `${user?.id}:${store?.id}:${employeeId}`;
   const identity = useRef(scope); identity.current = scope;
   const busy = useRef(false); const request = useRef(0);
   /** 결과를 모르는 쓰기. 매장·계정(scope)이 바뀔 때만 지운다(탭을 오가도 남는다) */
@@ -59,11 +69,13 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
     if (outcome !== 'unknown') unknown.current = null;
     setState(old => ({ ...old, outcome }));
   }, []);
-  useEffect(() => { unknown.current = null; outcomeRef.current = ''; }, [scope]);
+  useEffect(() => { unknown.current = null; outcomeRef.current = ''; }, [owner]);
 
   const refetch = useCallback(async () => {
     if (!store || !employeeId) { outcomeRef.current = ''; setState({ scope, rows: [], loading: false, error: '', outcome: '' }); return; }
     const version = ++request.current;
+    // 30초 기준은 조회를 시작한 시각으로 잰다(그 전에 읽은 목록으로 잠금을 풀지 않는다).
+    const startedAt = Date.now();
     const to = new Date(Date.now() + 32400000).toISOString().slice(0, 10);
     const from = new Date(Date.now() + 32400000 - 366 * 86400000).toISOString().slice(0, 10);
     try {
@@ -76,7 +88,7 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
       const rows = result.data.rows;
       let outcome = outcomeRef.current;
       if (outcome === 'unknown' && unknown.current) {
-        outcome = settleUnknown(unknown.current, rows, Date.now());
+        outcome = settleUnknown(unknown.current, rows, startedAt);
         outcomeRef.current = outcome;
         if (outcome !== 'unknown') unknown.current = null;
       }
@@ -91,18 +103,19 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
     if (busy.current || !canWrite() || !store || !employeeId || devPreviewMode !== 'self' || identity.current !== scope || ['unknown', 'saving', 'saved'].includes(outcomeRef.current)) return;
     busy.current = true;
     const at = Date.now();
+    const known = new Set(state.rows.map(row => row.id));
     setOutcome('saving');
     try {
       const result = await requestAttendanceCorrection({ ...args, p_store_id: store.id, p_employee_id: employeeId });
       if (!canWrite() || identity.current !== scope) return;
       const outcome = result.status === 'success' ? 'saved' : result.status === 'unknown' ? 'unknown' : 'failed';
       setOutcome(outcome);
-      if (outcome === 'unknown') unknown.current = { kind: 'submit', args, at };
+      if (outcome === 'unknown') unknown.current = { kind: 'submit', args, at, known };
       // 결과를 모르면 실제로 들어갔는지 목록을 다시 받아 하루 시트의 '확인 대기'로 보이게 한다.
       if (outcome !== 'failed') await refetch();
     } catch {
       if (identity.current !== scope) return;
-      setOutcome('unknown'); unknown.current = { kind: 'submit', args, at };
+      setOutcome('unknown'); unknown.current = { kind: 'submit', args, at, known };
       await refetch();
     } finally { if (identity.current === scope) busy.current = false; }
   }

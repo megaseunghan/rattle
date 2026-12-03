@@ -86,18 +86,28 @@ export function DaySheet(props: DaySheetProps) {
   /** 이 고치기에서 보낸 요청의 저장만 '보냈어요'로 닫는다(취소·다른 요청의 결과와 섞지 않는다) */
   const sentHere = useRef(false);
   useEffect(() => { setConfirming(null); setOpen(false); setSent(false); kept.current = null; }, [cell?.date]);
+  /** 고치는 줄에 확인을 기다리는 요청이 생겼는지(늦게 확인된 요청 포함). 있으면 이 줄로는 다시 보내지 않는다 */
+  const editingPending = open && editing
+    ? pendingFor(props.corrections, editing.target.workDate, editing.target.kind, editing.target.punch?.id, props.requestDate)
+    : undefined;
   useEffect(() => {
-    if (!open || correctionOutcome !== 'saved') return;
-    // 다른 줄에서 결과를 몰랐던 요청이 뒤늦게 확인된 경우: 이 고치기는 열어 두고 결과만 지워 보낼 수 있게 한다.
-    if (!sentHere.current) { props.onResetCorrection(); return; }
-    sentHere.current = false; setOpen(false); setSent(true); kept.current = null;
-  }, [open, correctionOutcome]);
+    if (!open || correctionOutcome === 'saving') return;
+    if (editingPending || correctionOutcome === 'saved' && sentHere.current) {
+      // 이 줄의 요청이 들어갔다(방금 보냈거나 결과를 몰랐던 요청이 늦게 확인됨): 하루 시트로 돌아가 '확인 대기'로 보인다.
+      setSent(sentHere.current || correctionOutcome === 'saved');
+      sentHere.current = false; setOpen(false); kept.current = null;
+      return;
+    }
+    // 다른 줄의 요청이 뒤늦게 저장으로 확인된 경우: 이 고치기는 열어 두고 결과만 지워 보낼 수 있게 한다.
+    if (correctionOutcome === 'saved') props.onResetCorrection();
+  }, [open, correctionOutcome, editingPending]);
   const title = cell ? longDateText(cell.date) : '';
   const future = !!cell && cell.date > today;
   function edit(kind: Kind) {
     // 요청 취소를 보내는 중에는 열지 않는다.
     if (!cell || correctionOutcome === 'saving') return;
     const target = correctionTargetFor(cell, record, kind, nowMs);
+    if (pendingFor(props.corrections, target.workDate, kind, target.punch?.id, props.requestDate)) return;
     const key = `${cell.date}:${kind}:${target.punch?.id ?? 'add'}`;
     const previous = kept.current?.key === key ? kept.current : null;
     const next = previous ?? { key, target, draft: initialDraft(target) };

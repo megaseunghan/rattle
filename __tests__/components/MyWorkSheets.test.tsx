@@ -125,6 +125,23 @@ describe('직원 하루 시트', () => {
     expect(screen.queryByText('정정을 요청했어요')).toBeNull();
   });
 
+  it('결과를 모르던 요청이 같은 줄에서 늦게 확인되면 고치기를 닫고 다시 열지 않는다', () => {
+    const onSubmitCorrection = jest.fn(); const onResetCorrection = jest.fn();
+    const cell = monthCell('2026-11-25', base);
+    const record = records.get(recordKey('e1', '2026-11-25'))!;
+    const view = render(<DaySheet {...props} onSubmitCorrection={onSubmitCorrection} onResetCorrection={onResetCorrection} cell={cell} record={record} dailyWork={null} correctionOutcome="unknown" />);
+    fireEvent.press(screen.getByText('추가 요청'));
+    expect(screen.getByText('퇴근 기록 추가 요청')).toBeTruthy();
+    const landed = [correction({ id: 'late', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: kst('2026-11-25', '17:00'), original_snapshot: null })];
+    onResetCorrection.mockClear();
+    view.rerender(<DaySheet {...props} onSubmitCorrection={onSubmitCorrection} onResetCorrection={onResetCorrection} cell={cell} record={record} dailyWork={null} correctionOutcome="saved" corrections={landed} />);
+    expect(screen.queryByText('추가 요청하기')).toBeNull();
+    expect(screen.getByText('11월 25일 수요일')).toBeTruthy();
+    expect(onResetCorrection).not.toHaveBeenCalled();
+    expect(screen.queryByText('추가 요청')).toBeNull();
+    expect(onSubmitCorrection).not.toHaveBeenCalled();
+  });
+
   it('요청 취소를 보내는 중에는 고치기를 열지 않는다', () => {
     const cell = monthCell('2026-11-25', base);
     render(<DaySheet {...props} correctionOutcome="saving" cell={cell} record={records.get(recordKey('e1', '2026-11-25'))!} dailyWork={null} />);

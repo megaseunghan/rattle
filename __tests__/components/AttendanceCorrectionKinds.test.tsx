@@ -112,6 +112,18 @@ it('결과를 모르면 다시 보내기 대신 요청 기록 보기를 안내�
   expect(view.queryByTestId('correction-submit')).toBeNull();
 });
 
+it('고치는 기록에 확인 대기 요청이 늦게 보이면 보내기 대신 요청 기록 보기를 안내한다', () => {
+  mockParams = { punchId: 'original-in' };
+  mockTargetRow = start;
+  const view = render(<CorrectionScreen />);
+  fireEvent.press(view.getByLabelText('퇴근 추가 요청'));
+  expect(view.getByTestId('correction-submit')).toBeTruthy();
+  mockRows = [{ id: 'late', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: '2026-11-18T17:00:00+09:00' }];
+  view.rerender(<CorrectionScreen />);
+  expect(view.getByText('확인을 기다리는 요청이 있어요')).toBeTruthy();
+  expect(view.queryByTestId('correction-submit')).toBeNull();
+});
+
 it('요청 목록을 받기 전이거나 받지 못하면 줄을 고르지 못한다', () => {
   mockRequestsLoading = true;
   const view = render(<CorrectionScreen />);

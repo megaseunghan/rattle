@@ -129,6 +129,14 @@ export default function AttendanceCorrectionScreen() {
       isToday={dayDate === todayDate} rows={requests.rows}
       onRetry={() => { void requests.refetch(); if (!reminderDay) void today.refetch(); }} onPick={kind => { requests.resetOutcome(); setPicked(kind); }} />;
     if (!target || !draft) return <Loading />;
+    // 이 기록에 확인을 기다리는 요청이 있으면(결과를 몰랐던 요청이 늦게 확인된 경우 포함) 다시 보내지 않는다.
+    if (outcome !== 'saving' && pendingForLine(requests.rows, target.workDate, target.kind, target.punch?.id)) return <View style={s.card}>
+      <Text style={s.doneTitle}>확인을 기다리는 요청이 있어요</Text>
+      <Text style={s.note}>이 기록은 이미 정정을 요청했어요. 바꾸려면 요청을 취소한 뒤 다시 요청해 주세요</Text>
+      <Pressable accessibilityRole="button" style={[s.button, s.buttonGray]} onPress={() => router.replace('/attendance/corrections')}>
+        <Text style={[s.buttonText, s.buttonGrayText]}>요청 기록 보기</Text>
+      </Pressable>
+    </View>;
     return <View style={s.card}>
       <CorrectionForm target={target} draft={draft} onChange={changeDraft} nowMs={nowMs} isManager={storeRole === 'manager'} outcome={outcome}
         onSubmit={args => { void requests.submit(args); }} onShowRequests={() => router.replace('/attendance/corrections')} />

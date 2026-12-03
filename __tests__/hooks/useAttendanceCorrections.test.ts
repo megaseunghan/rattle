@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { settleUnknown, UNKNOWN_SETTLE_MS, useAttendanceCorrections } from '../../lib/hooks/useAttendanceCorrections';
 let mockMode = 'self';
+let mockRevision = '1';
 const mockRead = jest.fn(), mockCancel = jest.fn(), mockSubmit = jest.fn();
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'person' }, store: { id: 'store' }, devPreviewMode: mockMode, permissionRevision: '1' }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'person' }, store: { id: 'store' }, devPreviewMode: mockMode, permissionRevision: mockRevision }) }));
 jest.mock('../../lib/services/attendance', () => ({ getAttendanceCorrections: (...args: unknown[]) => mockRead(...args), cancelAttendanceCorrection: (...args: unknown[]) => mockCancel(...args), requestAttendanceCorrection: (...args: unknown[]) => mockSubmit(...args) }));
-beforeEach(() => { mockMode = 'self'; mockRead.mockReset().mockResolvedValue({ status: 'success', data: { rows: [{ id: 'pending', status: 'pending' }] } }); mockCancel.mockReset(); mockSubmit.mockReset(); });
+beforeEach(() => { mockMode = 'self'; mockRevision = '1'; mockRead.mockReset().mockResolvedValue({ status: 'success', data: { rows: [{ id: 'pending', status: 'pending' }] } }); mockCancel.mockReset(); mockSubmit.mockReset(); });
 it('취소 결과가 불분명하면 같은 요청을 다시 취소하지 않는다', async () => {
   mockCancel.mockResolvedValue({ status: 'unknown' });
   const { result } = renderHook(() => useAttendanceCorrections('employee'));
@@ -58,7 +59,7 @@ describe('결과를 모르는 쓰기 판정', () => {
   const at = Date.parse('2026-12-03T08:00:00Z');
   const row = (overrides: Record<string, unknown>) => ({ id: 'r', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out',
     requested_time: '2026-11-18T09:00:00.000Z', created_at: '2026-12-03T08:00:01Z', ...overrides }) as any;
-  const write = { kind: 'submit' as const, args: addArgs, at };
+  const write = { kind: 'submit' as const, args: addArgs, at, known: new Set<string>() };
   it('보낸 뒤 만들어진 같은 요청이 있으면 이미 승인됐어도 들어간 것으로 본다', () => {
     expect(settleUnknown(write, [row({ status: 'approved' })], at + 1000)).toBe('saved');
   });
@@ -95,4 +96,36 @@ it('결과를 모른 채 탭을 오가도, 기다린 뒤 새 고치기를 열면
   await act(async () => { await result.current.submit(addArgs); });
   expect(mockSubmit).toHaveBeenCalledTimes(2);
   spy.mockRestore();
+});
+
+describe('결과를 모르는 보내기와 섞지 않을 요청', () => {
+  const at = Date.parse('2026-12-03T08:00:00Z');
+  const row = (overrides: Record<string, unknown>) => ({ id: 'r', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out',
+    requested_time: '2026-11-18T09:00:00.000Z', created_at: '2026-12-03T07:59:30Z', ...overrides }) as any;
+  it('방금 취소한 같은 내용의 요청은 들어간 것으로 보지 않는다', () => {
+    expect(settleUnknown({ kind: 'submit', args: addArgs, at, known: new Set() }, [row({ status: 'cancelled' })], at + 1000)).toBe('unknown');
+  });
+  it('보내기 전에 이미 있던 요청은 들어간 것으로 보지 않는다', () => {
+    expect(settleUnknown({ kind: 'submit', args: addArgs, at, known: new Set(['r']) }, [row({})], at + 1000)).toBe('unknown');
+    expect(settleUnknown({ kind: 'submit', args: addArgs, at, known: new Set(['old']) }, [row({})], at + 1000)).toBe('saved');
+  });
+  it('취소 결과를 모를 때 그사이 승인됐으면 취소로 보지 않고 잠금만 푼다', () => {
+    expect(settleUnknown({ kind: 'cancel', id: 'r', at }, [row({ status: 'approved' })], at + 1000)).toBe('');
+  });
+  it('30초는 조회를 시작한 시각으로 잰다', () => {
+    expect(settleUnknown({ kind: 'cancel', id: 'r', at }, [row({})], at + UNKNOWN_SETTLE_MS - 1)).toBe('unknown');
+  });
+});
+
+it('권한을 다시 읽어도 결과를 모르는 보내기를 잊지 않아 같은 요청을 다시 보내지 않는다', async () => {
+  mockSubmit.mockResolvedValue({ status: 'unknown' });
+  const { result, rerender } = renderHook(() => useAttendanceCorrections('employee'));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(result.current.outcome).toBe('unknown');
+  mockRevision = '2'; rerender({});
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.outcome).toBe('unknown');
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
 });
