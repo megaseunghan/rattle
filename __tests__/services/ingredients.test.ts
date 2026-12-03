@@ -153,3 +153,31 @@ describe('ingredients 서비스', () => {
     });
   });
 });
+
+describe('findExistingIngredientIds', () => {
+  const { findExistingIngredientIds } = jest.requireActual('../../lib/services/ingredients') as typeof import('../../lib/services/ingredients');
+  beforeEach(() => jest.clearAllMocks());
+
+  it('이 매장에 남아 있는 품목 ID만 돌려준다(쪽 나눔 없이 ID로 묻는다)', async () => {
+    const calls: { method: string; args: unknown[] }[] = [];
+    const builder: any = {};
+    for (const method of ['select', 'eq']) builder[method] = (...args: unknown[]) => { calls.push({ method, args }); return builder; };
+    builder.in = (...args: unknown[]) => { calls.push({ method: 'in', args }); return Promise.resolve({ data: [{ id: 'rice' }], error: null }); };
+    (mockSupabase.from as jest.Mock).mockReturnValue(builder);
+    const result = await findExistingIngredientIds('store-1', ['rice', 'gone', 'rice']);
+    expect([...result]).toEqual(['rice']);
+    expect(calls).toEqual([
+      { method: 'select', args: ['id'] },
+      { method: 'eq', args: ['store_id', 'store-1'] },
+      { method: 'in', args: ['id', ['rice', 'gone']] },
+    ]);
+  });
+
+  it('물을 ID가 없으면 조회하지 않고, 조회 실패는 던진다', async () => {
+    expect((await findExistingIngredientIds('store-1', [])).size).toBe(0);
+    expect(mockSupabase.from).not.toHaveBeenCalled();
+    const builder: any = { select: () => builder, eq: () => builder, in: () => Promise.resolve({ data: null, error: { message: 'down' } }) };
+    (mockSupabase.from as jest.Mock).mockReturnValue(builder);
+    await expect(findExistingIngredientIds('store-1', ['a'])).rejects.toThrow('down');
+  });
+});

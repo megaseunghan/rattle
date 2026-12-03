@@ -1,18 +1,22 @@
-/* design-system: DESIGN.md — 입력 카드 맨 위 [금액별 | 품목별] 전환과 카테고리별 금액 줄 */
+/* design-system: DESIGN.md — 입력 카드 머리('적은 내용' + 오른쪽 글자 탭 품목별 · 금액별, S29 v2 2026-11-30)와 카테고리별 금액 줄 */
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { ui, won } from './PurchaseUi';
 
 export type EntryMode = 'amounts' | 'items';
-const MODES: [EntryMode, string][] = [['amounts', '금액별'], ['items', '품목별']];
+const MODES: [EntryMode, string][] = [['items', '품목별'], ['amounts', '금액별']];
 
-export function EntryModeSegment({ mode, onChange }: { mode: EntryMode; onChange: (mode: EntryMode) => void }) {
-  return <View accessibilityRole="radiogroup" accessibilityLabel="입력 방식" style={styles.seg}>
-    {MODES.map(([value, label]) => <TouchableOpacity key={value} accessibilityRole="radio" accessibilityState={{ checked: mode === value }}
-      style={[styles.segButton, mode === value && styles.segOn]} onPress={() => onChange(value)}>
-      <Text style={[styles.segText, mode === value && styles.segTextOn]}>{label}</Text>
-    </TouchableOpacity>)}
+/** 칸 머리: 왼쪽 제목, 오른쪽 글자 탭(회색 칸 막대 대신). 고른 탭만 검은 글자. */
+export function EntryModeHeader({ mode, onChange }: { mode: EntryMode; onChange: (mode: EntryMode) => void }) {
+  return <View style={styles.head}>
+    <Text accessibilityRole="header" style={styles.headTitle}>적은 내용</Text>
+    <View accessibilityRole="tablist" accessibilityLabel="입력 방식" style={styles.tabs}>
+      {MODES.map(([value, label]) => <TouchableOpacity key={value} accessibilityRole="tab" accessibilityState={{ selected: mode === value }}
+        style={styles.tab} onPress={() => onChange(value)}>
+        <Text style={[styles.tabText, mode === value && styles.tabTextOn]}>{label}</Text>
+      </TouchableOpacity>)}
+    </View>
   </View>;
 }
 
@@ -29,11 +33,12 @@ export function AmountLine({ label, value, onChange, changed = false, onFocus, e
 }
 
 const styles = StyleSheet.create({
-  seg: { flexDirection: 'row', backgroundColor: Colors.segmentTrack, borderRadius: 14, padding: 4, marginTop: 10, marginBottom: 8 },
-  segButton: { flex: 1, minHeight: 44, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
-  segOn: { backgroundColor: Colors.white, shadowColor: Colors.black, shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 }, elevation: 1 },
-  segText: { fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.gray500 },
-  segTextOn: { color: Colors.action },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, marginRight: -8 },
+  headTitle: { marginRight: 'auto', fontFamily: Fonts.wantedBold, fontSize: 16, color: Colors.black },
+  tabs: { flexDirection: 'row', gap: 2 },
+  tab: { minHeight: 44, minWidth: 44, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
+  tabText: { fontFamily: Fonts.wantedMedium, fontSize: 15, color: Colors.gray400 },
+  tabTextOn: { fontFamily: Fonts.wantedSemiBold, color: Colors.black },
   amountLine: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12 },
   amountLabel: { flex: 1, fontFamily: Fonts.wantedMedium, fontSize: 15, color: Colors.black },
   amountInput: { width: 150, textAlign: 'right', fontSize: 16 },

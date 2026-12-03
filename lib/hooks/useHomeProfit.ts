@@ -57,13 +57,14 @@ function useTimelines(currentEnabled: boolean, previousEnabled: boolean, asOf: D
   const storeId = store?.id ?? '';
   const admin = !!store && canManageStore;
   const current = useQuery({
-    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', period.date, store?.closing_time, canManageStore),
+    // 'live' = 지금 시각까지 자른 결과, 'closed' = 끝난 달 전체. 같은 날짜라도 결과가 달라 키를 나눈다(상세 손익 재교차검증).
+    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', period.date, store?.closing_time, canManageStore, 'live'),
     queryFn: () => getHomeFinancialTimeline(storeId, closing, asOf), enabled: admin && currentEnabled, staleTime: STALE_TIME.financialCurrent,
   }, queryClient);
   const previousAsOf = previousMonthEnd(period.month);
   const previousDate = financialPeriod(previousAsOf).date;
   const previous = useQuery({
-    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', previousDate, store?.closing_time, canManageStore),
+    queryKey: queryKeys.store(scope, storeId, 'financial', 'home-daily', previousDate, store?.closing_time, canManageStore, 'closed'),
     queryFn: () => getHomeFinancialTimeline(storeId, closing, previousAsOf), enabled: admin && previousEnabled, staleTime: STALE_TIME.financialPast,
   }, queryClient);
   return { current, previous, period, previousMonth: financialPeriod(previousAsOf) };

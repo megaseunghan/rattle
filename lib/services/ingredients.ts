@@ -133,6 +133,15 @@ export async function deleteIngredient(id: string): Promise<void> {
   await invalidateCachedStore();
 }
 
+/** 주어진 품목 ID 가운데 이 매장에 아직 남아 있는 것만 돌려준다(이어서 적는 매입의 재고 연결 확인용). */
+export async function findExistingIngredientIds(storeId: string, ids: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(ids)];
+  if (!storeId || !unique.length) return new Set();
+  const { data, error } = await supabase.from('ingredients').select('id').eq('store_id', storeId).in('id', unique);
+  if (error) throw new Error(error.message);
+  return new Set(((data ?? []) as { id: string }[]).map(row => row.id));
+}
+
 export async function getIngredientsByCategory(storeId: string, category: string): Promise<{ id: string; name: string }[]> {
   const { data, error } = await supabase
     .from('ingredients')

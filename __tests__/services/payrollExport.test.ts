@@ -30,3 +30,22 @@ it('월 급여·일용 기록을 한 표로 만들고 계좌번호는 넣지 않
   expect(lines[3]).toBe('일용 지급,박일용,일용,일용근로자,2026-10,2026-10-04,,,200000,,,,,1800,1350,130,,196720,지급,2026-v2');
   expect(csv).not.toContain('계좌');
 });
+
+it('이번 달만: 그 달 월 급여·근무와 그 달 근무에 연결된 지급만 남긴다', () => {
+  const { filterExportSourcesByMonth } = jest.requireActual('../../lib/services/payrollExport') as typeof import('../../lib/services/payrollExport');
+  const filtered = filterExportSourcesByMonth({
+    employees: [],
+    payrolls: [{ id: 'a', year_month: '2026-10' }, { id: 'b', year_month: '2026-11' }] as Payroll[],
+    dailyWork: [{ employee_id: 'e', work_date: '2026-10-31', worked_minutes: 1, applied_hourly_wage: 1, gross: 1, status: 'approved' },
+      { employee_id: 'e', work_date: '2026-11-01', worked_minutes: 1, applied_hourly_wage: 1, gross: 1, status: 'approved' }],
+    laborers: [{ id: 'l', name: '박일용' }],
+    laborEntries: [{ laborer_id: 'l', work_date: '2026-11-30', payment_id: 'p11' }, { laborer_id: 'l', work_date: '2026-10-30', payment_id: 'p10' }] as DailyLaborEntry[],
+    laborPayments: [{ id: 'p11', paid_on: '2026-12-01' }, { id: 'p10', paid_on: '2026-11-01' }] as DailyLaborPayment[],
+  }, '2026-11');
+  expect(filtered.payrolls.map(p => p.id)).toEqual(['b']);
+  expect(filtered.dailyWork.map(d => d.work_date)).toEqual(['2026-11-01']);
+  expect(filtered.laborEntries.map(e => e.work_date)).toEqual(['2026-11-30']);
+  // 12월에 준 지급이라도 11월 근무분이면 넣고, 11월에 준 10월 근무분 지급은 뺀다.
+  expect(filtered.laborPayments.map(p => p.id)).toEqual(['p11']);
+  expect(filtered.laborers).toHaveLength(1);
+});

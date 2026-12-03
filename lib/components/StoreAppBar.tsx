@@ -12,8 +12,9 @@ interface StoreAppBarProps {
   name: string;
   /** 화면 이름. 있으면 '매장 이름 › 화면 이름'으로 보인다. */
   title?: string;
-  unreadCount: number;
-  onNotifications: () => void;
+  unreadCount?: number;
+  /** 없으면 알림 버튼 자리를 비워 둔다(입력 화면처럼 다른 데로 나가지 않게 할 때). */
+  onNotifications?: () => void;
   /** 바로가기·상세 화면: 왼쪽 ‹ 뒤로. */
   onBack?: () => void;
   /** 더보기 탭: 매장 이름을 눌러 매장을 바꾼다. */
@@ -25,7 +26,7 @@ interface StoreAppBarProps {
 type Focus = 'back' | 'store' | 'action' | 'notifications' | null;
 
 /** The tab shell owns this toolbar: it stays in place while only page contents move. */
-export function StoreAppBar({ name, title, unreadCount, onNotifications, onBack, onStorePress, action }: StoreAppBarProps) {
+export function StoreAppBar({ name, title, unreadCount = 0, onNotifications, onBack, onStorePress, action }: StoreAppBarProps) {
   const [focused, setFocused] = useState<Focus>(null);
   const focusProps = (key: Exclude<Focus, null>) => ({ onFocus: () => setFocused(key), onBlur: () => setFocused(null) });
   return <View style={styles.bar}>
@@ -50,12 +51,12 @@ export function StoreAppBar({ name, title, unreadCount, onNotifications, onBack,
       style={({ pressed }) => [styles.button, pressed && styles.pressed, focused === 'action' && styles.focused]}>
       <AppIcon name="add" size={26} color={Colors.gray700} accessible={false} />
     </Pressable>}
-    <Pressable onPress={onNotifications} {...focusProps('notifications')}
+    {onNotifications ? <Pressable onPress={onNotifications} {...focusProps('notifications')}
       style={({ pressed }) => [styles.button, pressed && styles.pressed, focused === 'notifications' && styles.focused]}
       accessibilityLabel={unreadCount > 0 ? `알림, 읽지 않은 알림 ${unreadCount}개` : '알림'} accessibilityRole="button">
       <AppIcon name="notifications-outline" size={24} color={Colors.gray700} accessible={false} />
       {unreadCount > 0 && <View style={styles.dot} accessible={false} />}
-    </Pressable>
+    </Pressable> : <View style={styles.spacer} />}
   </View>;
 }
 

@@ -127,3 +127,21 @@ test('kstToday는 KST 날짜다', () => {
   expect(kstToday(new Date('2026-11-27T15:00:00Z'))).toBe('2026-11-28');
   expect(kstToday(new Date('2026-11-27T14:59:59Z'))).toBe('2026-11-27');
 });
+
+describe('급여 마감일 알림(S22)', () => {
+  const { closeDateFor, findCloseDayMonth, closeDayAlertCopy } = jest.requireActual('../../lib/utils/payday') as typeof import('../../lib/utils/payday');
+  test('말일 마감은 그 달 마지막 날, 25일 마감은 25일, 없는 날은 말일', () => {
+    expect(closeDateFor(LAST, 2026, 11)).toBe('2026-11-30');
+    expect(closeDateFor(25, 2026, 11)).toBe('2026-11-25');
+    expect(closeDateFor(29, 2027, 2)).toBe('2027-02-28');
+  });
+  test('마감일 당일에만 그 달을 돌려준다', () => {
+    expect(findCloseDayMonth(LAST, '2026-11-30')).toBe('2026-11');
+    expect(findCloseDayMonth(LAST, '2026-11-29')).toBeNull();
+    expect(findCloseDayMonth(25, '2026-12-25')).toBe('2026-12');
+  });
+  test('문구: 지급일을 알면 붙인다', () => {
+    expect(closeDayAlertCopy('2026-11', '2026-12-10')).toEqual({ title: '11월 급여를 마감할 날이에요', body: '명세를 살펴보고 정산을 마쳐 주세요 · 지급일 12월 10일(목)' });
+    expect(closeDayAlertCopy('2026-11', null).body).toBe('명세를 살펴보고 정산을 마쳐 주세요');
+  });
+});
