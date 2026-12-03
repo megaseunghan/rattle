@@ -3,10 +3,8 @@ import { useStorePermissions } from '../../lib/hooks/useStorePermissions';
 import { AppBar } from '../../lib/components/ui';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
-import { entityKey } from '../../lib/utils/listKeys';
-import { SheetModal } from '../../lib/components/ui/SheetModal';
 import { getErrorMessage } from '../../lib/utils/error';
-import { useState, useMemo, useEffect, useCallback, memo, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -17,8 +15,6 @@ import {
   ScrollView,
   Alert,
   Modal,
-  FlatList,
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
@@ -48,6 +44,7 @@ import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { parsePriceOrNull } from '../../lib/utils/price';
 import { useKeyboardScroll } from '../../lib/hooks/useKeyboardScroll';
 import { useFocusNext } from '../../lib/hooks/useFocusNext';
+import { IngredientSearchField, type NewIngredientInput } from '../../lib/components/recipe/IngredientSearchField';
 
 interface RecipeIngredientForm {
   ingredient: Ingredient;
@@ -58,27 +55,6 @@ interface RecipeIngredientForm {
 function itemsKey(items: RecipeIngredientForm[]): string {
   return JSON.stringify(items.map(i => ({ id: i.ingredient.id, quantity: i.quantity, unit: i.unit })));
 }
-
-const IngredientPickerRow = memo(function IngredientPickerRow({ item, already, onSelect }: {
-  item: Ingredient; already: boolean; onSelect: (item: Ingredient) => void;
-}) {
-  const handlePress = useCallback(() => onSelect(item), [onSelect, item]);
-  return (
-      <TouchableOpacity
-        style={[styles.pickerRow, already && styles.pickerRowAdded]}
-        onPress={handlePress}
-        disabled={already}
-        accessibilityRole="button"
-        accessibilityLabel={`${item.name}, ${item.unit}${already ? ', 이미 추가됨' : ', 추가'}`}
-        accessibilityState={{ disabled: already }}
-      >
-        <Text style={[styles.pickerName, already && styles.pickerNameAdded]}>
-          {item.name}
-        </Text>
-        <Text style={styles.pickerUnit}>{item.unit}</Text>
-      </TouchableOpacity>
-  );
-});
 
 export default function NewRecipeScreen() {
   const { canManageRecipes, permissionsReady } = useStorePermissions();
@@ -94,14 +70,8 @@ function NewRecipeScreenForm() {
   // 만드는 법 마지막 칸(엔터로 새로 생긴 칸 포함)이 키보드에 가리지 않게 맨 아래로 스크롤한다. 만드는 법이 화면 맨 끝이다.
   // 재료 사용량 칸은 가린 만큼만 올린다(useKeyboardScroll).
   const { scrollRef, focusInput, blurInput, onScroll } = useKeyboardScroll();
-  // 재료를 고르면 고르는 시트가 다 닫힌 뒤 그 재료 사용량 칸으로 커서를 옮긴다(docs/intent/키보드-입력-흐름.md).
+  // 재료 검색 칸에서 재료를 고르거나 새로 등록하면 그 재료 사용량 칸으로 커서를 옮긴다(docs/intent/키보드-입력-흐름.md, RQ-29).
   const quantityInputs = useFocusNext();
-  const focusAfterPicker = useRef<string | null>(null);
-  const onPickerDismissed = useCallback(() => {
-    const id = focusAfterPicker.current;
-    focusAfterPicker.current = null;
-    if (id) quantityInputs.focusNext(id);
-  }, [quantityInputs]);
   const scrollToLastStep = useCallback((_index: number, isLast: boolean) => {
     if (isLast) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
   }, []);
@@ -135,14 +105,6 @@ function NewRecipeScreenForm() {
   const detailsDirty = recipeDetailsChanged(details, savedDetails);
   const [loading, setLoading] = useState(isEdit);
   const [submitting, setSubmitting] = useState(false);
-  const [showPicker, setShowPicker] = useState(false);
-
-  // 새 식자재 인라인 등록
-  const [showNewForm, setShowNewForm] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newUnit, setNewUnit] = useState('');
-  const [newPrice, setNewPrice] = useState('');
-  const [savingNew, setSavingNew] = useState(false);
 
   // 개수 재고의 "개당 용량" 입력 (레시피에서 g/mL로 쓰기 위함)
   const [volumeTarget, setVolumeTarget] = useState<Ingredient | null>(null);
@@ -249,19 +211,14 @@ function NewRecipeScreenForm() {
   }
   const marginColor = getMarginColor();
 
-  async function handleCreateIngredient() {
-    if (!newName.trim() || !newUnit.trim()) {
-      Alert.alert('입력 오류', '식자재명과 단위를 입력해주세요.');
-      return;
-    }
-    if (!store) return;
-    setSavingNew(true);
+  /** 검색 칸의 '새 재료로 추가'. 재고에도 0으로 생긴다(분류 '기타'). 등록하고 줄로 붙였으면 true. */
+  async function handleCreateIngredient({ name: newName, unit: newUnit, price: newPrice }: NewIngredientInput): Promise<boolean> {
+    if (!store || !canWrite()) return false;
     try {
-      if (!canWrite()) return;
       const created = await createIngredient({
         store_id: store.id,
         name: newName.trim(),
-        unit: newUnit.trim(),
+        unit: newUnit,
         // 단가를 볼 수 없는 역할은 단가를 적지 않는다(모름으로 두고 매입·관리자가 채움).
         // 빈칸·숫자가 아닌 값은 '모름'(null), 0원과 구분한다.
         last_price: canSeeCost ? parsePriceOrNull(newPrice) : null,
@@ -270,14 +227,11 @@ function NewRecipeScreenForm() {
         min_stock: 0,
       });
       setItems(prev => [...prev, { ingredient: created, quantity: '1', unit: created.unit }]);
-      focusAfterPicker.current = created.id;
-      setNewName(''); setNewUnit(''); setNewPrice('');
-      setShowNewForm(false);
-      setShowPicker(false);
+      quantityInputs.focusNext(created.id);
+      return true;
     } catch (e: any) {
       Alert.alert('오류', getErrorMessage(e));
-    } finally {
-      setSavingNew(false);
+      return false;
     }
   }
 
@@ -286,17 +240,16 @@ function NewRecipeScreenForm() {
     if (!alreadyAdded) {
       setItems(prev => [...prev, { ingredient, quantity: '1', unit: ingredient.unit }]);
     }
-    setShowPicker(false);
     const asksVolume = !alreadyAdded && ingredient.unit === '개' && !ingredient.unit_volume;
-    // 개당 용량을 묻는 창이 뜨면 그 창 칸이 먼저다. 아니면 시트가 닫힌 뒤 사용량 칸으로 커서를 옮긴다.
-    focusAfterPicker.current = asksVolume ? null : ingredient.id;
+    // 개당 용량을 묻는 창이 뜨면 그 창 칸이 먼저다. 아니면 새 줄이 그려지는 대로 사용량 칸으로 커서를 옮긴다.
+    if (!asksVolume) quantityInputs.focusNext(ingredient.id);
     // 개수 재고인데 개당 용량이 아직 없으면 입력 유도 (g/mL로 원가 환산 가능하게)
     if (asksVolume) {
       setVolumeTarget(ingredient);
       setVolInput('');
       setVolUnit('g');
     }
-  }, [items]);
+  }, [items, quantityInputs]);
 
   function removeItem(ingredientId: string) {
     setItems(prev => prev.filter(i => i.ingredient.id !== ingredientId));
@@ -386,11 +339,7 @@ function NewRecipeScreenForm() {
     }
   }
 
-  const pickerExtraData = items;
   const addedIngredientIds = useMemo(() => new Set(items.map(row => row.ingredient.id)), [items]);
-  const renderPickerItem = useCallback(({ item }: { item: Ingredient }) => (
-    <IngredientPickerRow item={item} already={addedIngredientIds.has(item.id)} onSelect={addIngredient} />
-  ), [addedIngredientIds, addIngredient]);
 
   if (loading) {
     return (
@@ -515,18 +464,9 @@ function NewRecipeScreenForm() {
 
           <View style={styles.itemsHeader}>
             <Text style={styles.label}>재료</Text>
-            {/* 입력 중에 눌러도 키보드가 시트 목록을 가리지 않게 먼저 내린다(handled라 첫 탭이 바로 실행된다). */}
-            <TouchableOpacity style={styles.addItemBtn} onPress={() => { Keyboard.dismiss(); setShowPicker(true); }}>
-              <Text style={styles.addItemText}>+ 추가</Text>
-            </TouchableOpacity>
           </View>
 
-          {items.length === 0 ? (
-            <View style={styles.emptyItems}>
-              <Text style={styles.emptyItemsText}>재료를 추가해주세요</Text>
-            </View>
-          ) : (
-            items.map(item => (
+          {items.map(item => (
               <View key={item.ingredient.id} style={styles.recipeItem}>
                 <View style={styles.recipeItemLeft}>
                   <Text style={styles.recipeItemName}>{item.ingredient.name}</Text>
@@ -573,8 +513,10 @@ function NewRecipeScreenForm() {
                   </TouchableOpacity>
                 </View>
               </View>
-            ))
-          )}
+            ))}
+          {/* '+ 추가' 시트 대신 맨 아래 검색 칸(RQ-29). 키보드를 내리지 않고 재료를 이어 넣는다. */}
+          <IngredientSearchField ingredients={ingredients} addedIds={addedIngredientIds} canSeeCost={canSeeCost}
+            disabled={submitting} onPick={addIngredient} onCreate={handleCreateIngredient} onReveal={focusInput} onBlur={blurInput} />
 
           <RecipeDetailsFields value={details} onChange={setDetails} disabled={submitting}
             savedPhotoPath={savedDetails.photoPath} savedPhotoUrl={savedDetails.photoPath ? savedPhoto.urls[savedDetails.photoPath] : undefined}
@@ -582,89 +524,6 @@ function NewRecipeScreenForm() {
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <SheetModal visible={showPicker} onDismiss={onPickerDismissed} onRequestClose={() => { setShowPicker(false); setShowNewForm(false); }}>
-        <Pressable accessible={false} style={styles.modalOverlay} onPress={() => { setShowPicker(false); setShowNewForm(false); }}>
-          <Pressable accessible={false} accessibilityViewIsModal style={styles.modalSheet} onPress={() => {}}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>식자재 선택</Text>
-              <TouchableOpacity onPress={() => { setShowPicker(false); setShowNewForm(false); }} style={styles.actionButton} accessibilityRole="button">
-                <Text style={styles.modalClose}>닫기</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* 새 식자재 인라인 폼 */}
-            {showNewForm ? (
-              <View style={styles.newIngredientForm}>
-                <TextInput
-                  autoFocus
-                  style={styles.newInput}
-                  value={newName}
-                  onChangeText={setNewName}
-                  placeholder="식자재명"
-                  placeholderTextColor={Colors.gray300}
-                />
-                <View style={styles.newInputRow}>
-                  <TextInput
-                    style={[styles.newInput, { flex: 1 }]}
-                    value={newUnit}
-                    onChangeText={setNewUnit}
-                    placeholder="단위 (g, ml…)"
-                    placeholderTextColor={Colors.gray300}
-                  />
-                  {canSeeCost && <TextInput
-                    style={[styles.newInput, { flex: 1 }]}
-                    value={newPrice}
-                    onChangeText={setNewPrice}
-                    placeholder="단가 (원)"
-                    placeholderTextColor={Colors.gray300}
-                    keyboardType="numeric"
-                  />}
-                </View>
-                <View style={styles.newInputRow}>
-                  <TouchableOpacity
-                    style={styles.newCancelBtn}
-                    onPress={() => setShowNewForm(false)}
-                  >
-                    <Text style={styles.newCancelText}>취소</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.newSaveBtn, savingNew && { opacity: 0.5 }]}
-                    onPress={handleCreateIngredient}
-                    disabled={savingNew}
-                  >
-                    {savingNew
-                      ? <ActivityIndicator size="small" color={Colors.white} />
-                      : <Text style={styles.newSaveText}>등록 후 추가</Text>}
-                  </TouchableOpacity>
-                </View>
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={styles.newIngredientBtn}
-                onPress={() => setShowNewForm(true)}
-              >
-                <Text style={styles.newIngredientBtnText}>+ 새 식자재 등록</Text>
-              </TouchableOpacity>
-            )}
-
-            {ingredients.length === 0 ? (
-              <View style={styles.emptyItems}>
-                <Text style={styles.emptyItemsText}>등록된 식자재가 없습니다</Text>
-              </View>
-            ) : (
-              <FlatList keyboardShouldPersistTaps="handled"
-                initialNumToRender={5}
-                maxToRenderPerBatch={10}
-                windowSize={5}
-                data={ingredients}
-                keyExtractor={entityKey}
-                extraData={pickerExtraData}
-                renderItem={renderPickerItem}
-              />
-            )}
-          </Pressable>
-        </Pressable>
-      </SheetModal>
 
       {/* 개당 용량 입력 모달 */}
       <Modal visible={volumeTarget !== null} animationType="fade" transparent>
@@ -801,24 +660,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginTop: 16,
   },
-  addItemBtn: {
-    backgroundColor: Colors.bg,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: Colors.pale, minHeight: 44, justifyContent: 'center' },
-  addItemText: { fontSize: 13, color: Colors.dark, fontWeight: '600' },
-  emptyItems: {
-    backgroundColor: Colors.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: Colors.homeBorder,
-    padding: 24,
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  emptyItemsText: { color: Colors.gray400, fontSize: 14 },
   recipeItem: {
     flexDirection: 'column',
     alignItems: 'stretch',
@@ -858,57 +699,6 @@ const styles = StyleSheet.create({
   unitToggleChipActive: { backgroundColor: Colors.primary },
   unitToggleText: { fontSize: 12, color: Colors.gray500, fontWeight: '600' },
   unitToggleTextActive: { color: Colors.white },
-  modalOverlay: { flex: 1, backgroundColor: Colors.overlay, justifyContent: 'flex-end' },
-  modalSheet: {
-    backgroundColor: Colors.homeCanvas,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '70%',
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 20,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.gray100,
-  },
-  modalTitle: { fontSize: 17, fontWeight: '700', color: Colors.black },
-  modalClose: { fontSize: 15, color: Colors.primary, fontWeight: '600' },
-  pickerRow: {
-    gap: 12,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.gray100,
-  },
-  pickerRowAdded: { opacity: 0.4 },
-  pickerName: { flex: 1, fontSize: 15, color: Colors.black, fontWeight: '500' },
-  pickerNameAdded: { color: Colors.gray400 },
-  pickerUnit: { fontSize: 13, color: Colors.gray500 },
-  newIngredientBtn: {
-    marginHorizontal: 20, marginVertical: 10,
-    paddingVertical: 10, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.primary,
-    alignItems: 'center', minHeight: 44, justifyContent: 'center' },
-  newIngredientBtnText: { fontSize: 14, fontWeight: '600', color: Colors.primary },
-  newIngredientForm: { padding: 20, gap: 8, borderBottomWidth: 1, borderBottomColor: Colors.gray100 },
-  newInput: {
-    borderWidth: 1, borderColor: Colors.homeBorder, borderRadius: 12,
-    paddingHorizontal: 12, paddingVertical: 9, fontSize: 14,
-    color: Colors.black, backgroundColor: Colors.gray50, minHeight: 44 },
-  newInputRow: { flexDirection: 'row', gap: 8 },
-  newCancelBtn: {
-    flex: 1, paddingVertical: 10, borderRadius: 14,
-    borderWidth: 1, borderColor: Colors.gray200, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
-  newCancelText: { fontSize: 14, fontWeight: '600', color: Colors.gray500 },
-  newSaveBtn: {
-    flex: 2, paddingVertical: 10, borderRadius: 14,
-    backgroundColor: Colors.primary, alignItems: 'center', minHeight: 44, justifyContent: 'center' },
-  newSaveText: { fontSize: 14, fontWeight: '700', color: Colors.white },
   skeletonLabel: { marginTop: 16, marginBottom: 8 },
 
   volOverlay: { flex: 1, backgroundColor: Colors.overlay, justifyContent: 'center', paddingHorizontal: 20},

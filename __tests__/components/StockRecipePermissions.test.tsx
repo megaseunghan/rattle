@@ -252,17 +252,17 @@ it('역할 표시가 관리 가능해도 미리보기의 레시피 수정은 서
 it('레시피 미리보기에서 식자재를 빠르게 등록하지 않는다', async () => {
  mockManage=true;mockAdmin=true;mockMode='regular';mockParams={};
   await renderAsync(<RecipeNew />);
-  fireEvent.press(screen.getByText('+ 추가'));
-  fireEvent.press(screen.getByText('+ 새 식자재 등록'));
-  fireEvent.changeText(screen.getByPlaceholderText('식자재명'),'가상 재료');
-  fireEvent.changeText(screen.getByPlaceholderText('단위 (g, ml…)'),'g');
-  await fireEventAsync.press(screen.getByText('등록 후 추가'));
+  fireEvent.changeText(screen.getByLabelText('재료 검색'),'가상 재료');
+  fireEvent.press(screen.getByLabelText('가상 재료 새 재료로 추가'));
+  fireEvent.press(screen.getByLabelText('새 재료 단위 g'));
+  await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
   expect(require('../../lib/services/ingredients').createIngredient).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
 });
 it('레시피 미리보기에서 개당 용량을 저장하지 않는다', async () => {
  mockManage=true;mockAdmin=true;mockMode='regular';mockParams={};mockPickerIngredients=[{...mockIngredient(),unit:'개'}];
   await renderAsync(<RecipeNew />);
-  fireEvent.press(screen.getByText('+ 추가'));
+  fireEvent.changeText(screen.getByLabelText('재료 검색'), '우유');
   fireEvent.press(screen.getByLabelText('우유, 개, 추가'));
   fireEvent.changeText(screen.getByPlaceholderText('예: 500'),'500');
   await fireEventAsync.press(screen.getByLabelText('개당 용량 저장'));
@@ -291,13 +291,62 @@ it('정규직도 빠른 재료 등록에서 단가를 적어 보낸다', async (
   mockCreate.mockResolvedValue({ ...mockIngredient(), id: 'new', last_price: 700 });
   await renderAsync(<RecipeNew />);
   expect(mockPriceHook).toHaveBeenCalledWith(true);
-  fireEvent.press(screen.getByText('+ 추가'));
-  fireEvent.press(screen.getByText('+ 새 식자재 등록'));
-  fireEvent.changeText(screen.getByPlaceholderText('식자재명'), '가상 재료');
-  fireEvent.changeText(screen.getByPlaceholderText('단위 (g, ml…)'), 'g');
-  fireEvent.changeText(screen.getByPlaceholderText('단가 (원)'), '700');
-  await fireEventAsync.press(screen.getByText('등록 후 추가'));
-  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '가상 재료', last_price: 700 }));
+  fireEvent.changeText(screen.getByLabelText('재료 검색'), '가상 재료');
+  fireEvent.press(screen.getByLabelText('가상 재료 새 재료로 추가'));
+  fireEvent.press(screen.getByLabelText('새 재료 단위 g'));
+  fireEvent.changeText(screen.getByLabelText('새 재료 단가'), '700');
+  await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '가상 재료', unit: 'g', last_price: 700, current_stock: 0, category: '기타' }));
+});
+describe('레시피 재료 검색 칸(RQ-29, + 추가 시트 대신)', () => {
+  const mockMilk = () => ({ ...mockIngredient(), id: 'milk', name: '우유', unit: 'mL' });
+  const mockCream = () => ({ ...mockIngredient(), id: 'cream', name: '우유 크림', unit: 'g' });
+  it('검색어로 매장 재료를 거르고, 누르면 줄로 붙고 결과는 닫힌다. 넣은 재료는 추가됨으로 흐리게 둔다', async () => {
+    mockManage = true; mockParams = {}; mockPickerIngredients = [mockMilk(), mockCream(), { ...mockIngredient(), id: 'tea', name: '홍차' }];
+    await renderAsync(<RecipeNew />);
+    expect(screen.queryByText('+ 추가')).toBeNull();
+    fireEvent.changeText(screen.getByLabelText('재료 검색'), '우유');
+    expect(screen.getByLabelText('우유, mL, 추가')).toBeTruthy();
+    expect(screen.getByLabelText('우유 크림, g, 추가')).toBeTruthy();
+    expect(screen.queryByLabelText('홍차, mL, 추가')).toBeNull();
+    // 같은 이름이 있으면 새 재료 줄은 없다
+    expect(screen.queryByLabelText('우유 새 재료로 추가')).toBeNull();
+    fireEvent.press(screen.getByLabelText('우유, mL, 추가'));
+    expect(screen.getByLabelText('우유 사용량, mL')).toBeTruthy();
+    expect(screen.getByLabelText('재료 검색').props.value).toBe('');
+    fireEvent.changeText(screen.getByLabelText('재료 검색'), '우유');
+    const added = screen.getByLabelText('우유, mL, 이미 추가됨');
+    expect(added.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(screen.getByText('추가됨')).toBeTruthy();
+  });
+  it('맞는 재료가 없으면 새 재료로 추가 → 단위를 골라야 등록되고, 단가를 비우면 0원이 아니라 모름(null)', async () => {
+    mockManage = true; mockParams = {}; mockPickerIngredients = [mockMilk()];
+    mockCreate.mockResolvedValue({ ...mockIngredient(), id: 'oat', name: '귀리 우유', unit: 'ml', last_price: null });
+    await renderAsync(<RecipeNew />);
+    fireEvent.changeText(screen.getByLabelText('재료 검색'), '귀리 우유');
+    fireEvent.press(screen.getByLabelText('귀리 우유 새 재료로 추가'));
+    await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
+    expect(mockCreate).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('새 재료 단위 ml'));
+    await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
+    expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '귀리 우유', unit: 'ml', last_price: null, current_stock: 0 }));
+    expect(screen.getByLabelText('귀리 우유 사용량, ml')).toBeTruthy();
+    expect(screen.getByLabelText('재료 검색').props.value).toBe('');
+  });
+  it('새 재료 등록이 실패하면 입력을 그대로 둔다', async () => {
+    mockManage = true; mockParams = {};
+    mockCreate.mockRejectedValue(new Error('네트워크'));
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    await renderAsync(<RecipeNew />);
+    fireEvent.changeText(screen.getByLabelText('재료 검색'), '가상 재료');
+    fireEvent.press(screen.getByLabelText('가상 재료 새 재료로 추가'));
+    fireEvent.press(screen.getByLabelText('새 재료 단위 개'));
+    await fireEventAsync.press(screen.getByLabelText('새 재료 등록하고 넣기'));
+    expect(alert).toHaveBeenCalled();
+    expect(screen.getByLabelText('재료 검색').props.value).toBe('가상 재료');
+    expect(screen.getByLabelText('새 재료 단위 개').props.accessibilityState).toEqual(expect.objectContaining({ checked: true }));
+    alert.mockRestore();
+  });
 });
 it('사장·점장 화면에서 단가를 못 받았으면 단가 미설정이 아니라 못 불러왔다고 보인다', async () => {
   mockManage = true; mockAdmin = true; mockParams = { id: 'r' };
