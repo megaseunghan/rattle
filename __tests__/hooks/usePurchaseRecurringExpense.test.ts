@@ -10,7 +10,7 @@ const save = saveRecurringFixedExpense as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockAuth = { store: { id: 'store' }, canManageStore: true, canReadFinancials: true, devPreviewMode: 'self' };
+  mockAuth = { user: { id: 'u' }, store: { id: 'store' }, storeRole: 'owner', permissionsReady: true, canManageStore: true, canReadFinancials: true, devPreviewMode: 'self' };
   save.mockResolvedValue('rule');
 });
 
@@ -47,9 +47,16 @@ describe('usePurchaseRecurringExpense', () => {
     });
   });
 
-  it('정규직(관리 권한 없음)·미리보기·손익 권한 없음이면 넣지 않고 거절한다', async () => {
-    for (const patch of [{ canManageStore: false }, { devPreviewMode: 'employee' }, { canReadFinancials: false }]) {
-      mockAuth = { ...mockAuth, canManageStore: true, canReadFinancials: true, devPreviewMode: 'self', ...patch };
+  it('손익을 공유받은 정규직도 넣을 수 있다(권한 표 ③ 2026-12-03)', async () => {
+    mockAuth = { ...mockAuth, storeRole: 'employee', canManageStore: false };
+    const { result } = renderHook(() => usePurchaseRecurringExpense());
+    expect(result.current.canAdd).toBe(true);
+  });
+
+  it('파트타이머·미리보기·손익 권한 없음·권한 확인 전이면 넣지 않고 거절한다', async () => {
+    const base = { storeRole: 'owner', canManageStore: true, canReadFinancials: true, devPreviewMode: 'self', permissionsReady: true };
+    for (const patch of [{ storeRole: 'part_timer', canManageStore: false }, { devPreviewMode: 'employee' }, { canReadFinancials: false }, { permissionsReady: false }]) {
+      mockAuth = { ...mockAuth, ...base, ...patch };
       const { result, unmount } = renderHook(() => usePurchaseRecurringExpense());
       expect(result.current.canAdd).toBe(false);
       await expect(result.current.add({ ruleId: 'r', purchaseDate: '2026-12-01', supplier: '가', amount: 1, day: 1 })).rejects.toThrow();

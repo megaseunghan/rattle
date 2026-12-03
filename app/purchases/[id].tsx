@@ -12,6 +12,7 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { usePreviewWriteGuard } from '../../lib/hooks/usePreviewWriteGuard';
+import { useStorePermissions } from '../../lib/hooks/useStorePermissions';
 import { deletePurchase, getPurchaseById, getPurchaseItems, updatePurchaseAmounts, updatePurchaseItems } from '../../lib/services/purchases';
 import { purchaseCategoryTaxonomy } from '../../lib/services/purchaseCategories';
 import type { PurchaseItem } from '../../types';
@@ -44,6 +45,8 @@ function parseDate(value: string): Date {
 function PurchaseDetailContent({ id }: { id: string }) {
   const { store } = useAuth();
   const { canWrite, assertCanWrite } = usePreviewWriteGuard();
+  // 손익을 공유받은 파트타이머는 보기만(권한 표 ③ 2026-12-03): 고치기·삭제를 숨기고 서버 RLS가 한 번 더 막는다.
+  const { canWriteLedger } = useStorePermissions();
   // 매입·매장·계정이 바뀌면 부모 key로 다시 마운트되므로, 여기서는 마운트 여부와 마지막 요청만 확인한다.
   const alive = useRef(true), request = useRef(0), saveLock = useRef(false);
   const [purchase, setPurchase] = useState<Loaded | null>(null);
@@ -130,7 +133,7 @@ function PurchaseDetailContent({ id }: { id: string }) {
   const draftTotal = !purchase ? 0 : amountMode
     ? amountCategories.reduce((sum, category) => sum + (Number(amountValue(category)) || 0), 0)
     : items.length ? items.reduce((sum, item) => sum + (Number(effective(item).amount) || 0), 0) : original;
-  const editable = !!purchase && !saving && !refreshNeeded && !deleted;
+  const editable = canWriteLedger && !!purchase && !saving && !refreshNeeded && !deleted;
 
   const navigation = useNavigation();
   usePreventRemove(!deleted && (dirty || saving || upload.pending > 0), ({ data }) => {
@@ -139,8 +142,9 @@ function PurchaseDetailContent({ id }: { id: string }) {
       dirty && '고친 내용이 저장되지 않아요.',
       upload.pending > 0 && '아직 올리지 못한 사진은 다시 골라야 해요.',
     ].filter(Boolean).join(' ');
-    Alert.alert('이대로 나갈까요?', details, [
-      { text: '계속하기', style: 'cancel' },
+    // S28 문구(2026-12-03 RQ-42): 다른 등록 화면의 나가기 확인과 같은 말.
+    Alert.alert(dirty ? '저장하지 않고 나갈까요?' : '사진을 다 올리지 않고 나갈까요?', details, [
+      { text: '계속 적기', style: 'cancel' },
       { text: '나가기', style: 'destructive', onPress: () => navigation.dispatch(data.action) },
     ]);
   });
@@ -216,8 +220,8 @@ function PurchaseDetailContent({ id }: { id: string }) {
   function confirmDelete() {
     setMenu(false);
     Alert.alert('이 매입을 삭제할까요?', '증빙 사진도 함께 지워지고 되돌릴 수 없어요. 재고에 반영한 수량도 빠져요.', [
-      { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: () => { void removePurchase(); } },
+      { text: '닫기', style: 'cancel' },
+      { text: '삭제하기', style: 'destructive', onPress: () => { void removePurchase(); } },
     ]);
   }
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -243,7 +247,7 @@ function PurchaseDetailContent({ id }: { id: string }) {
     } finally { saveLock.current = false; setSaving(false); }
   }
 
-  const showLocked = () => showToast('매입일·거래처는 고칠 수 없어요. ⋯ 에서 삭제한 뒤 다시 등록해 주세요.');
+  const showLocked = () => showToast(canWriteLedger ? '매입일·거래처는 고칠 수 없어요. ⋯ 에서 삭제한 뒤 다시 등록해 주세요.' : '매입은 사장·점장·직원이 고쳐요.');
   const { scrollRef, focusInput, onScroll } = useKeyboardScroll();
   const { onBarLayout, toastBottom } = useBarToast();
   // 유형이 하나뿐인 매장에서는 늘 같은 값이라 보여주지 않는다(등록 화면과 같은 기준).
@@ -252,7 +256,7 @@ function PurchaseDetailContent({ id }: { id: string }) {
 
   return <SafeAreaView edges={['top']} style={styles.container}>
     <PurchaseAppBar title="매입 상세" storeName={store?.name} onBack={() => router.back()}
-      right={purchase && !deleted ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="더보기" accessibilityState={{ expanded: menu }} disabled={saving}
+      right={purchase && !deleted && canWriteLedger ? <TouchableOpacity accessibilityRole="button" accessibilityLabel="더보기" accessibilityState={{ expanded: menu }} disabled={saving}
         style={styles.more} onPress={() => setMenu(value => !value)}><AppIcon name="ellipsis-horizontal" size={22} color={Colors.black} /></TouchableOpacity> : undefined} />
     <View style={styles.flex}>
     {loading && !purchase ? <View style={ui.scroll}>
@@ -265,7 +269,7 @@ function PurchaseDetailContent({ id }: { id: string }) {
       : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
         <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
           <View style={styles.summary}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`거래처 ${purchase.supplier || '없음'}, 고칠 수 없어요`} onPress={showLocked}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${dateLabel(parseDate(purchase.date))} 매입, 거래처 ${purchase.supplier || '없음'}${canWriteLedger ? ', 매입일·거래처는 고칠 수 없어요' : ''}`} onPress={showLocked}>
               <Text style={styles.supplier}>{purchase.supplier || '거래처 없음'}</Text>
               <Text style={styles.meta}>{dateLabel(parseDate(purchase.date))} 매입{showType ? ` · ${purchase.type}` : ''}</Text>
             </Pressable>

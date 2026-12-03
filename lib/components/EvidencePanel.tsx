@@ -69,7 +69,8 @@ export function EvidencePanel(props: EvidencePanelProps) {
   const { user, store, storeRole, canManageStore, canReadFinancials, devPreviewMode } = useAuth();
   const key = `${user?.id}:${store?.id}:${storeRole}:${canManageStore}:${canReadFinancials}:${devPreviewMode}:${props.target.kind}:${props.target.id}:${props.target.month ?? ''}`;
   // A keyed inner component immediately removes old-account images and queued local files.
-  if (!user || store?.id !== props.target.storeId || !canReadFinancials || devPreviewMode !== 'self' || (props.target.kind === 'recurring' && !canManageStore)) return null;
+  // 보기는 손익 공유 범위(매달 나가는 고정비는 서버 can_read_fixed_expense_schedule), 올리기·지우기는 아래 canWrite — 권한 표 ③ 2026-12-03.
+  if (!user || store?.id !== props.target.storeId || !canReadFinancials || devPreviewMode !== 'self') return null;
   return <EvidencePanelContent key={key} {...props} account={user.id} canManageStore={canManageStore} />;
 }
 function EvidencePanelContent({ target, disabled = false, initiallyExpanded = false, initialSelections = [], account, canManageStore, variant = 'default', onStatusChange, retrySignal = 0 }: EvidencePanelProps & { account: string; canManageStore: boolean }) {
@@ -95,7 +96,8 @@ function EvidencePanelContent({ target, disabled = false, initiallyExpanded = fa
   const alive = useRef(true), lock = useRef(false), generation = useRef(0);
   const signed = useRef(new Map<string, { url: string; expires: number }>());
   const permissions = useStorePermissions();
-  const canWrite = permissions.canManageStock && (canManageStore || target.kind === 'purchase');
+  // 매입·비용·매달 나가는 고정비 모두 사장·점장·정규직이 올리고 지운다(파트타이머는 보기만). 서버 evidence_target_access와 같은 기준.
+  const canWrite = permissions.canWriteLedger;
   const blocked = !busy && !loading && uploadingJobs === 0 && jobs.some(job => job.status === 'queued') && (!!error || !canWrite);
   useEffect(() => { onStatusChange?.({ pending: jobs.length, failed: failedJobs, uploading: uploadingJobs, blocked }); }, [jobs.length, failedJobs, uploadingJobs, blocked, onStatusChange]);
   useEffect(() => { alive.current = true; return () => { alive.current = false; signed.current.clear(); }; }, []);

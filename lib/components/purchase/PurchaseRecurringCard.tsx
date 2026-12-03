@@ -1,4 +1,4 @@
-/* design-system: DESIGN.md — 매입 등록 맨 아래 '고정 지출에 추가'(S29 v2 2026-11-30, 사장·점장만).
+/* design-system: DESIGN.md — 매입 등록 맨 아래 '고정 지출에 추가'(S29 v2 2026-11-30, 사장·점장·정규직 — 권한 표 ③ 2026-12-03).
  * 켜면 '매달 나가는 날' 줄이 생기고, 누르면 날짜 판(1~29일·말일, 30·31일은 취소선). 정규직은 회색 안내 한 줄만. */
 import { useEffect, useState } from 'react';
 import { StyleSheet, Switch, type LayoutChangeEvent, Text, TouchableOpacity, View } from 'react-native';
@@ -25,7 +25,7 @@ export function PurchaseRecurringCard({ canAdd, day, defaultDay, startMonthLabel
 }) {
   const [sheet, setSheet] = useState(false);
   useEffect(() => { if (disabled) setSheet(false); }, [disabled]);
-  if (!canAdd) return <LedgerNote text="고정 지출은 사장·점장이 넣을 수 있어요" />;
+  if (!canAdd) return <LedgerNote text="고정 지출은 사장·점장·직원이 넣을 수 있어요" />;
   const on = day !== null;
   return <View style={styles.card} accessibilityLabel="고정 지출에 추가">
     <TouchableOpacity accessibilityRole="switch" accessibilityState={{ checked: on, disabled }} accessibilityLabel="고정 지출에 추가"

@@ -392,20 +392,6 @@
     "review_result": "updated"
   },
   {
-    "id": "S30",
-    "source": "app/recipes/[id].tsx",
-    "name": "레시피 상세",
-    "access": "선택 매장·로그인 맥락에서 조회 허용(PT 포함); 관리 권한 확인 후 편집, 삭제는 관리자 추가 확인",
-    "input": "레시피ID",
-    "behavior": "조회 요청 순번 보호·재조회 시작 시 오류 해제·같은 경로 재시도; 원가·재료·권한별 편집/삭제 행동",
-    "effect": "조회·권한에 따른 삭제; 편집은 등록/수정 폼으로 이동",
-    "family": "RECIPE",
-    "reviewed_at": "2026-11-02T14:21:39.925513+09:00",
-    "source_sha256": "2c540b51a2af83d2c253b93b261c0b3f125e0b5ee3b2eb24354b4bbef792fd58",
-    "verification": "static_source_only",
-    "review_result": "updated"
-  },
-  {
     "id": "S31",
     "source": "app/recipes/index.tsx",
     "name": "레시피 목록",

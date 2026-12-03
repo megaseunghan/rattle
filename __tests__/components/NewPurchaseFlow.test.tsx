@@ -31,7 +31,7 @@ let mockUuid = 0;
 jest.mock('expo-crypto', () => ({ randomUUID: () => `uuid-${++mockUuid}` }));
 jest.mock('expo-image', () => ({ Image: 'Image' }));
 jest.mock('expo-file-system', () => ({ Paths: { cache: { uri: 'file:///cache' } }, File: jest.fn().mockImplementation(() => ({ delete: mockCacheDelete, size: 100 })) }));
-jest.mock('../../lib/hooks/useStorePermissions', () => ({ useStorePermissions: () => ({ canManageStock: true }) }));
+jest.mock('../../lib/hooks/useStorePermissions', () => ({ useStorePermissions: () => ({ canManageStock: true, canWriteLedger: true }) }));
 jest.mock('../../lib/services/evidence', () => ({ listEvidence: jest.fn().mockResolvedValue([]), reserveEvidence: (...a: unknown[]) => mockReserveEvidence(...a), signEvidence: jest.fn(), discardEvidence: jest.fn(), discardPendingEvidence: jest.fn() }));
 jest.mock('../../lib/media/evidenceUpload', () => ({ uploadEvidence: (...a: unknown[]) => mockUploadEvidence(...a) }));
 const mockIngredient = { id: 'rice', name: '쌀', category: '식자재', unit: 'kg', last_price: 0 };
@@ -666,10 +666,10 @@ describe('S29 v2 확정 시안', () => {
     await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), LEAVE);
   });
 
-  it('정규직에게는 고정 지출 대신 회색 안내 한 줄만 보이고 넣지 않는다', async () => {
+  it('고정 지출을 넣을 수 없으면 회색 안내 한 줄만 보이고 넣지 않는다', async () => {
     mockCanAddRecurring = false;
     const view = await filledPurchase();
-    expect(view.getByText('고정 지출은 사장·점장이 넣을 수 있어요')).toBeTruthy();
+    expect(view.getByText('고정 지출은 사장·점장·직원이 넣을 수 있어요')).toBeTruthy();
     expect(view.queryByRole('switch')).toBeNull();
     mockWrite.mockResolvedValue({ purchaseId: 'saved' });
     await save(view);

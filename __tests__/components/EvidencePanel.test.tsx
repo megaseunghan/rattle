@@ -255,10 +255,10 @@ test('예전 썸네일은 원본 열기를 제공하고 재첨부는 새 예약�
   } finally { alert.mockRestore(); }
 });
 
-test('읽기 전용 PDF의 재첨부는 관리자에게 안내한다', async () => {
+test('읽기 전용 PDF의 재첨부는 관리자에게 안내한다(보기만 하는 파트타이머)', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   try {
-    mockRole = 'employee';
+    mockRole = 'part_timer';
     mockList.mockResolvedValue([{ ...readyFile, name: 'receipt.pdf', mime_type: 'application/pdf' }]);
     mockSign.mockRejectedValueOnce(new EvidenceReuploadRequired());
     render(<EvidencePanel target={target} initiallyExpanded />);
@@ -266,4 +266,21 @@ test('읽기 전용 PDF의 재첨부는 관리자에게 안내한다', async () 
     await waitFor(() => expect(alert).toHaveBeenCalledWith('원본을 다시 첨부해주세요', expect.stringContaining('매장 관리자')));
     expect(mockPick).not.toHaveBeenCalled();
   } finally { alert.mockRestore(); }
+});
+test('정규직은 비용·매달 나가는 고정비 증빙을 올릴 수 있다(권한 표 ③ 2026-12-03)', async () => {
+ mockRole='employee';
+ for (const t of [target, { kind: 'recurring' as const, storeId: 'store', id: 'rule', month: '2026-12' }]) {
+  const view=render(<EvidencePanel target={t} initiallyExpanded />);
+  await waitFor(()=>expect(mockList).toHaveBeenCalledWith(t));
+  expect(screen.getByText('파일 선택')).toBeTruthy();
+  view.unmount();
+ }
+});
+test('손익을 공유받은 파트타이머는 증빙을 보기만 한다', async () => {
+ mockRole='part_timer';mockList.mockResolvedValue([readyFile]);
+ render(<EvidencePanel target={{ kind: 'recurring', storeId: 'store', id: 'rule', month: '2026-12' }} initiallyExpanded />);
+ await waitFor(()=>expect(mockList).toHaveBeenCalled());
+ await waitFor(()=>expect(screen.getByLabelText('receipt.jpg 열기')).toBeTruthy());
+ expect(screen.queryByText('파일 선택')).toBeNull();
+ expect(screen.queryByLabelText('receipt.jpg 첨부 삭제')).toBeNull();
 });

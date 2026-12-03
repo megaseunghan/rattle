@@ -7,8 +7,9 @@ import PurchaseDetail from '../../app/purchases/[id]';
 const mockHeader = jest.fn(), mockItems = jest.fn(), mockSave = jest.fn(), mockAmounts = jest.fn(), mockDelete = jest.fn();
 let mockId = 'p';
 let mockMode = 'self';
+let mockStoreRole = 'owner';
 jest.mock('expo-router', () => ({ router: { back: jest.fn(), replace: jest.fn(), canGoBack: jest.fn(() => true) }, useLocalSearchParams: () => ({ id: mockId }), useNavigation: () => ({}) }));
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 's', name: 'QA 매장' }, devPreviewMode: mockMode, user: { id: 'u' } }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 's', name: 'QA 매장' }, devPreviewMode: mockMode, user: { id: 'u' }, storeRole: mockStoreRole, permissionsReady: true, canManageStore: mockStoreRole === 'owner', canReadFinancials: true }) }));
 jest.mock('../../lib/services/purchases', () => ({
   getPurchaseById: (...a: unknown[]) => mockHeader(...a), getPurchaseItems: (...a: unknown[]) => mockItems(...a),
   updatePurchaseItems: (...a: unknown[]) => mockSave(...a), updatePurchaseAmounts: (...a: unknown[]) => mockAmounts(...a),
@@ -20,7 +21,7 @@ const purchase = { id: 'p', store_id: 's', edit_version: 1, supplier: 'QA 거래
 const item = { id: 'i', purchase_id: 'p', name: '우유', quantity: 1, unit: '개', unit_price: 100, subtotal: 100, category: '식자재', ingredient_id: null };
 let alertSpy: jest.SpyInstance;
 beforeEach(() => {
-  jest.clearAllMocks(); mockId = 'p'; mockMode = 'self';
+  jest.clearAllMocks(); mockId = 'p'; mockMode = 'self'; mockStoreRole = 'owner';
   mockHeader.mockReset().mockResolvedValue(purchase); mockItems.mockReset().mockResolvedValue([item]);
   mockSave.mockReset().mockResolvedValue(undefined); mockAmounts.mockReset().mockResolvedValue({ refreshFailed: false }); mockDelete.mockReset().mockResolvedValue(undefined);
   alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -99,11 +100,27 @@ it('다른 내역의 늦은 조회는 현재 상세를 덮지 않는다', async 
   await waitFor(() => expect(screen.getByText('새 거래처')).toBeTruthy()); await act(async () => { resolve(purchase); }); expect(screen.queryByText('QA 거래처')).toBeNull();
 });
 
-it('미리보기에서 품목 수량을 바꿔도 실제 매입을 수정하지 않는다', async () => {
+it('미리보기에서는 품목을 고칠 수 없어 실제 매입을 수정하지 않는다', async () => {
   mockMode = 'regular'; render(<PurchaseDetail />);
+  await screen.findByLabelText(/^우유 수량 /);
+  expect(screen.queryByText('변경 저장')).toBeNull();
+  expect(mockSave).not.toHaveBeenCalled();
+});
+
+it('손익을 공유받은 파트타이머는 매입 상세를 보기만 한다(고치기·삭제 없음, 권한 표 ③ 2026-12-03)', async () => {
+  mockStoreRole = 'part_timer'; render(<PurchaseDetail />);
+  await screen.findByLabelText(/^우유 수량 /);
+  expect(screen.queryByLabelText('더보기')).toBeNull();
+  fireEvent.press(screen.getByLabelText(/^우유 수량 /));
+  expect(screen.queryByLabelText('우유 수량')).toBeNull();
+  expect(screen.queryByText('변경 저장')).toBeNull();
+});
+
+it('손익을 공유받은 정규직은 매입을 고쳐 저장한다', async () => {
+  mockStoreRole = 'employee'; render(<PurchaseDetail />);
   await editQuantity('2');
   await saveChanges();
-  expect(mockSave).not.toHaveBeenCalled();
+  expect(mockSave).toHaveBeenCalled();
 });
 
 it('금액별 매입은 카테고리별 금액을 바로 고쳐 같은 매입에 저장한다', async () => {
@@ -166,7 +183,7 @@ it('품목 충돌 뒤 고친 수량은 남기고 다른 사람이 바꾼 금액�
 
 it('매입일·거래처를 누르면 고칠 수 없다고 알려준다', async () => {
   render(<PurchaseDetail />);
-  fireEvent.press(await screen.findByLabelText('거래처 QA 거래처, 고칠 수 없어요'));
+  fireEvent.press(await screen.findByLabelText(/ 매입, 거래처 QA 거래처, 매입일·거래처는 고칠 수 없어요$/));
   expect(screen.getByText('매입일·거래처는 고칠 수 없어요. ⋯ 에서 삭제한 뒤 다시 등록해 주세요.')).toBeTruthy();
 });
 
@@ -176,18 +193,28 @@ it('⋯ 에서 확인을 거쳐 매입을 삭제하고 목록으로 돌아간다
   fireEvent.press(screen.getByText('매입 삭제'));
   expect(alertSpy).toHaveBeenCalledWith('이 매입을 삭제할까요?', '증빙 사진도 함께 지워지고 되돌릴 수 없어요. 재고에 반영한 수량도 빠져요.', expect.any(Array));
   expect(mockDelete).not.toHaveBeenCalled();
-  await act(async () => { pressAlert('이 매입을 삭제할까요?', '삭제'); });
+  await act(async () => { pressAlert('이 매입을 삭제할까요?', '삭제하기'); });
   expect(mockDelete).toHaveBeenCalledWith('p');
   expect(screen.getByText('매입을 삭제했어요. 목록으로 돌아가요.')).toBeTruthy();
   await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), { timeout: 2000 });
 });
 
-it('미리보기에서는 매입을 삭제하지 않는다', async () => {
+it('미리보기에서는 삭제 메뉴가 없어 매입을 삭제하지 않는다', async () => {
   mockMode = 'regular';
   render(<PurchaseDetail />);
-  fireEvent.press(await screen.findByLabelText('더보기'));
-  fireEvent.press(screen.getByText('매입 삭제'));
-  await act(async () => { pressAlert('이 매입을 삭제할까요?', '삭제'); });
+  await screen.findByLabelText(/^우유 수량 /);
+  expect(screen.queryByLabelText('더보기')).toBeNull();
   expect(mockDelete).not.toHaveBeenCalled();
-  expect(alertSpy).toHaveBeenCalledWith('삭제하지 못했어요', expect.any(String));
+});
+
+it('고친 채 나가려 하면 다른 등록 화면과 같은 말로 묻는다(S28 RQ-42)', async () => {
+  const { usePreventRemove } = require('expo-router/react-navigation') as { usePreventRemove: jest.Mock };
+  render(<PurchaseDetail />);
+  await editQuantity('2');
+  const [enabled, onRemove] = usePreventRemove.mock.calls.at(-1)!;
+  expect(enabled).toBe(true);
+  act(() => { onRemove({ data: { action: { type: 'GO_BACK' } } }); });
+  expect(alertSpy).toHaveBeenCalledWith('저장하지 않고 나갈까요?', '고친 내용이 저장되지 않아요.', [
+    expect.objectContaining({ text: '계속 적기', style: 'cancel' }), expect.objectContaining({ text: '나가기', style: 'destructive' }),
+  ]);
 });

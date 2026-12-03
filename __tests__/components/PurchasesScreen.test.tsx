@@ -5,6 +5,7 @@ import { PurchasesScreen } from '../../app/purchases/index';
 
 // 매입 달력(S06 v2) 화면 단위: 달력 날짜 → 하루 시트 → 매입 추가, 요약·세 달 막대, 카테고리 거르기(그 카테고리 금액만), 거래처 거르기·자동 해제.
 let mockManager = true;
+let mockStoreRole = 'owner';
 let mockByMonth: Record<string, any[]> = {};
 let mockErrorMonth: string | null = null;
 let mockViewState: Record<string, string> = {};
@@ -14,7 +15,7 @@ const mockRefetch = jest.fn().mockResolvedValue(undefined);
 const mockCategory = { categories: ['식자재', '주류', '비품'], loading: false, error: null, refetch: mockRefetch, add: jest.fn(), rename: jest.fn(), remove: jest.fn() };
 const mockRefreshOnReturn = jest.fn();
 jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useFocusEffect: jest.fn() }));
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 'store' }, canManageStore: mockManager }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u' }, store: { id: 'store' }, storeRole: mockStoreRole, permissionsReady: true, canReadFinancials: true, devPreviewMode: 'self', canManageStore: mockManager }) }));
 jest.mock('../../lib/contexts/TabPagerContext', () => ({ useTabPager: () => {
   const [viewState, setView] = require('react').useState(mockViewState);
   return { selectedMonth: mockMonth, setSelectedMonth: mockSetMonth, viewState,
@@ -46,7 +47,7 @@ const p = (id: string, date: string, amount: number, extra: Record<string, unkno
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockManager = true; mockErrorMonth = null; mockViewState = {}; mockMonth = '2026-10';
+  mockManager = true; mockStoreRole = 'owner'; mockErrorMonth = null; mockViewState = {}; mockMonth = '2026-10';
   mockByMonth = {}; mockTempCount = 0;
 });
 
@@ -201,4 +202,23 @@ it('임시 저장한 매입이 있으면 회색 안내로 알리고 이어서 �
 it('임시 저장이 없으면 안내를 보이지 않는다', async () => {
   await renderScreen();
   expect(screen.queryByText(/임시 저장한 매입이/)).toBeNull();
+});
+
+it('손익을 공유받은 파트타이머는 보기만 하고 추가·임시 저장 안내가 없다(권한 표 ③ 2026-12-03)', async () => {
+  mockManager = false; mockStoreRole = 'part_timer'; mockTempCount = 2;
+  await renderScreen();
+  expect(screen.getAllByText('매입은 사장·점장·직원이 적어요. 여기서는 보기만 해요.').length).toBeGreaterThan(0);
+  expect(screen.queryByText('날짜를 눌러 매입을 추가해요')).toBeNull();
+  expect(screen.queryByText('이어서 적기')).toBeNull();
+  fireEvent.press(screen.getByLabelText('10월 9일 기록 없음'));
+  expect(screen.queryByText('매입 추가하기')).toBeNull();
+  expect(router.push).not.toHaveBeenCalled();
+});
+
+it('손익을 공유받은 정규직은 날짜를 눌러 매입을 추가할 수 있다', async () => {
+  mockManager = false; mockStoreRole = 'employee';
+  await renderScreen();
+  fireEvent.press(screen.getByLabelText('10월 9일 기록 없음'));
+  fireEvent.press(screen.getByText('매입 추가하기'));
+  expect(router.push).toHaveBeenCalledWith({ pathname: '/purchases/new', params: { date: '2026-10-09' } });
 });

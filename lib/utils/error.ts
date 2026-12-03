@@ -24,6 +24,7 @@ const ACTION_MESSAGES: Readonly<Record<string, string>> = {
   MEMBER_OTHER_ACCOUNT: '다른 계정에 연결된 기록이에요. 직원 연결을 확인해주세요.',
   MEMBER_CHOICE_CHANGED: '선택한 직원 정보가 변경됐어요. 취소한 뒤 다시 확인해주세요.',
   FINANCE_ADMIN_REQUIRED: '관리자만 손익을 확인할 수 있어요.',
+  LEDGER_WRITE_DENIED: '매입·비용은 사장·점장·직원만 적고 고칠 수 있어요.',
   ACCOUNT_OWNS_STORES: '매장 소유권을 이전한 뒤 탈퇴해주세요.',
   OWNERSHIP_OWNER_REQUIRED: '매장 소유자만 이전할 수 있어요.',
   PAYROLL_OWNER_REQUIRED: '점장 본인 급여와 급여 조건은 사장님이 바꿔요.',

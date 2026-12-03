@@ -1,7 +1,7 @@
 /* design-system: DESIGN.md 「탭 구조·주요 화면 시안 확정 · 2026-11-30」 매입 S06 v2 — 달력 먼저, 날짜를 눌러 하루 시트에서 추가.
  * 상단 바 '매장 › 매입'(SectionShell), 본문 큰 제목·상단 바 +·하단 고정 추가 버튼 없음. 맨 위 작은 ‹ 11월 › + 글자 탭 '달력 | 목록'.
  * 이번 달 요약(세 달 세로 막대) → 달력(날짜별 합계) 또는 날짜별 묶음 목록 → 카테고리별. 목록에 휴지통 없음(삭제는 매입 상세에서).
- * 등록·삭제는 사장·점장·정규직(손익 공유 허용 매장, 서버 RLS 기준). 카테고리 관리는 관리 권한만. */
+ * 등록·삭제는 사장·점장·정규직(손익 공유 허용 매장, 서버 RLS 기준), 손익을 공유받은 파트타이머는 보기만(권한 표 ③ 2026-12-03). 카테고리 관리는 관리 권한만. */
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,6 +9,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useStorePermissions } from '../../lib/hooks/useStorePermissions';
 import { useTabPager } from '../../lib/contexts/TabPagerContext';
 import { canGoNextMonth, formatMonthLabel, kstDate, shiftMonth, type CalendarDay } from '../../lib/calendar/monthGrid';
 import { SectionShell } from '../../lib/components/section/SectionShell';
@@ -33,9 +34,14 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const NO_DATES: ReadonlySet<string> = new Set();
 // 등록 화면에서 돌아올 때 오래된 것만 다시 받는다(매입·비용·카테고리). 저장은 서비스 무효화가 바로 반영한다.
 const PURCHASE_SCREEN_DOMAINS = ['purchases', 'expenses', 'store-taxonomies'] as const;
+/** 손익을 공유받은 파트타이머: 보기만(권한 표 ③ 2026-12-03). */
+const READ_ONLY_NOTE = '매입은 사장·점장·직원이 적어요. 여기서는 보기만 해요.';
 
 export function PurchasesScreen({ active = true }: { active?: boolean }) {
   const { store, canManageStore } = useAuth();
+  const { canWriteLedger: canWrite, permissionsReady } = useStorePermissions();
+  // 권한을 확인하는 동안에는 '보기만' 안내를 띄우지 않는다(쓸 수 있는 사람에게 잠깐 보였다 사라지지 않게).
+  const showReadOnly = permissionsReady && !canWrite;
   const { selectedMonth, setSelectedMonth, viewState, setViewState } = useTabPager();
   const today = kstDate();
   const month = MONTH.test(selectedMonth) ? selectedMonth : today.slice(0, 7);
@@ -92,7 +98,8 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(shiftMonth(month, -1))} onNext={() => changeMonth(shiftMonth(month, 1))} tabs={TABS} activeTab={tab} onTab={setTab} />
         <LedgerSummaryCard title={ledger.title} state={summary} bars={{ items: ledger.bars, onSelect: changeMonth }} />
-        {tempDrafts.drafts.length > 0 && <LedgerNote text={`임시 저장한 매입이 ${tempDrafts.drafts.length}건 있어요`} actionLabel="이어서 적기"
+        {showReadOnly && <LedgerNote text={READ_ONLY_NOTE} />}
+        {canWrite && tempDrafts.drafts.length > 0 && <LedgerNote text={`임시 저장한 매입이 ${tempDrafts.drafts.length}건 있어요`} actionLabel="이어서 적기"
           onAction={() => { setOpenDate(null); router.push('/purchases/new'); }} />}
         {ledger.summary.kind === 'error' && ledger.summary.stale && <LedgerNote text="마지막으로 받은 매입이에요. 다시 불러와 확인해 주세요." actionLabel="다시 불러오기" onAction={retry} />}
         {ledger.supplierNotice && <LedgerNote text="고른 거래처의 매입이 이 달에 없어 거래처 거르기를 풀었어요." actionLabel="확인" onAction={ledger.dismissSupplierNotice} />}
@@ -102,9 +109,9 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
           ? <>
             <AmountCalendar month={month} today={today} amounts={ledger.amounts} dashed={NO_DATES} loading={ledger.loading}
               describe={describe} onSelect={setOpenDate} testID="purchase-calendar" />
-            {ledger.empty && !ledger.hasFilter && <LedgerNote text="날짜를 눌러 매입을 추가해요" />}
+            {ledger.empty && !ledger.hasFilter && canWrite && <LedgerNote text="날짜를 눌러 매입을 추가해요" />}
           </>
-          : <ListTab ledger={ledger} today={today} month={month} onSupplier={() => setSupplierSheet(true)} onClear={() => { ledger.setCategory(null); setSupplier(null); }} />)}
+          : <ListTab ledger={ledger} today={today} month={month} canWrite={canWrite} onSupplier={() => setSupplierSheet(true)} onClear={() => { ledger.setCategory(null); setSupplier(null); }} />)}
         {showBody && <PurchaseCategoryCard rows={ledger.categoryList} loading={ledger.loading}
           emptyNote={month === today.slice(0, 7) ? '이번 달 아직 없어요' : `${Number(month.slice(5, 7))}월엔 없었어요`}
           onSelect={next => { ledger.setCategory(next); setTab('list'); scrollRef.current?.scrollTo({ y: 0, animated: true }); }}
@@ -112,7 +119,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
         {category.error && <LedgerNote text="카테고리를 불러오지 못했어요." actionLabel="다시 불러오기" onAction={() => { void category.refetch(); }} />}
       </ScrollView>
       <LedgerDaySheet date={openDate} today={today} rows={sheet.rows} total={sheet.total} scheduledOnly={false} what="매입"
-        blockedReason={ledger.loading ? '매입을 불러오는 중이에요.' : null} onAdd={addOn} onClose={() => setOpenDate(null)} />
+        blockedReason={!canWrite ? READ_ONLY_NOTE : ledger.loading ? '매입을 불러오는 중이에요.' : null} onAdd={addOn} onClose={() => setOpenDate(null)} />
       <SupplierFilterSheet visible={supplierSheet} suppliers={ledger.suppliers} selected={ledger.filter.supplier}
         onSelect={next => { setSupplier(next); setSupplierSheet(false); }} onClose={() => setSupplierSheet(false)} />
       <CategoryManageModal visible={categoryModal} onClose={() => setCategoryModal(false)} title="매입 카테고리 관리" removeConfirmHint="이 분류의 기존 매입은 기타로 이동해요." categories={category.categories} loading={category.loading} add={category.add}
@@ -124,7 +131,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
 
 type Ledger = ReturnType<typeof usePurchaseLedger>;
 
-function ListTab({ ledger, today, month, onSupplier, onClear }: { ledger: Ledger; today: string; month: string; onSupplier: () => void; onClear: () => void }) {
+function ListTab({ ledger, today, month, canWrite, onSupplier, onClear }: { ledger: Ledger; today: string; month: string; canWrite: boolean; onSupplier: () => void; onClear: () => void }) {
   const supplierLabel = ledger.filter.supplier ?? '전체';
   return <>
     {ledger.suppliers.length > 1 && <Pressable onPress={onSupplier} accessibilityRole="button" accessibilityLabel={`거래처 거르기, 지금 ${supplierLabel}`} style={styles.supplier}>
@@ -136,7 +143,7 @@ function ListTab({ ledger, today, month, onSupplier, onClear }: { ledger: Ledger
         <Text style={styles.emptyTitle}>{ledger.hasFilter ? '고른 조건에 맞는 매입이 없어요' : `${Number(month.slice(5, 7))}월에 적은 매입이 아직 없어요`}</Text>
         {ledger.hasFilter
           ? <Pressable onPress={onClear} accessibilityRole="button" style={styles.emptyAction}><Text style={styles.emptyActionText}>전체 보기</Text></Pressable>
-          : <Text style={styles.emptyBody}>달력에서 날짜를 눌러 추가해요.</Text>}
+          : canWrite && <Text style={styles.emptyBody}>달력에서 날짜를 눌러 추가해요.</Text>}
       </View>
       : <LedgerGroupedList key={`${month}:${ledger.filter.category ?? ''}:${ledger.filter.supplier ?? ''}`} groups={ledger.groups} today={today} loading={ledger.loading} />}
   </>;

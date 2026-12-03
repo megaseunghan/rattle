@@ -11,9 +11,9 @@ it('바로가기는 사장·점장 6개, 손익을 보는 정규직 5개(인건�
   expect(visibleShortcuts({ ...regular, canReadFinancials: false })).toEqual(['stock', 'recipes']);
 });
 
-it('파트타이머 매출은 손익 공유를 따르고, 매입·비용·인건비는 공유돼도 열지 않는다(사용자 결정 2026-12-02)', () => {
+it('파트타이머는 손익을 공유받으면 매출·매입·비용을 보기만 하고 인건비는 열지 않는다(권한 표 ③ 2026-12-03)', () => {
   const partTimer = { ...regular, storeRole: 'part_timer' };
-  expect(visibleShortcuts(partTimer)).toEqual(['sales', 'stock', 'recipes']);
+  expect(visibleShortcuts(partTimer)).toEqual(['sales', 'purchases', 'expenses', 'stock', 'recipes']);
   expect(visibleShortcuts({ ...partTimer, canReadFinancials: false })).toEqual(['stock', 'recipes']);
 });
 
