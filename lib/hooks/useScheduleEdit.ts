@@ -25,8 +25,8 @@ export interface EditPerson {
   name: string;
   /** '점장' | '정규직' | '파트타이머' */
   roleLabel: string;
-  /** 점장 본인 — 직접 고치지 않고 변경 신청으로 보낸다 */
-  isSelfLocked: boolean;
+  /** 로그인한 본인 줄('나' 표시). 사장·점장 모두 본인 근무표도 직접 고친다(권한 표 2026-12-03). */
+  isSelf: boolean;
 }
 export type PendingRequest = ScheduleRequest & { employee_name: string };
 /** needsRefresh: 저장은 됐지만 근무표를 다시 받지 못함 — 다시 저장이 아니라 다시 불러오기를 안내한다. */
@@ -52,25 +52,22 @@ export function useScheduleEdit(active = true) {
   }, queryClient);
   const canWrite = useScopedWriteGuard([storeId]);
 
-  const isOwner = access.is_owner;
   const selfEmployeeId = access.employee_id;
   const people = useMemo<EditPerson[]>(() => employees.employees.filter(employee => employee.is_active).map(employee => ({
     employeeId: employee.id, name: employee.name,
     roleLabel: employee.id === access.manager_employee_id ? '점장' : employee.employment_type === 'part_time' ? '파트타이머' : '정규직',
-    isSelfLocked: !isOwner && !!selfEmployeeId && employee.id === selfEmployeeId,
-  })), [employees.employees, access.manager_employee_id, isOwner, selfEmployeeId]);
+    isSelf: !!selfEmployeeId && employee.id === selfEmployeeId,
+  })), [employees.employees, access.manager_employee_id, selfEmployeeId]);
   const ids = useMemo(() => people.map(person => person.employeeId), [people]);
-  const editableIds = useMemo(() => people.filter(person => !person.isSelfLocked).map(person => person.employeeId), [people]);
   const base = useMemo(() => toWeekMap(ids, schedules.data ?? []), [ids, schedules.data]);
 
-  // 점장 본인 신청은 사장님만 처리한다(서버 SCHEDULE_OWNER_REQUIRED) — 점장 화면에서 뺀다.
-  const pending = useMemo(() => (requests.data ?? EMPTY_REQUESTS)
-    .filter(row => isOwner || !selfEmployeeId || row.employee_id !== selfEmployeeId), [requests.data, isOwner, selfEmployeeId]);
+  // 점장 본인 신청도 점장이 처리한다(권한 표 2026-12-03, 서버 20261203160000).
+  const pending = requests.data ?? EMPTY_REQUESTS;
 
   // 고친 내용: 손댄 요일만 따로 둔다. 서버 근무표가 새로 와도 손대지 않은 요일은 새 값을 그대로 본다.
   const [overrides, setOverrides] = useState<OverrideMap>({});
   const draft = useMemo(() => applyOverrides(base, overrides), [base, overrides]);
-  const changes = useMemo(() => changedDays(base, draft, editableIds), [base, draft, editableIds]);
+  const changes = useMemo(() => changedDays(base, draft, ids), [base, draft, ids]);
   const invalid = useMemo(() => invalidCount(draft, changes), [draft, changes]);
   const [save, setSave] = useState<SaveState>({ kind: 'idle' });
   const [review, setReview] = useState<ReviewState>(null);

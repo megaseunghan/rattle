@@ -151,14 +151,22 @@ it('고치던 요일에 신청이 걸려 있으면 승인하면 신청한 시간
   expect(screen.getByText('승인하면 고치던 수요일 시간은 신청한 시간으로 바뀌어요')).toBeTruthy();
 });
 
-it('점장 화면: 본인 줄은 변경 신청으로 보내고 본인 신청은 목록에서 뺀다', async () => {
+it('점장 화면: 본인 줄도 직접 고쳐 저장하고 본인 신청도 목록에 보인다(권한 표 2026-12-03)', async () => {
   mockOwner = false;
   await mount();
-  expect(screen.getByText('이미 신청된 스케줄이 1건 있어요')).toBeTruthy();
+  expect(screen.getByText('이미 신청된 스케줄이 2건 있어요')).toBeTruthy();
   const own = screen.getByTestId('schedule-person-mgr');
-  expect(within(own).getByText('변경 신청으로 바꿔요')).toBeTruthy();
+  expect(within(own).getByText('나')).toBeTruthy();
+  expect(within(own).getByText('신청 있음')).toBeTruthy();
+  expect(within(own).queryByText('변경 신청으로 바꿔요')).toBeNull();
   fireEvent.press(own);
-  expect(mockPush).toHaveBeenCalledWith('/mypage/schedule');
+  expect(mockPush).not.toHaveBeenCalled();
+  fireEvent.press(screen.getByTestId('schedule-ask-edit'));
+  fireEvent.press(screen.getByTestId('schedule-edit-day-1'));
+  fireEvent.press(within(screen.getByTestId('schedule-edit-day-editor-1')).getByText('쉬는 날'));
+  fireEvent.press(screen.getByTestId('schedule-person-done'));
+  await act(async () => { fireEvent.press(screen.getByTestId('schedule-save')); });
+  expect(mockSave).toHaveBeenCalledWith('s', [{ employee_id: 'mgr', day_of_week: 1, is_working: false, start_time: null, end_time: null }]);
 });
 
 it('저장하지 않고 나가려 하면 고친 곳 수와 함께 확인한다', async () => {

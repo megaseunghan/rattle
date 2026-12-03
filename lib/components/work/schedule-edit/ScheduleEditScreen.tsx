@@ -1,7 +1,7 @@
 /**
  * 근무표 편집(SCHED A안, 확정 2026-11-30 · 의도 docs/intent/근무표-편집-화면.md).
  * 상단 ‹ 뒤로 + '근무표 편집'(하단 탭·≡ 메뉴 없음) → 요일별 인원 → 신청 안내 → 사람 목록 → 하단 고정 '저장하기'.
- * 사장은 모든 재직 직원, 점장은 본인 외 직원을 고친다. 점장 본인 줄은 '근무 요일 바꾸기 요청'으로 보낸다.
+ * 사장·점장 모두 본인 줄을 포함한 모든 재직 직원을 고친다(권한 표 2026-12-03).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -78,7 +78,6 @@ export function ScheduleEditScreen({ openRequests = false }: { openRequests?: bo
   });
 
   const openPerson = (person: EditPerson) => {
-    if (person.isSelfLocked) { router.push('/mypage/schedule'); return; }
     model.resetReview();
     setSheet({ kind: 'person', employeeId: person.employeeId, mode: requestByEmployee.has(person.employeeId) ? 'ask' : 'edit' });
   };

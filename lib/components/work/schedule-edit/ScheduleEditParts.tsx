@@ -51,24 +51,22 @@ export function PersonRow({ person, week, base, hasRequest, changedCount, disabl
 }) {
   const invalid = WEEK_ORDER.some(day => isInvalidShift(week[day]) && !sameShift(week[day], base[day]));
   return <Pressable accessibilityRole="button" disabled={disabled} onPress={onPress}
-    accessibilityHint={person.isSelfLocked ? '내 근무 요일 바꾸기 요청으로 가요' : `${person.name}님 근무표를 고쳐요`}
+    accessibilityHint={person.isSelf ? '내 근무표를 고쳐요' : `${person.name}님 근무표를 고쳐요`}
     style={({ pressed }) => [s.row, pressed && s.pressedRow]} testID={`schedule-person-${person.employeeId}`}>
     <View style={s.avatar}><Text style={s.avatarText}>{person.name.slice(0, 1)}</Text></View>
     <View style={s.flex}>
       <View style={s.nameLine}>
-        <Text style={[s.name, person.isSelfLocked && s.nameLocked]} numberOfLines={1}>{person.name}</Text>
-        {person.isSelfLocked ? <Text style={[s.chip, s.chipBlue]}>나</Text> : <Text style={s.chip}>{person.roleLabel}</Text>}
-        {hasRequest && !person.isSelfLocked && <Text style={[s.chip, s.chipBlue]}>신청 있음</Text>}
+        <Text style={s.name} numberOfLines={1}>{person.name}</Text>
+        {person.isSelf ? <Text style={[s.chip, s.chipBlue]}>나</Text> : <Text style={s.chip}>{person.roleLabel}</Text>}
+        {hasRequest && <Text style={[s.chip, s.chipBlue]}>신청 있음</Text>}
       </View>
       <View style={s.subLine}>
         <DayStrip week={week} base={base} />
-        {person.isSelfLocked ? <Text style={s.subText}>변경 신청으로 바꿔요</Text>
-          : invalid ? <Text style={s.badText}>시간 확인</Text>
+        {invalid ? <Text style={s.badText}>시간 확인</Text>
           : changedCount > 0 && <Text style={s.changedText}>{changedCount}곳 고침</Text>}
       </View>
     </View>
-    {person.isSelfLocked ? <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
-      : <View style={s.total}><NumericText style={s.totalValue}>{weekTotalText(week)}</NumericText><Text style={s.totalLabel}>한 주</Text></View>}
+    <View style={s.total}><NumericText style={s.totalValue}>{weekTotalText(week)}</NumericText><Text style={s.totalLabel}>한 주</Text></View>
   </Pressable>;
 }
 
@@ -159,14 +157,12 @@ const s = StyleSheet.create({
   avatarText: { fontFamily: Fonts.wantedBold, fontSize: Type.md, color: Colors.gray600 },
   nameLine: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   name: { flexShrink: 1, fontFamily: Fonts.wantedSemiBold, fontSize: 16, color: Colors.black },
-  nameLocked: { color: Colors.gray600 },
   chip: { fontFamily: Fonts.wantedSemiBold, fontSize: 12, color: Colors.gray600, backgroundColor: Colors.gray100, borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2, overflow: 'hidden' },
   chipBlue: { color: Colors.action, backgroundColor: Colors.bg },
   subLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 6, marginTop: 3 },
   strip: { fontFamily: Fonts.wantedSemiBold, fontSize: 12.5, letterSpacing: 1 },
   stripDay: { color: Colors.gray300 },
   stripOn: { color: Colors.gray700 },
-  subText: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500 },
   changedText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.sm, color: Colors.action },
   badText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.sm, color: Colors.danger },
   total: { minWidth: 56, alignItems: 'flex-end', flexShrink: 1 },
