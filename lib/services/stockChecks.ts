@@ -2,18 +2,26 @@
 import { supabase } from '../supabase';
 import { Ingredient } from '../../types';
 import { readAllRows } from './readAllRows';
-import { INGREDIENT_COLUMNS, toIngredient, type IngredientRow } from './ingredients';
+import { INGREDIENT_COLUMNS, STOCK_COLUMNS, isMissingPackColumn, stockAmountText, toIngredient, type IngredientRow, type StockIngredient } from './ingredients';
+import type { PackFields } from '../types/stockRecipe';
 import { invalidateStoreData } from '../query/client';
 import { notifyIfEnabled } from './notifications';
 import { UserFacingError } from '../utils/error';
 import type { CategoryCheck } from '../utils/stockCheck';
 
 /** 분류 카드로 묶으려면 품목이 모두 있어야 한다. 이름·ID 순으로 끝까지 읽는다. */
-export async function getAllIngredients(storeId: string): Promise<Ingredient[]> {
+export async function getAllIngredients(storeId: string): Promise<StockIngredient[]> {
   // 단가는 읽지 않는다(서버가 표 직접 읽기를 막음, 재고 화면은 단가를 쓰지 않음).
-  const rows = await readAllRows<IngredientRow>((from, to) => supabase.from('ingredients').select(INGREDIENT_COLUMNS)
-    .eq('store_id', storeId).order('name', { ascending: true }).order('id', { ascending: true }).range(from, to));
-  return rows.map(toIngredient);
+  // 칸 목록을 글로 넘기면 supabase 타입이 행 모양을 모르므로 행 타입을 밝힌다.
+  const read = (columns: string) => readAllRows<IngredientRow>((from, to) => supabase.from('ingredients').select(columns)
+    .eq('store_id', storeId).order('name', { ascending: true }).order('id', { ascending: true }).range(from, to) as unknown as PromiseLike<{ data: IngredientRow[] | null; error: unknown }>);
+  try {
+    return (await read(STOCK_COLUMNS)).map(toIngredient);
+  } catch (error) {
+    // 묶음 칸이 없는 서버(SQL 20261203150000 적용 전)는 묶음 없이 예전처럼 읽는다. 다른 오류는 그대로.
+    if (!isMissingPackColumn(error as { code?: string; message?: string })) throw error;
+    return (await read(INGREDIENT_COLUMNS)).map(toIngredient);
+  }
 }
 
 export async function getCategoryChecks(storeId: string): Promise<CategoryCheck[]> {
@@ -29,7 +37,7 @@ export interface CategoryCheckInput {
   /** 바뀐 품목만 */
   counts: { id: string; current_stock: number }[];
   /** 알림 글에 쓸 품목 이름·기준(바뀐 품목 포함) */
-  items: Pick<Ingredient, 'id' | 'name' | 'unit' | 'min_stock'>[];
+  items: (Pick<Ingredient, 'id' | 'name' | 'unit' | 'min_stock'> & PackFields)[];
 }
 
 function checkError(error: { message?: string; code?: string }): Error {
@@ -53,7 +61,7 @@ export async function confirmCategoryCheck(input: CategoryCheckInput): Promise<C
     if (!item || count.current_stock > item.min_stock) continue;
     notifyIfEnabled({
       storeId: input.storeId, settingKey: 'stock_low', category: 'stock', type: 'low_stock', title: '품절 임박',
-      message: `${item.name}이(가) ${count.current_stock}${item.unit} 남았어요`,
+      message: `${item.name}이(가) ${stockAmountText(count.current_stock, item)} 남았어요`,
       dedupeKey: `low_stock:${item.id}:${today}`,
     }).catch(() => {});
   }

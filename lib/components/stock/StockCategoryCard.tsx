@@ -1,11 +1,11 @@
-/* design-system: S07 v2 확정(2026-11-30) — 재고 분류 카드: 머리(분류·품목 수·마지막 확인), 품목 줄(적어요·다 떨어졌어요·수량), 4줄 + 더 보기, 맨 아래 '○○ 다 확인했어요'. 막대·정상 재고율 없음. */
+/* design-system: S07 v2 확정(2026-11-30) + 묶음 단위(2026-12-03 RQ-25·26: '18팩 · 18,500ml') — 재고 분류 카드: 머리(분류·품목 수·마지막 확인), 품목 줄(적어요·다 떨어졌어요·수량), 4줄 + 더 보기, 맨 아래 '○○ 다 확인했어요'. 막대·정상 재고율 없음. */
 import { memo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
 import {
-  CARD_PREVIEW_ROWS, checkLabel, formatStockAmount, isStaleCheck, stockAccessibilityLabel, stockStatus,
+  CARD_PREVIEW_ROWS, checkLabel, isStaleCheck, stockAccessibilityLabel, stockAmountParts, stockStatus,
   type CategoryCheck, type StockGroup, type StockItem,
 } from '../../utils/stockCheck';
 
@@ -28,11 +28,13 @@ export function StatusTag({ status }: { status: ReturnType<typeof stockStatus> }
 }
 
 const StockRow = memo(function StockRow({ item, last, hint, onPress }: { item: StockItem; last: boolean; hint: string; onPress: (item: StockItem) => void }) {
+  // 묶음이 있으면 '18팩 · 18,500ml'(뒤는 옅게). 2026-12-03 RQ-25·26.
+  const amount = stockAmountParts(item);
   return <Pressable onPress={() => onPress(item)} accessibilityRole="button" accessibilityLabel={stockAccessibilityLabel(item)}
     accessibilityHint={hint} style={({ pressed }) => [s.row, !last && s.rowLine, pressed && s.pressed]}>
     <Text style={s.rowName} numberOfLines={1}>{item.name}</Text>
     <StatusTag status={stockStatus(item)} />
-    <Text style={s.rowQty} numberOfLines={1}>{formatStockAmount(item)}</Text>
+    <Text style={s.rowQty} numberOfLines={1}>{amount.main}{amount.sub && <Text style={s.rowQtySub}>{` · ${amount.sub}`}</Text>}</Text>
   </Pressable>;
 });
 
@@ -80,6 +82,7 @@ const s = StyleSheet.create({
   rowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Colors.gray200 },
   rowName: { flex: 1, minWidth: 0, fontFamily: Fonts.wantedMedium, fontSize: 16, color: Colors.black },
   rowQty: { flexShrink: 0, fontFamily: Fonts.geistSemiBold, fontSize: 16, color: Colors.black, fontVariant: ['tabular-nums'] },
+  rowQtySub: { fontFamily: Fonts.geistMedium, fontSize: 14, color: Colors.gray500 },
   tag: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: Colors.gray100 },
   tagText: { fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.gray700 },
   tagOut: { backgroundColor: Colors.sentiment.negativeBg },

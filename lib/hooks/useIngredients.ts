@@ -11,7 +11,10 @@ import {
   deleteIngredient,
   bulkCreateIngredients,
   updateIngredientCategories,
+  type IngredientUpdate,
+  type StockIngredient,
 } from '../services/ingredients';
+import type { PackFields } from '../types/stockRecipe';
 import { Ingredient } from '../../types';
 
 const PAGE_SIZE = 20;
@@ -25,8 +28,8 @@ interface UseIngredientsResult {
   error: string | null;
   refetch: (force?: boolean) => Promise<void>;
   loadMore: () => Promise<void>;
-  create: (data: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'>) => Promise<Ingredient>;
-  update: (id: string, data: Partial<Pick<Ingredient, 'name' | 'category' | 'current_stock' | 'unit' | 'min_stock' | 'last_price'>>) => Promise<Ingredient & { cacheRefreshFailed?: boolean }>;
+  create: (data: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'> & PackFields) => Promise<StockIngredient>;
+  update: (id: string, data: IngredientUpdate) => Promise<StockIngredient & { cacheRefreshFailed?: boolean }>;
   remove: (id: string) => Promise<void>;
   bulkCreate: (items: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'>[]) => Promise<number>;
   bulkUpdateCategory: (ids: string[], category: string) => Promise<void>;
@@ -77,14 +80,14 @@ export function useIngredients(): UseIngredientsResult {
     if (storeId && query.hasNextPage && !query.isFetching) await query.fetchNextPage();
   };
 
-  async function create(ingredientData: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'>): Promise<Ingredient> {
+  async function create(ingredientData: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'> & PackFields): Promise<StockIngredient> {
     assertCanWrite();
     const result = await createIngredient(ingredientData);
     if (active.current === identity) setMutationError(null);
     return result;
   }
 
-  async function update(id: string, ingredientData: Partial<Pick<Ingredient, 'name' | 'category' | 'current_stock' | 'unit' | 'min_stock' | 'last_price'>>) {
+  async function update(id: string, ingredientData: IngredientUpdate) {
     assertCanWrite();
     const saved = await updateIngredient(id, ingredientData);
     if (active.current === identity) setMutationError(null);

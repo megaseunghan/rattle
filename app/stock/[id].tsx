@@ -18,8 +18,10 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { useIngredients } from '../../lib/hooks/useIngredients';
 import { useCategories } from '../../lib/hooks/useCategories';
-import { getIngredientById } from '../../lib/services/ingredients';
-import { Ingredient } from '../../types';
+import { getIngredientById, type StockIngredient } from '../../lib/services/ingredients';
+import { PackAmountHint, PackFieldsEditor } from '../../lib/components/stock/PackFieldsEditor';
+import { packDraftOf, packFromDraft, packPayload, type PackDraft } from '../../lib/utils/packDraft';
+import { packOf, type Pack } from '../../lib/utils/pack';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
@@ -39,7 +41,7 @@ export default function EditIngredientScreen() {
   const { update } = useIngredients();
   const { categories } = useCategories();
 
-  const [ingredient, setIngredient] = useState<Ingredient | null>(null);
+  const [ingredient, setIngredient] = useState<StockIngredient | null>(null);
   const [fetchLoading, setFetchLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
@@ -49,6 +51,7 @@ export default function EditIngredientScreen() {
   const [currentStock, setCurrentStock] = useState('0');
   const [minStock, setMinStock] = useState('0');
   const [lastPrice, setLastPrice] = useState('0');
+  const [packDraft, setPackDraft] = useState<PackDraft>(() => packDraftOf(null));
   const [reload, setReload] = useState(0);
   const [savedNeedsRefresh, setSavedNeedsRefresh] = useState(false);
   const savingLock = useRef(false);
@@ -73,6 +76,7 @@ export default function EditIngredientScreen() {
         setCurrentStock(String(item.current_stock));
         setMinStock(String(item.min_stock));
         setLastPrice(String(item.last_price ?? ''));
+        setPackDraft(packDraftOf(item));
       })
       .catch((e) => { if (!cancelled) setFetchError(getErrorMessage(e, '식자재를 불러오지 못했습니다.')); })
       .finally(() => { if (!cancelled) setFetchLoading(false); });
@@ -85,8 +89,12 @@ export default function EditIngredientScreen() {
       || category !== ingredient.category
       || unit !== ingredient.unit
       || minStock !== String(ingredient.min_stock)
+      || (canManageStock && packPayload(packDraft, ingredient) !== null)
       || (canSeePrice && lastPrice !== String(ingredient.last_price ?? ''))))
   );
+  // 남은 양·기준 아래 '= 18팩' 안내. 고칠 수 있으면 입력 중인 묶음, 아니면 저장된 묶음.
+  const draftPack = packFromDraft(packDraft);
+  const shownPack: Pack | null = canManageStock ? (draftPack === 'invalid' ? null : draftPack) : (ingredient ? packOf(ingredient) : null);
   const bypassLeaveGuard = useConfirmLeave(isDirty && !savedNeedsRefresh, { blockLeave: submitting, message: '지금 나가면 수정한 재고 정보가 저장되지 않아요.' });
 
   if (fetchLoading) return <SafeAreaView style={styles.container}>
@@ -118,10 +126,17 @@ export default function EditIngredientScreen() {
       Alert.alert('입력 오류', '단가는 0원 이상으로 입력해주세요.');
       return;
     }
+    const pack = canManageStock ? packPayload(packDraft, ingredient) : null;
+    if (pack === 'invalid') {
+      Alert.alert('입력 오류', `한 ${packDraft.label}에 든 양을 0보다 큰 숫자로 적어 주세요.`);
+      return;
+    }
     savingLock.current = true;
     setSubmitting(true);
     try {
       const saved = await update(id!, canManageStock ? {
+        // 묶음은 바뀐 때만 보낸다(packPayload).
+        ...pack,
         name: name.trim(),
         category: category.trim() || '기타',
         unit,
@@ -226,6 +241,7 @@ export default function EditIngredientScreen() {
                 placeholder="0"
                 placeholderTextColor={Colors.gray400}
               />
+              <PackAmountHint pack={shownPack} text={currentStock} kind="current" />
             </View>
             <View style={styles.halfField}>
               <Text style={styles.label}>품절 임박 기준</Text>
@@ -239,8 +255,12 @@ export default function EditIngredientScreen() {
                 placeholder="0"
                 placeholderTextColor={Colors.gray400}
               />
+              <PackAmountHint pack={shownPack} text={minStock} kind="min" />
             </View>
           </View>
+
+          {canManageStock && <PackFieldsEditor value={packDraft} onChange={setPackDraft} unit={unit}
+            disabled={submitting || savedNeedsRefresh} />}
 
           {canSeePrice && <>
             <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>

@@ -1,5 +1,7 @@
 /** S07 재고 화면(확정 v2, 2026-11-30)의 판정과 글: 적어요·다 떨어졌어요, 분류별 마지막 확인, 7일 안내. */
 import type { Ingredient } from '../../types';
+import type { PackFields } from '../types/stockRecipe';
+import { PACK_LABELS, packOf, packsToQuantity, parsePackCountInput, wholePacks } from './pack';
 
 /** 이 일수 이상 확인하지 않은 분류는 맨 위 회색 안내로 알린다(사용자 확정 '안내 · 7일'). */
 export const STALE_CHECK_DAYS = 7;
@@ -7,7 +9,7 @@ export const STALE_CHECK_DAYS = 7;
 export const CARD_PREVIEW_ROWS = 4;
 
 export type StockStatus = 'out' | 'low' | 'ok';
-export type StockItem = Pick<Ingredient, 'id' | 'name' | 'category' | 'current_stock' | 'min_stock' | 'unit'>;
+export type StockItem = Pick<Ingredient, 'id' | 'name' | 'category' | 'current_stock' | 'min_stock' | 'unit'> & PackFields;
 
 export interface CategoryCheck {
   category: string;
@@ -42,8 +44,32 @@ export function formatQuantity(value: number): string {
   return `${rounded < 0 ? '-' : ''}${grouped}${fraction ? `.${fraction}` : ''}`;
 }
 
-export function formatStockAmount(item: Pick<Ingredient, 'current_stock' | 'unit'>): string {
-  return `${formatQuantity(item.current_stock)}${item.unit}`;
+type AmountItem = Pick<Ingredient, 'current_stock' | 'unit'> & PackFields;
+
+/**
+ * 카드 품목 줄의 남은 양. 묶음이 있으면 앞은 온전한 묶음 수(뜯은 묶음 뺌), 뒤는 실제 양: { main: '18팩', sub: '18,500ml' }.
+ * 묶음이 없으면 { main: '9개', sub: null }.
+ */
+export function stockAmountParts(item: AmountItem): { main: string; sub: string | null } {
+  const plain = `${formatQuantity(item.current_stock)}${item.unit}`;
+  const pack = packOf(item);
+  if (!pack) return { main: plain, sub: null };
+  return { main: `${formatQuantity(wholePacks(item.current_stock, pack))}${pack.label}`, sub: plain };
+}
+
+export function formatStockAmount(item: AmountItem): string {
+  const { main, sub } = stockAmountParts(item);
+  return sub ? `${main} · ${sub}` : main;
+}
+
+/** 기준(최소) 재고 글: 묶음의 정수배면 '4팩', 아니면 품목 단위 '1,500ml'(소수 묶음은 보이지 않는다). */
+export function formatMinStock(item: Pick<Ingredient, 'min_stock' | 'unit'> & PackFields): string {
+  const pack = packOf(item);
+  if (pack) {
+    const count = item.min_stock / pack.size;
+    if (Math.abs(count - Math.round(count)) < 1e-9) return `${formatQuantity(Math.round(count))}${pack.label}`;
+  }
+  return `${formatQuantity(item.min_stock)}${item.unit}`;
 }
 
 /** 화면 읽기용: '아보카도, 9개, 기준 15개보다 적어요'. */
@@ -51,7 +77,7 @@ export function stockAccessibilityLabel(item: StockItem): string {
   const status = stockStatus(item);
   const base = `${item.name}, ${formatStockAmount(item)}`;
   if (status === 'out') return `${base}, 다 떨어졌어요`;
-  if (status === 'low') return `${base}, 기준 ${formatQuantity(item.min_stock)}${item.unit}보다 적어요`;
+  if (status === 'low') return `${base}, 기준 ${formatMinStock(item)}보다 적어요`;
   return base;
 }
 
@@ -133,6 +159,14 @@ export function josa(word: string, withFinal: string, withoutFinal: string): str
   return code % 28 > 0 ? withFinal : withoutFinal;
 }
 
+/** 확인 시트 안내: 이 분류에 쓰인 묶음 이름으로 '뜯은 팩·병은 빼고 남은 것만 세어 주세요.' 묶음이 없으면 null. */
+export function openedPackNotice(items: readonly PackFields[]): string | null {
+  const labels = PACK_LABELS.filter(label => items.some(item => packOf(item)?.label === label));
+  if (!labels.length) return null;
+  const last = labels[labels.length - 1];
+  return `뜯은 ${labels.join('·')}${josa(last, '은', '는')} 빼고 남은 것만 세어 주세요.`;
+}
+
 /** 맨 위 회색 안내 글. 없으면 null. */
 export function staleNotice(stale: readonly { category: string; days: number }[]): string | null {
   if (!stale.length) return null;
@@ -149,6 +183,20 @@ export function parseQuantityInput(text: string): number | null {
   return Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+/** 확인 시트 입력칸의 처음 글: 묶음이면 온전한 묶음 수, 아니면 품목 단위 양(쉼표 없이). */
+export function initialCountText(item: AmountItem): string {
+  const pack = packOf(item);
+  return pack ? String(wholePacks(item.current_stock, pack)) : formatQuantity(item.current_stock).replace(/,/g, '');
+}
+
+/** 확인 시트 입력칸 글 → 저장할 품목 단위 양. 묶음이면 정수 묶음 수만 받는다(뜯은 묶음은 이미 쓴 것으로 침). 잘못되면 null. */
+export function draftToQuantity(item: PackFields, text: string): number | null {
+  const pack = packOf(item);
+  if (!pack) return parseQuantityInput(text);
+  const count = parsePackCountInput(text);
+  return count === null ? null : packsToQuantity(count, pack);
+}
+
 /** 확인 시트: 원래 값과 달라진 품목만 보낸다(같은 값을 다시 쓰면 그 사이 다른 사람이 고친 수량을 덮는다). */
 export function changedCounts(items: readonly StockItem[], drafts: Readonly<Record<string, string>>): { counts: { id: string; current_stock: number }[]; invalid: string[] } {
   const counts: { id: string; current_stock: number }[] = [];
@@ -156,7 +204,7 @@ export function changedCounts(items: readonly StockItem[], drafts: Readonly<Reco
   for (const item of items) {
     const draft = drafts[item.id];
     if (draft === undefined) continue;
-    const value = parseQuantityInput(draft);
+    const value = draftToQuantity(item, draft);
     if (value === null) { invalid.push(item.id); continue; }
     if (value !== item.current_stock) counts.push({ id: item.id, current_stock: value });
   }

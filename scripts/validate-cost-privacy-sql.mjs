@@ -221,5 +221,31 @@ for (const name of later) {
 }
 checks++;
 
+// 8. 묶음 단위(20261203150000): 원가가 아닌 칸이라 파트타이머도 읽고, 고치기는 정규직 이상만(파트는 기존 트리거가 막음).
+await rejects(as(users.part, 'SELECT pack_size FROM public.ingredients'), /pack_size/, 'before pack migration: column missing');
+const PACK = '20261203150000_ingredient_pack_unit.sql';
+await db.exec(await migration(PACK));
+await db.exec(await migration(PACK)); // 재실행해도 같은 결과
+checks++;
+check((await rows(users.part, `SELECT ${INGREDIENT_COLS}, pack_size, pack_label FROM public.ingredients WHERE id = '${ing.milk}'`))
+  .map(r => [r.pack_size, r.pack_label]), [[null, null]], 'part-timer reads pack columns (empty by default)');
+check((await rows(users.regular, `UPDATE public.ingredients SET pack_size = 1000, pack_label = '팩' WHERE id = '${ing.milk}' RETURNING pack_size, pack_label`))
+  .map(r => [Number(r.pack_size), r.pack_label]), [[1000, '팩']], 'regular sets pack (returning pack columns)');
+check((await rows(users.part, `SELECT pack_size, pack_label FROM public.ingredients WHERE id = '${ing.milk}'`))
+  .map(r => [Number(r.pack_size), r.pack_label]), [[1000, '팩']], 'part-timer sees pack');
+await rejects(as(users.part, `UPDATE public.ingredients SET pack_size = 500 WHERE id = '${ing.milk}'`), /INVENTORY_QUANTITY_ONLY/, 'part-timer cannot change pack size');
+await rejects(as(users.part, `UPDATE public.ingredients SET pack_label = '병' WHERE id = '${ing.milk}'`), /INVENTORY_QUANTITY_ONLY/, 'part-timer cannot change pack label');
+check((await rows(users.part, `UPDATE public.ingredients SET current_stock = 18000 WHERE id = '${ing.milk}' RETURNING current_stock, pack_size`))
+  .map(r => [Number(r.current_stock), Number(r.pack_size)]), [[18000, 1000]], 'part-timer still saves quantity with pack set');
+await rejects(as(users.owner, `UPDATE public.ingredients SET pack_size = 1000, pack_label = NULL WHERE id = '${ing.bean}'`), /ingredients_pack_pair_check/, 'size without label rejected');
+await rejects(as(users.owner, `UPDATE public.ingredients SET pack_size = 0, pack_label = '팩' WHERE id = '${ing.bean}'`), /ingredients_pack_size_check/, 'zero size rejected');
+await rejects(as(users.owner, `UPDATE public.ingredients SET pack_size = 1000, pack_label = '상자' WHERE id = '${ing.bean}'`), /ingredients_pack_label_check/, 'unknown label rejected');
+check((await rows(users.owner, `UPDATE public.ingredients SET pack_size = NULL, pack_label = NULL WHERE id = '${ing.milk}' RETURNING pack_size`))
+  .map(r => r.pack_size), [null], 'owner clears pack');
+check((await rows(users.regular, `INSERT INTO public.ingredients(id, store_id, name, unit, pack_size, pack_label) VALUES ('${id(39)}', '${store}', '컵', '개', 50, '박스') RETURNING pack_label`))
+  .map(r => r.pack_label), ['박스'], 'regular adds item with pack');
+await rejects(as(users.regular, 'SELECT last_price FROM public.ingredients'), DENIED, 'pack migration keeps price hidden');
+check((await rows(users.outsider, `SELECT pack_size FROM public.ingredients WHERE store_id = '${store}'`)).length, 0, 'outsider still blocked by RLS (pack)');
+
 console.log(`cost privacy SQL: ${checks} checks passed`);
 await db.close();

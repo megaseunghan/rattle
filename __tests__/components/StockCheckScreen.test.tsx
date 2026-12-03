@@ -128,3 +128,42 @@ it('상단 바 + 는 넘긴 이름으로 읽히고 누르면 실행된다', () =
   fireEvent.press(screen.getByLabelText('품목 추가하기'));
   expect(onPress).toHaveBeenCalled();
 });
+
+describe('묶음 단위 (2026-12-03 RQ-25·26)', () => {
+  beforeEach(() => {
+    mockItems = [
+      { ...item('m', '우유', '식자재', 18500, 4000, 'ml'), pack_size: 1000, pack_label: '팩' },
+      { ...item('v', '바닐라 시럽', '식자재', 1500, 1500, 'ml'), pack_size: 750, pack_label: '병' },
+      item('a', '아보카도', '식자재', 9, 0),
+    ];
+  });
+
+  it("카드는 온전한 묶음 수와 실제 양을 함께 보인다('18팩 · 18,500ml')", () => {
+    render(<StockScreen />);
+    expect(screen.getByText(' · 18,500ml')).toBeTruthy();
+    expect(screen.getByLabelText('우유, 18팩 · 18,500ml')).toBeTruthy();
+    expect(screen.getByLabelText('바닐라 시럽, 2병 · 1,500ml, 기준 2병보다 적어요')).toBeTruthy();
+    expect(screen.getByLabelText('아보카도, 9개')).toBeTruthy();
+  });
+
+  it('확인 시트는 정수 묶음 수로 받고 품목 단위로 바꿔 보낸다', async () => {
+    render(<StockScreen />);
+    fireEvent.press(screen.getAllByLabelText('식자재 확인하기')[0]);
+    expect(screen.getByText('1팩 = 1,000ml')).toBeTruthy();
+    expect(screen.getByText('뜯은 팩·병은 빼고 남은 것만 세어 주세요.')).toBeTruthy();
+    const milkInput = screen.getByLabelText('우유 남은 양, 팩 수, 1팩은 1,000ml');
+    expect(milkInput.props.value).toBe('18');
+    fireEvent.changeText(milkInput, '17');
+    await fireEventAsync.press(screen.getAllByText('식자재 다 확인했어요').at(-1)!);
+    expect(mockConfirm).toHaveBeenCalledWith(expect.objectContaining({ counts: [{ id: 'm', current_stock: 17000 }] }));
+  });
+
+  it('묶음 수에 소수를 적으면 저장하지 않고 정수로 적게 한다', async () => {
+    render(<StockScreen />);
+    fireEvent.press(screen.getAllByLabelText('식자재 확인하기')[0]);
+    fireEvent.changeText(screen.getByLabelText('우유 남은 양, 팩 수, 1팩은 1,000ml'), '17.5');
+    await fireEventAsync.press(screen.getAllByText('식자재 다 확인했어요').at(-1)!);
+    expect(mockConfirm).not.toHaveBeenCalled();
+    expect(screen.getByText('묶음 수는 0 이상의 정수로 적어 주세요.')).toBeTruthy();
+  });
+});

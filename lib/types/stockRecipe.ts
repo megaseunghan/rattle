@@ -19,3 +19,15 @@ export function recipeDetailsOf(row: Partial<RecipeDetails>): RecipeDetails {
     steps: Array.isArray(row.steps) ? row.steps.filter(step => typeof step === 'string' && step.trim()) : [],
   };
 }
+
+/**
+ * S07 재고 묶음 단위 칸(20261203150000_ingredient_pack_unit.sql).
+ * types/index.ts의 Ingredient에 합칠 때까지 여기 둔다(AGENTS.md 「협업」: 소유자가 아닌 작업은 lib/types/에 교차 타입).
+ * SQL 적용 전 서버에서는 칸이 없어 undefined다.
+ */
+export interface PackFields {
+  /** 품목 단위 기준 한 묶음 양(단위 ml, 1팩 = 1000) */
+  pack_size?: number | null;
+  /** 팩·병·봉지·박스·캔·통 */
+  pack_label?: string | null;
+}
