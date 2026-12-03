@@ -25,6 +25,8 @@ import { useAuth } from '../../lib/contexts/AuthContext';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 
 import { STOCK_UNITS } from '../../lib/utils/unit';
+import { PackAmountHint, PackFieldsEditor } from '../../lib/components/stock/PackFieldsEditor';
+import { packDraftOf, packFromDraft, packPayload, type PackDraft } from '../../lib/utils/packDraft';
 import { parsePriceOrNull } from '../../lib/utils/price';
 
 export default function NewIngredientScreen() {
@@ -53,10 +55,13 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
   const [minStock, setMinStock] = useState('0');
   // 단가는 빈칸(모름)에서 시작한다. 0원과 구분한다.
   const [lastPrice, setLastPrice] = useState('');
+  const [packDraft, setPackDraft] = useState<PackDraft>(() => packDraftOf(null));
   const [submitting, setSubmitting] = useState(false);
 
+  const draftPack = packFromDraft(packDraft);
+  const shownPack = draftPack === 'invalid' ? null : draftPack;
   const isDirty = name.trim().length > 0 || category !== initialCategory
-    || currentStock !== '0' || minStock !== '0' || lastPrice !== '';
+    || currentStock !== '0' || minStock !== '0' || lastPrice !== '' || packDraft.enabled;
   const bypassLeaveGuard = useConfirmLeave(isDirty, { message: '지금 나가면 입력한 재고 정보가 저장되지 않아요.' });
 
   async function handleSubmit() {
@@ -65,6 +70,12 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
       return;
     }
     if (!store) return;
+    // 묶음은 켰을 때만 보낸다(SQL 20261203150000 적용 전 서버에 없는 칸을 보내지 않게).
+    const pack = packPayload(packDraft, null);
+    if (pack === 'invalid') {
+      Alert.alert('입력 오류', `한 ${packDraft.label}에 든 양을 0보다 큰 숫자로 적어 주세요.`);
+      return;
+    }
 
     setSubmitting(true);
     try {
@@ -78,6 +89,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
         // 단가를 볼 수 없는 역할이 추가한 품목은 단가 '모름'으로 둔다.
         // 빈칸·숫자가 아닌 값은 '모름'(null), 0원과 구분한다.
         last_price: canSeePrice ? parsePriceOrNull(lastPrice) : null,
+        ...pack,
       });
       bypassLeaveGuard();
       router.back();
@@ -161,6 +173,7 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
                 placeholder="0"
                 placeholderTextColor={Colors.gray400}
               />
+              <PackAmountHint pack={shownPack} text={currentStock} kind="current" />
             </View>
             <View style={styles.halfField}>
               <Text style={styles.label}>품절 임박 기준</Text>
@@ -172,8 +185,11 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
                 placeholder="0"
                 placeholderTextColor={Colors.gray400}
               />
+              <PackAmountHint pack={shownPack} text={minStock} kind="min" />
             </View>
           </View>
+
+          <PackFieldsEditor value={packDraft} onChange={setPackDraft} unit={unit} disabled={submitting} />
 
           {canSeePrice && <>
             <Text style={styles.label}>가격 (1{unit || '개'}당, 원)</Text>

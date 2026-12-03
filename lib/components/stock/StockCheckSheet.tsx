@@ -1,4 +1,4 @@
-/* design-system: S07 v2 확정(2026-11-30) — 분류 확인 시트: '마지막 확인 12일 전 · 이도윤', 품목마다 수량 입력(고치면 연파랑),
+/* design-system: S07 v2 확정(2026-11-30) + 묶음 단위(2026-12-03 RQ-25·26: 묶음 품목은 정수 묶음 수로 입력, '1팩 = 1,000ml') — 분류 확인 시트: '마지막 확인 12일 전 · 이도윤', 품목마다 수량 입력(고치면 연파랑),
  * '품목 추가하기'(정규직 이상)·'분류 고치기'(사장·점장), 아래 고정 '○○ 다 확인했어요'. */
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -7,8 +7,9 @@ import { Fonts } from '../../../constants/fonts';
 import { TitledSheet } from '../ui/TitledSheet';
 import { getErrorMessage } from '../../utils/error';
 import {
-  changedCounts, formatQuantity, lastCheckLine, parseQuantityInput, stockStatus, type CategoryCheck, type StockItem,
+  changedCounts, draftToQuantity, formatMinStock, formatQuantity, initialCountText, lastCheckLine, openedPackNotice, stockStatus, type CategoryCheck, type StockItem,
 } from '../../utils/stockCheck';
+import { packOf } from '../../utils/pack';
 
 export interface StockCheckSheetProps {
   category: string | null;
@@ -32,8 +33,14 @@ export interface StockCheckSheetProps {
 function itemHint(item: StockItem): string | null {
   const status = stockStatus(item);
   if (status === 'out') return '다 떨어졌어요';
-  if (status === 'low') return `기준 ${formatQuantity(item.min_stock)}${item.unit}보다 적어요`;
+  if (status === 'low') return `기준 ${formatMinStock(item)}보다 적어요`;
   return null;
+}
+
+/** 묶음 품목은 '1팩 = 1,000ml'로 입력 단위를 알려 준다(2026-12-03 RQ-25: 뜯은 묶음은 빼고 정수로). */
+function packHint(item: StockItem): string | null {
+  const pack = packOf(item);
+  return pack ? `1${pack.label} = ${formatQuantity(pack.size)}${item.unit}` : null;
 }
 
 export function StockCheckSheet(props: StockCheckSheetProps) {
@@ -49,7 +56,7 @@ export function StockCheckSheet(props: StockCheckSheetProps) {
     openedFor.current = category;
   }, [category]);
 
-  const isEdited = (item: StockItem) => drafts[item.id] !== undefined && parseQuantityInput(drafts[item.id]) !== item.current_stock;
+  const isEdited = (item: StockItem) => drafts[item.id] !== undefined && draftToQuantity(item, drafts[item.id]) !== item.current_stock;
   const dirty = items.some(isEdited);
 
   function reset() { setDrafts({}); setInvalid([]); setError(null); }
@@ -65,7 +72,11 @@ export function StockCheckSheet(props: StockCheckSheetProps) {
     if (!category || saving) return;
     const result = changedCounts(items, drafts);
     setInvalid(result.invalid);
-    if (result.invalid.length) { setError('수량을 0 이상의 숫자로 적어 주세요.'); return; }
+    if (result.invalid.length) {
+      const packInvalid = items.some(item => result.invalid.includes(item.id) && packOf(item));
+      setError(packInvalid ? '묶음 수는 0 이상의 정수로 적어 주세요.' : '수량을 0 이상의 숫자로 적어 주세요.');
+      return;
+    }
     setSaving(true); setError(null);
     try {
       await onConfirm(category, result.counts);
@@ -101,15 +112,18 @@ export function StockCheckSheet(props: StockCheckSheetProps) {
     </Pressable>
   </View> : null;
 
+  const openedNotice = openedPackNotice(items);
   return <TitledSheet visible={!!category} title={category ?? ''} onClose={close} onDismiss={onDismiss} footer={footer}>
     <Text style={s.lead}>{checksFailed && !check ? '확인 기록을 못 불러왔어요' : lastCheckLine(check, now)}</Text>
     <Text style={s.lead}>남은 양이 다르면 고치고, 다 봤으면 아래 버튼을 눌러 주세요.</Text>
+    {openedNotice && <Text style={s.lead}>{openedNotice}</Text>}
     <View style={s.list}>
       {items.map((item, index) => {
         const draft = drafts[item.id];
-        const value = draft ?? formatQuantity(item.current_stock).replace(/,/g, '');
+        const value = draft ?? initialCountText(item);
         const edited = isEdited(item);
-        const hint = itemHint(item);
+        const pack = packOf(item);
+        const hint = itemHint(item) ?? packHint(item);
         const bad = invalid.includes(item.id);
         return <View key={item.id} style={[s.row, index < items.length - 1 && s.rowLine]}>
           <Pressable onPress={() => leaveFor(() => onOpenItem(item))} disabled={saving} accessibilityRole="button"
@@ -119,9 +133,9 @@ export function StockCheckSheet(props: StockCheckSheetProps) {
           </Pressable>
           <View style={[s.input, edited && s.inputEdited, bad && s.inputBad]}>
             <TextInput value={value} onChangeText={text => { setDrafts(prev => ({ ...prev, [item.id]: text })); setInvalid(list => list.filter(id => id !== item.id)); }}
-              keyboardType="decimal-pad" inputMode="decimal" selectTextOnFocus maxLength={12} editable={!saving}
-              accessibilityLabel={`${item.name} 남은 양, ${item.unit}`} style={s.inputText} />
-            <Text style={s.unit}>{item.unit}</Text>
+              keyboardType={pack ? 'number-pad' : 'decimal-pad'} inputMode={pack ? 'numeric' : 'decimal'} selectTextOnFocus maxLength={pack ? 6 : 12} editable={!saving}
+              accessibilityLabel={`${item.name} 남은 양, ${pack ? `${pack.label} 수, 1${pack.label}은 ${formatQuantity(pack.size)}${item.unit}` : item.unit}`} style={s.inputText} />
+            <Text style={s.unit}>{pack ? pack.label : item.unit}</Text>
           </View>
         </View>;
       })}

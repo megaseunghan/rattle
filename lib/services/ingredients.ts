@@ -1,7 +1,10 @@
 import { invalidateCachedStore } from './cacheInvalidation';
+import { UserFacingError } from '../utils/error';
 import { supabase } from '../supabase';
 import { Ingredient } from '../../types';
 import { notifyIfEnabled } from './notifications';
+import type { PackFields } from '../types/stockRecipe';
+import { packOf, wholePacks } from '../utils/pack';
 
 /**
  * 재료 표에서 읽는 칸. 단가(last_price)는 서버가 표에서 직접 읽기를 막으므로(20261202190000)
@@ -9,10 +12,47 @@ import { notifyIfEnabled } from './notifications';
  */
 export const INGREDIENT_COLUMNS = 'id,store_id,name,category,current_stock,unit,min_stock,updated_at,created_at,unit_volume,unit_volume_unit,category_id';
 
-export type IngredientRow = Omit<Ingredient, 'last_price'> & { last_price?: number | null };
-/** 표에서 읽은 줄은 단가가 없으므로 '모름'(null)으로 둔다. */
-export function toIngredient(row: IngredientRow): Ingredient {
-  return { ...row, last_price: row.last_price ?? null };
+/** 재고 화면·품목 정보가 읽는 칸: 위 칸 + 묶음 단위(20261203150000). 레시피 쪽은 묶음을 쓰지 않아 INGREDIENT_COLUMNS 그대로다. */
+export const STOCK_COLUMNS = `${INGREDIENT_COLUMNS},pack_size,pack_label`;
+
+/** 재고 품목(묶음 단위 칸 포함). SQL 적용 전 서버에서는 묶음 칸이 없다. */
+export type StockIngredient = Ingredient & PackFields;
+
+export type IngredientRow = Omit<Ingredient, 'last_price'> & PackFields & { last_price?: number | null };
+/** 표에서 읽은 줄은 단가가 없으므로 '모름'(null)으로 둔다. 묶음 크기는 numeric이라 글로 올 수 있어 수로 맞춘다. */
+export function toIngredient(row: IngredientRow): StockIngredient {
+  const base = { ...row, last_price: row.last_price ?? null };
+  return row.pack_size == null ? base : { ...base, pack_size: Number(row.pack_size) };
+}
+
+/** 묶음 칸이 아직 없는 서버(SQL 20261203150000 적용 전)만 true. 다른 오류는 그대로 던진다. */
+export function isMissingPackColumn(error: { code?: string; message?: string } | null | undefined): boolean {
+  return error?.code === '42703' && /pack_(size|label)/.test(error.message ?? '');
+}
+
+/**
+ * 묶음 칸을 보냈는데 서버에 칸이 없을 때(SQL 20261203150000 적용 전, PostgREST PGRST204). 저장되지 않았으므로
+ * 원문 대신 다음 행동을 알린다. 그 밖의 오류는 원문 그대로 둔다.
+ */
+export function packWriteError(error: { code?: string; message?: string }): Error {
+  return error.code === 'PGRST204' && /pack_(size|label)/.test(error.message ?? '')
+    ? new UserFacingError('묶음 설정은 아직 저장할 수 없어요. 묶음을 끄고 저장해 주세요.')
+    : new Error(error.message);
+}
+
+/**
+ * 묶음 칸까지 읽고, 칸이 없는 서버면 예전 칸으로 한 번 더(묶음 없이 보인다). 쓰기 요청도 칸 오류면 문장 전체가
+ * 실행되지 않으므로 다시 보내도 두 번 쓰이지 않는다. SQL 적용 후 지운다.
+ */
+export async function withPackColumns<T>(run: (columns: string) => PromiseLike<T & { error: { code?: string; message?: string } | null }>): Promise<T & { error: { code?: string; message?: string } | null }> {
+  const first = await run(STOCK_COLUMNS);
+  return isMissingPackColumn(first.error) ? run(INGREDIENT_COLUMNS) : first;
+}
+
+/** 알림 글 등에 쓰는 남은 양: 묶음이 있으면 '3팩(3,000ml)', 없으면 '3000ml'. */
+export function stockAmountText(quantity: number, item: Pick<Ingredient, 'unit'> & PackFields): string {
+  const pack = packOf(item);
+  return pack ? `${wholePacks(quantity, pack)}${pack.label}(${quantity}${item.unit})` : `${quantity}${item.unit}`;
 }
 
 /** 사장·점장·정규직만 단가를 받는다. 파트타이머는 서버가 빈 결과를 준다. ids를 주면 그 재료만. */
@@ -65,46 +105,49 @@ export async function getIngredients(
 }
 
 /** withPrice: 파트타이머가 아닌 화면에서만 true(단가를 함께 받는다). */
-export async function getIngredientById(id: string, options: { withPrice?: boolean } = {}): Promise<Ingredient> {
-  const { data, error } = await supabase
+export async function getIngredientById(id: string, options: { withPrice?: boolean } = {}): Promise<StockIngredient> {
+  const { data, error } = await withPackColumns(columns => supabase
     .from('ingredients')
-    .select(INGREDIENT_COLUMNS)
+    .select(columns)
     .eq('id', id)
-    .single();
+    .single());
 
   if (error) throw new Error(error.message);
-  const ingredient = toIngredient(data as IngredientRow);
+  const ingredient = toIngredient(data as unknown as IngredientRow);
   if (!options.withPrice) return ingredient;
   return applyIngredientPrices(ingredient, await getIngredientPrices(ingredient.store_id, [ingredient.id]));
 }
 
 export async function createIngredient(
-  data: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'>
-): Promise<Ingredient> {
-  const { data: result, error } = await supabase
+  data: Omit<Ingredient, 'id' | 'updated_at' | 'created_at'> & PackFields
+): Promise<StockIngredient> {
+  const { data: result, error } = await withPackColumns(columns => supabase
     .from('ingredients')
     .insert(data)
-    .select(INGREDIENT_COLUMNS)
-    .single();
+    .select(columns)
+    .single());
 
-  if (error) throw new Error(error.message);
+  if (error) throw packWriteError(error);
   await invalidateCachedStore(data.store_id, ['ingredients', 'home-alerts']);
-  return toIngredient(result as IngredientRow);
+  return toIngredient(result as unknown as IngredientRow);
 }
+
+export type IngredientUpdate = Partial<Pick<Ingredient, 'name' | 'category' | 'current_stock' | 'unit' | 'min_stock' | 'last_price' | 'unit_volume' | 'unit_volume_unit'> & PackFields>;
 
 export async function updateIngredient(
   id: string,
-  data: Partial<Pick<Ingredient, 'name' | 'category' | 'current_stock' | 'unit' | 'min_stock' | 'last_price' | 'unit_volume' | 'unit_volume_unit'>>
-): Promise<Ingredient & { cacheRefreshFailed?: boolean }> {
-  const { data: result, error } = await supabase
+  data: IngredientUpdate
+): Promise<StockIngredient & { cacheRefreshFailed?: boolean }> {
+  const payload = { ...data, updated_at: new Date().toISOString() };
+  const { data: result, error } = await withPackColumns(columns => supabase
     .from('ingredients')
-    .update({ ...data, updated_at: new Date().toISOString() })
+    .update(payload)
     .eq('id', id)
-    .select(INGREDIENT_COLUMNS)
-    .single();
+    .select(columns)
+    .single());
 
-  if (error) throw new Error(error.message);
-  const ingredient = toIngredient(result as IngredientRow);
+  if (error) throw packWriteError(error);
+  const ingredient = toIngredient(result as unknown as IngredientRow);
 
   if (data.current_stock !== undefined && ingredient.current_stock <= ingredient.min_stock) {
     notifyIfEnabled({
@@ -113,7 +156,7 @@ export async function updateIngredient(
       category: 'stock',
       type: 'low_stock',
       title: '품절 임박',
-      message: `${ingredient.name}이(가) ${ingredient.current_stock}${ingredient.unit} 남았어요`,
+      message: `${ingredient.name}이(가) ${stockAmountText(ingredient.current_stock, ingredient)} 남았어요`,
       dedupeKey: `low_stock:${ingredient.id}:${new Date().toISOString().slice(0, 10)}`,
     }).catch(() => {});
   }

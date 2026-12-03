@@ -6,7 +6,7 @@ import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { entityKey } from '../../lib/utils/listKeys';
 import { SheetModal } from '../../lib/components/ui/SheetModal';
 import { getErrorMessage } from '../../lib/utils/error';
-import { useState, useMemo, useEffect, useCallback, memo } from 'react';
+import { useState, useMemo, useEffect, useCallback, memo, useRef } from 'react';
 import {
   View,
   Text,
@@ -88,6 +88,11 @@ export default function NewRecipeScreen() {
 }
 
 function NewRecipeScreenForm() {
+  // 만드는 법 마지막 칸(엔터로 새로 생긴 칸 포함)이 키보드에 가리지 않게 맨 아래로 스크롤한다. 만드는 법이 화면 맨 끝이다.
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollToLastStep = useCallback((_index: number, isLast: boolean) => {
+    if (isLast) setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
+  }, []);
   const { id } = useLocalSearchParams<{ id?: string }>();
   const isEdit = !!id;
 
@@ -410,7 +415,7 @@ function NewRecipeScreenForm() {
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1 }}>
-        <ScrollView contentContainerStyle={styles.content}>
+        <ScrollView ref={scrollRef} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
           <Text style={styles.label}>레시피명</Text>
           <TextInput
             style={styles.input}
@@ -552,7 +557,7 @@ function NewRecipeScreenForm() {
 
           <RecipeDetailsFields value={details} onChange={setDetails} disabled={submitting}
             savedPhotoPath={savedDetails.photoPath} savedPhotoUrl={savedDetails.photoPath ? savedPhoto.urls[savedDetails.photoPath] : undefined}
-            savedPhotoFailed={savedPhoto.failed || savedPhoto.settled} />
+            savedPhotoFailed={savedPhoto.failed || savedPhoto.settled} onStepFocus={scrollToLastStep} />
         </ScrollView>
       </KeyboardAvoidingView>
 
