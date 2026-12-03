@@ -61,40 +61,44 @@ jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible,
 beforeEach(() => { jest.clearAllMocks(); mockIngHasMore = false; mockIngError = null; mockIngFetching = false; mockPriceHook.mockImplementation((enabled: boolean) => ({ prices: enabled ? new Map([['i', mockPrice]]) : new Map(), failed: false, ready: enabled })); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockStockItems = []; mockHasMore = false; mockLoadMoreFailed = false; mockLoadMore.mockResolvedValue(true); mockUpdate.mockResolvedValue(undefined); mockRemove.mockResolvedValue(true); });
 it('PT 재고 상세는 수량만 편집하고 저장 payload도 한 필드뿐이다', async () => {
   await renderAsync(<StockDetail />);
-  expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
-  for (const label of ['식자재명', '품절 임박 기준']) expect(screen.getByLabelText(label).props.editable).toBe(false);
+  // S40 파트타이머: '남은 양 고치기' 카드 하나. 이름·분류·단위·기준은 글자로만 보인다.
+  expect(screen.getByText('남은 양 고치기')).toBeTruthy();
+  expect(screen.getByText('유제품 · mL')).toBeTruthy();
+  expect(screen.getByText('적어요 기준 2mL')).toBeTruthy();
+  expect(screen.getByText('이름·단위·기준은 사장·점장·직원이 고쳐요.')).toBeTruthy();
+  for (const label of ['품목 이름', '적어요 기준']) expect(screen.queryByLabelText(label)).toBeNull();
   // 파트타이머는 단가를 받지도 보지도 않는다
-  expect(screen.queryByLabelText('식자재 단가')).toBeNull();
+  expect(screen.queryByLabelText('단가')).toBeNull();
   expect(require('../../lib/services/ingredients').getIngredientById).toHaveBeenCalledWith('i', { withPrice: false });
-  expect(screen.getByRole('radio', { name: 'kg' })).toBeDisabled();
-  fireEvent.changeText(screen.getByLabelText('현재 재고 수량'), '25');
-  await fireEventAsync.press(screen.getByText('저장'));
+  expect(screen.queryByRole('radio', { name: 'kg' })).toBeNull();
+  fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '25');
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(mockUpdate).toHaveBeenCalledWith('i', { current_stock: 25 });
   expect(mockUpdate).toHaveBeenCalledTimes(1);
 });
 it('확인된 관리자는 기존 재고 전체 필드 저장을 유지한다', async () => {
   mockManage = true; mockAdmin = true;
   await renderAsync(<StockDetail />);
-  expect(screen.getByLabelText('식자재명')).toBeTruthy();
-  fireEvent.changeText(screen.getByLabelText('식자재명'), '새 우유');
-  await fireEventAsync.press(screen.getByText('저장'));
+  expect(screen.getByLabelText('품목 이름')).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('품목 이름'), '새 우유');
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ name: '새 우유', category: '유제품', unit: 'mL', min_stock: 2 }));
 });
 it.each([['정규직', false], ['사장·점장', true]] as const)('%s 재고 상세는 단가를 받아 보이고 고친 단가를 저장한다(권한 표 2026-12-03)', async (_label, admin) => {
   mockManage = true; mockAdmin = admin;
   await renderAsync(<StockDetail />);
   expect(require('../../lib/services/ingredients').getIngredientById).toHaveBeenCalledWith('i', { withPrice: true });
-  expect(screen.getByLabelText('식자재 단가').props.value).toBe('3');
-  fireEvent.changeText(screen.getByLabelText('식자재 단가'), '4');
-  await fireEventAsync.press(screen.getByText('저장'));
+  expect(screen.getByLabelText('단가').props.value).toBe('3');
+  fireEvent.changeText(screen.getByLabelText('단가'), '4');
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(mockUpdate.mock.calls[0][1]).toMatchObject({ last_price: 4 });
 });
 it('미확인 단가는 빈칸으로 읽고 이름만 수정하면 단가를 보내지 않는다', async () => {
   mockManage = true; mockAdmin = true; mockPrice = null;
   await renderAsync(<StockDetail />);
-  expect(screen.getByLabelText('식자재 단가').props.value).toBe('');
-  fireEvent.changeText(screen.getByLabelText('식자재명'), '새 우유');
-  await fireEventAsync.press(screen.getByText('저장'));
+  expect(screen.getByLabelText('단가').props.value).toBe('');
+  fireEvent.changeText(screen.getByLabelText('품목 이름'), '새 우유');
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(mockUpdate).toHaveBeenCalledTimes(1);
   expect(mockUpdate.mock.calls[0][1]).not.toHaveProperty('last_price');
 });
@@ -102,7 +106,7 @@ it('타매장 품목은 편집 폼과 저장을 열지 않는다', async () => {
   mockItemStore = 'other';
   await renderAsync(<StockDetail />);
   expect(screen.getByText('현재 매장의 식자재가 아니에요.')).toBeTruthy();
-  expect(screen.queryByText('저장')).toBeNull();
+  expect(screen.queryByText('저장하기')).toBeNull();
   expect(mockUpdate).not.toHaveBeenCalled();
 });
 it('PT의 직접 재고 신규 경로를 차단한다', () => {
@@ -114,10 +118,10 @@ it('PT의 직접 재고 신규 경로를 차단한다', () => {
 it.each([false, true])('재고 추가: 정규직과 사장·점장(관리자 %s)은 단가를 적어 보낸다', async admin => {
   mockManage = true; mockAdmin = admin;
   render(<StockNew />);
-  expect(screen.getByText(/가격 \(1/)).toBeTruthy();
+  expect(screen.getByText('원 / 1kg')).toBeTruthy();
   fireEvent.changeText(screen.getByPlaceholderText('예) 원두, 우유, 설탕'), '가상 품목');
-  fireEvent.changeText(screen.getByPlaceholderText('미확인'), '5');
-  await fireEventAsync.press(screen.getByText('등록'));
+  fireEvent.changeText(screen.getByLabelText('단가'), '5');
+  await fireEventAsync.press(screen.getByText('품목 추가하기'));
   expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ name: '가상 품목', last_price: 5 }));
 });
 it.each([undefined, 'r'])('PT 직접 레시피 신규/수정 경로를 차단한다: %s', id => {
@@ -189,9 +193,9 @@ it('삭제 확인창을 연 뒤 PT 권한으로 바뀌면 이전 확인 콜백�
 it('PT 미확인 상태에서는 재고 수량 저장도 막는다', async () => {
   mockReady = false;
   await renderAsync(<StockDetail />);
-  expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
-  expect(screen.getByLabelText('현재 재고 수량').props.editable).toBe(false);
-  await fireEventAsync.press(screen.getByText('저장'));
+  expect(screen.getByLabelText('지금 남은 양')).toBeTruthy();
+  expect(screen.getByLabelText('지금 남은 양').props.editable).toBe(false);
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(mockUpdate).not.toHaveBeenCalled();
 });
 it('재고 상세는 첫 조회 실패를 읽기 재시도만으로 복구한다', async () => {
@@ -200,20 +204,20 @@ it('재고 상세는 첫 조회 실패를 읽기 재시도만으로 복구한다
   await renderAsync(<StockDetail />);
   expect(screen.getByText('다시 시도')).toBeTruthy();
   await fireEventAsync.press(screen.getByText('다시 시도'));
-  expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
+  expect(screen.getByLabelText('지금 남은 양')).toBeTruthy();
   expect(mockUpdate).not.toHaveBeenCalled();
 });
 it('재고 저장 뒤 캐시 갱신 실패는 재저장을 막고 읽기로 복구한다', async () => {
  mockUpdate.mockResolvedValueOnce({...mockIngredient(),cacheRefreshFailed:true});
   await renderAsync(<StockDetail />);
-  expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
-  fireEvent.changeText(screen.getByLabelText('현재 재고 수량'),'25');
-  await fireEventAsync.press(screen.getByText('저장'));
-  expect(screen.getByText('저장된 재고 다시 불러오기')).toBeTruthy();
-  await fireEventAsync.press(screen.getByText('저장'));
+  expect(screen.getByLabelText('지금 남은 양')).toBeTruthy();
+  fireEvent.changeText(screen.getByLabelText('지금 남은 양'),'25');
+  await fireEventAsync.press(screen.getByText('저장하기'));
+  expect(screen.getByText('다시 불러오기')).toBeTruthy();
+  await fireEventAsync.press(screen.getByText('저장하기'));
   expect(mockUpdate).toHaveBeenCalledTimes(1);
-  await fireEventAsync.press(screen.getByText('저장된 재고 다시 불러오기'));
-  expect(screen.queryByText('저장된 재고 다시 불러오기')).toBeNull();
+  await fireEventAsync.press(screen.getByText('다시 불러오기'));
+  expect(screen.queryByText('다시 불러오기')).toBeNull();
   expect(mockUpdate).toHaveBeenCalledTimes(1);
 });
 
@@ -260,9 +264,48 @@ it.each([['정규직', false], ['사장·점장', true]] as const)('%s 레시피
 it('재고 추가에서 단가 칸을 그대로 두면 0원이 아니라 모름(null)으로 저장한다', async () => {
   mockManage = true;
   render(<StockNew />);
+  // 숫자 칸은 빈칸에서 시작하고 빈칸은 0으로 저장한다
+  expect(screen.getByLabelText('지금 남은 양').props.value).toBe('');
   fireEvent.changeText(screen.getByPlaceholderText('예) 원두, 우유, 설탕'), '가상 품목');
-  await fireEventAsync.press(screen.getByText('등록'));
-  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ last_price: null }));
+  await fireEventAsync.press(screen.getByText('품목 추가하기'));
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ last_price: null, current_stock: 0, min_stock: 0 }));
+});
+it('S41 이름 없이 추가하면 창 대신 이름 칸 아래에 알리고 저장하지 않는다', async () => {
+  mockManage = true;
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+  render(<StockNew />);
+  await fireEventAsync.press(screen.getByText('품목 추가하기'));
+  expect(screen.getByText('품목 이름을 적어 주세요.')).toBeTruthy();
+  expect(alert).not.toHaveBeenCalled();
+  expect(mockCreate).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByLabelText('품목 이름'), '가상 품목');
+  expect(screen.queryByText('품목 이름을 적어 주세요.')).toBeNull();
+  alert.mockRestore();
+});
+it('S41 숫자가 아닌 남은 양·단가는 칸 아래에 알리고 0으로 바꿔 저장하지 않는다', async () => {
+  mockManage = true;
+  render(<StockNew />);
+  fireEvent.changeText(screen.getByLabelText('품목 이름'), '가상 품목');
+  fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '1.2.3');
+  fireEvent.changeText(screen.getByLabelText('단가'), '-5');
+  await fireEventAsync.press(screen.getByText('품목 추가하기'));
+  expect(screen.getByText('0 이상 숫자로 적어 주세요.')).toBeTruthy();
+  expect(screen.getByText('0원 이상 숫자로 적어 주세요.')).toBeTruthy();
+  expect(mockCreate).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByLabelText('지금 남은 양'), '1,200');
+  fireEvent.changeText(screen.getByLabelText('단가'), '');
+  await fireEventAsync.press(screen.getByText('품목 추가하기'));
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ current_stock: 1200, last_price: null }));
+});
+it('S40 단위를 바꾸면 숫자는 그대로 두고 안내 한 줄을 보인다', async () => {
+  mockManage = true; mockAdmin = true;
+  await renderAsync(<StockDetail />);
+  expect(screen.getByText('품목 정보')).toBeTruthy();
+  fireEvent.press(screen.getByRole('radio', { name: 'kg' }));
+  expect(screen.getByText('단위를 mL에서 kg로 바꿨어요. 숫자는 그대로예요 — 새 단위에 맞는지 봐 주세요.')).toBeTruthy();
+  expect(screen.getByLabelText('지금 남은 양').props.value).toBe('10');
+  await fireEventAsync.press(screen.getByText('저장하기'));
+  expect(mockUpdate).toHaveBeenCalledWith('i', expect.objectContaining({ unit: 'kg', current_stock: 10, min_stock: 2 }));
 });
 it('정규직도 빠른 재료 등록에서 단가를 적어 보낸다', async () => {
   mockManage = true; mockParams = {};

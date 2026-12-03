@@ -12,11 +12,15 @@ export interface PackFieldsEditorProps {
   /** 품목 단위(ml·g·개 등) */
   unit: string;
   disabled?: boolean;
+  /** 단위 카드 안에 넣을 때(S40·S41 카드 틀): 테두리 상자 대신 위 가는 줄로 나눈다. */
+  inline?: boolean;
+  /** 칸 아래 오류(저장을 눌렀는데 한 묶음 양이 잘못됐을 때) */
+  error?: string;
 }
 
-export function PackFieldsEditor({ value, onChange, unit, disabled = false }: PackFieldsEditorProps) {
-  const sizeInvalid = value.enabled && value.sizeText.trim() !== '' && parsePackSizeInput(value.sizeText) === null;
-  return <View style={s.box}>
+export function PackFieldsEditor({ value, onChange, unit, disabled = false, inline = false, error }: PackFieldsEditorProps) {
+  const sizeInvalid = value.enabled && ((value.sizeText.trim() !== '' && parsePackSizeInput(value.sizeText) === null) || !!error);
+  return <View style={inline ? s.inline : s.box}>
     <View style={s.head}>
       <View style={s.headText}>
         <Text style={s.title}>묶음으로 세기</Text>
@@ -43,7 +47,7 @@ export function PackFieldsEditor({ value, onChange, unit, disabled = false }: Pa
         </View>
       </View>
       <Text style={[s.help, sizeInvalid && s.helpBad]}>
-        {sizeInvalid ? '0보다 큰 숫자로 적어 주세요.' : `수량 확인에서 ${value.label} 수로 세요. 뜯은 ${value.label}${josa(value.label, '은', '는')} 빼고 세요.`}
+        {sizeInvalid ? (error ?? '0보다 큰 숫자로 적어 주세요.') : `수량 확인에서 ${value.label} 수로 세요. 뜯은 ${value.label}${josa(value.label, '은', '는')} 빼고 세요.`}
       </Text>
     </>}
   </View>;
@@ -61,6 +65,7 @@ export function PackAmountHint({ pack, text, kind }: { pack: Pack | null; text: 
 
 const s = StyleSheet.create({
   amountHint: { marginTop: 4, fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
+  inline: { marginTop: 14, paddingTop: 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.homeBorder },
   box: { marginTop: 16, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.homeBorder, borderRadius: 16, padding: 14 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
   headText: { flex: 1, minWidth: 0 },
