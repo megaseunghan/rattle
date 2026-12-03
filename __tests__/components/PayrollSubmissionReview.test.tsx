@@ -56,3 +56,10 @@ it.each([true,false])('사장 본인 또는 점장 타인의 승인 동작을 �
  view();await act(async()=>{fireEvent.press(screen.getByText('제출 확인 후 급여 검토'));});
  expect(review).toHaveBeenCalledTimes(1);
 });
+it('점장 화면에는 사장님이 처리할 본인 제출을 보이지 않고, 사장 화면은 그대로 보인다',()=>{
+ mockOwner=false;mockEmployeeId='employee';
+ (usePayrollSubmissions as jest.Mock).mockReturnValue({rows:[{...row,status:'pending'}],loading:false,error:null,refetch:jest.fn()});
+ const manager=view();expect(manager.toJSON()).toBeNull();manager.unmount();
+ mockOwner=true;
+ view();expect(screen.getByText('확인 대기')).toBeTruthy();
+});

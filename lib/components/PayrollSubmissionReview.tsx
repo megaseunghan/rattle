@@ -51,12 +51,16 @@ export function PayrollSubmissionReview({ yearMonth, active, employees, payrolls
     } catch (e) { Alert.alert('확인 실패', getErrorMessage(e, '다시 시도해 주세요.')); }
     finally { setSaving(null); }
   }
-  if (!loading && !error && latest.size === 0) return null;
+  // 점장은 사장님이 처리할 본인 제출을 보지 않는다(권한 표 2026-12-03, 질문함 #22). 사장은 매장 전체.
+  const isOwnRow = (employee: Employee | undefined) => !!employee && !access.is_owner
+    && (employee.id === access.employee_id || employee.user_id === user?.id);
+  const visible = [...latest.values()].filter(row => !isOwnRow(employees.find(employee => employee.id === row.employee_id)));
+  if (!loading && !error && visible.length === 0) return null;
   return <View style={styles.section}>
     <Text style={styles.title}>기존 월 합계 제출</Text>
     {error && <ErrorMessage message={error} onRetry={refetch} />}
     {loading && <Text style={styles.hint}>제출 내역을 불러오는 중이에요.</Text>}
-    {[...latest.values()].map(row => {
+    {visible.map(row => {
       const employee = employees.find(employee => employee.id === row.employee_id);
       const payroll = payrolls.find(payroll => payroll.employee_id === row.employee_id);
       const applied = payroll?.work_submission_id === row.id;
