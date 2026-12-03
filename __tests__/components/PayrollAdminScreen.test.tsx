@@ -219,3 +219,21 @@ it('확인 시트가 열린 채로 반영하면 시트가 내려간 뒤 그 직�
   dismissSheets();
   expect(screen.getByText('근무시간 창: 윤채원')).toBeTruthy();
 });
+
+it('점장 화면의 정산 전 확인할 것은 사장님이 처리할 점장 본인 명세·정정·출퇴근 문제를 세지 않는다', () => {
+  mocked('../../lib/hooks/useAttendanceWorkFailures', 'useAttendanceWorkFailures').mockReturnValue({
+    rows: [{ employee_id: 'r', employee_name: '정규', work_date: '2026-11-27', error_code: 'RECALC', retry_punch_id: null }],
+    loading: false, error: '', refetch: jest.fn(), loadMore: jest.fn(), retry: jest.fn(), isRetryUnknown: () => false, hasMore: false, limitReached: false, retryingId: '', retryMessage: '' });
+  mocked('../../lib/hooks/usePayrollSubmissions', 'usePayrollSubmissions').mockReturnValue({
+    rows: [{ id: 'sub-r', employee_id: 'r', status: 'pending' }], loading: false, error: null, refetch: jest.fn() });
+  const countOf = () => Number(/정산 전 확인할 것 (\d+)건/.exec(screen.getByRole('button', { name: /^정산 전 확인할 것/ }).props.accessibilityLabel)?.[1] ?? 0);
+  const ownerView = renderScreen();
+  const ownerCount = countOf();
+  ownerView.unmount();
+  // 정규(r)가 점장 본인: 미작성 명세·근무시간 제출·출퇴근 문제 3건이 빠진다.
+  auth({ access: { is_owner: false, employee_id: 'r' }, user: { id: 'u-r' } });
+  renderScreen();
+  if (ownerCount - 3 > 0) expect(countOf()).toBe(ownerCount - 3);
+  else expect(screen.queryByText(/정산 전 확인할 것 \d+건/)).toBeNull();
+  expect(ownerCount).toBeGreaterThanOrEqual(3);
+});

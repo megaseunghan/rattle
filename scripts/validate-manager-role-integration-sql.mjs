@@ -227,6 +227,11 @@ try{
  await rejects('self payroll source cannot bypass review','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET worked_minutes=100 WHERE employee_id=$1',[emp.manager]));
  await rejects('manager cannot edit own payroll fields (owner writes)','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET income_tax=201 WHERE employee_id=$1 RETURNING id',[emp.manager]));
  await rejects('manager cannot settle own payroll','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET is_settled=true,settled_at=now() WHERE employee_id=$1',[emp.manager]));
+ // 권한 표(2026-12-03): 점장 본인 연락처는 직접 고치고 급여 조건·직접 정산 되돌리기는 막는다.
+ check('manager edits own phone',(await as(users.manager,"UPDATE employees SET phone='01000000000' WHERE id=$1 RETURNING id",[emp.manager])).rows.length,1);
+ await rejects('manager cannot change own pay condition','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE employees SET base_salary=base_salary+1 WHERE id=$1',[emp.manager]));
+ await db.query("SELECT set_config('request.jwt.claim.sub','',false)"); await db.query('UPDATE payroll SET is_settled=true,settled_at=now() WHERE employee_id=$1',[emp.manager]);
+ await rejects('manager cannot directly unsettle own payroll','PAYROLL_OWNER_REQUIRED',()=>as(users.manager,'UPDATE payroll SET is_settled=false,settled_at=NULL WHERE employee_id=$1',[emp.manager]));
  const recipesSql=await migration('20260609_stock_member_access.sql');
  await db.exec(`CREATE TABLE recipes(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),store_id uuid,name text,category text,selling_price numeric,cost numeric,margin_rate numeric);
  CREATE TABLE ingredients(id uuid PRIMARY KEY,last_price numeric);CREATE TABLE recipe_ingredients(recipe_id uuid,ingredient_id uuid,quantity numeric,unit text);`);

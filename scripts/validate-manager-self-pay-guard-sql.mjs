@@ -1,7 +1,8 @@
 // Local PGlite only: no environment credentials or remote writes. QA-20261202-manager-self-pay.
 // 20261202200000_manager_self_pay_guard.sql을 실제 점장·사장 판정 함수(role_model_core에서 잘라 옴)와 함께 적용해,
-// 사장이 아닌 점장은 본인 직원 행의 급여 명세·급여 조건 이력·직원 정보를 (직접이든 SECURITY DEFINER 함수 안이든) 바꾸지 못하고,
-// 서버가 정산 완료만 푸는 수정, 다른 직원 행, 사장, 로그인 없는 서버 작업은 그대로인지 확인한다.
+// 사장이 아닌 점장은 본인 급여 명세·급여 조건 이력·직원 정보 중 급여 조건을 (직접이든 SECURITY DEFINER 함수 안이든) 바꾸지 못하고
+// 본인 정산 완료를 직접 되돌리지도 못하며(docs/intent/점장-권한.md 2026-12-03), 본인 연락처·계좌, 서버 함수가 정산 완료만 푸는 수정,
+// 다른 직원 행, 사장, 로그인 없는 서버 작업은 그대로인지 확인한다.
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
@@ -46,8 +47,10 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated;
   CREATE TABLE public.stores(id uuid PRIMARY KEY, owner_id uuid, deleted_at timestamptz);
   CREATE TABLE public.store_members(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid, user_id uuid, status text);
-  CREATE TABLE public.employees(id uuid PRIMARY KEY, store_id uuid NOT NULL, user_id uuid, name text, phone text, account_number text,
-    base_salary numeric, is_active boolean NOT NULL DEFAULT true);
+  CREATE TABLE public.employees(id uuid PRIMARY KEY, store_id uuid NOT NULL, user_id uuid, name text, phone text, bank_name text, account_number text,
+    account_last4 text GENERATED ALWAYS AS (right(account_number, 4)) STORED,
+    base_salary numeric, joined_at date, is_probation boolean NOT NULL DEFAULT false, dependents integer NOT NULL DEFAULT 1,
+    is_active boolean NOT NULL DEFAULT true);
   CREATE TABLE private.store_managers(store_id uuid, user_id uuid, member_id uuid, employee_id uuid);
   CREATE TABLE public.payroll(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL, employee_id uuid, year_month text,
     gross numeric, is_settled boolean NOT NULL DEFAULT false, settled_at timestamptz, revision integer NOT NULL DEFAULT 0, updated_at timestamptz,
@@ -86,10 +89,14 @@ await db.query(`INSERT INTO public.payroll(store_id, employee_id, year_month, gr
 await db.query(`INSERT INTO public.employee_wage_history(store_id, employee_id, effective_date, base_salary) VALUES
   ($1, $2, '2026-01-01', 3000000), ($1, $3, '2026-01-01', 2500000)`, [store, emp.manager, emp.regular]);
 
-// 1) 점장 본인 직원 정보: 이름·휴대폰·계좌·급여·재직 모두, 삭제·다른 행을 본인에게 연결하는 것도 막는다.
-for (const [column, value] of [['name', '바꾼 이름'], ['phone', '010-9999-9999'], ['account_number', '999'], ['base_salary', '9000000'], ['is_active', 'false']]) {
+// 1) 점장 본인 직원 정보: 연락처·계좌(이름·휴대폰·은행·계좌번호)는 직접 고치고, 급여 조건·세금·수습·재직은 막는다.
+await ok(as(users.manager, "UPDATE public.employees SET name='바꾼 이름', phone='010-9999-9999', bank_name='QA은행', account_number='9999999' WHERE id=$1", [emp.manager]), 'manager self contact');
+check((await db.query('SELECT name, phone, bank_name, account_last4 FROM public.employees WHERE id=$1', [emp.manager])).rows[0],
+  { name: '바꾼 이름', phone: '010-9999-9999', bank_name: 'QA은행', account_last4: '9999' }, 'manager self contact saved');
+for (const [column, value] of [['base_salary', '9000000'], ['joined_at', '2026-01-02'], ['is_probation', 'true'], ['dependents', '3'], ['is_active', 'false'], ['user_id', null]]) {
   await rejects(as(users.manager, `UPDATE public.employees SET ${column}=$1 WHERE id=$2`, [value, emp.manager]), `manager self ${column}`);
 }
+await rejects(as(users.manager, "UPDATE public.employees SET phone='010-0000-1111', base_salary=9000000 WHERE id=$1", [emp.manager]), 'contact with pay condition');
 await rejects(as(users.manager, 'DELETE FROM public.employees WHERE id=$1', [emp.manager]), 'manager self delete');
 await rejects(as(users.manager, 'UPDATE public.employees SET user_id=$1 WHERE id=$2', [users.manager, emp.unlinked]), 'manager links another row to self');
 await rejects(as(users.manager, "INSERT INTO public.employees(id, store_id, user_id, name) VALUES ($1, $2, $3, '새 본인')", [id(39), store, users.manager]), 'manager inserts own row');
@@ -101,7 +108,7 @@ await ok(as(null, "UPDATE public.employees SET name='서버 작업' WHERE id=$1"
 // 직원 본인(점장 아님)은 이 가드에 걸리지 않는다(권한은 RLS가 따로 판단).
 await ok(as(users.regular, "UPDATE public.employees SET phone='010-5555-6666' WHERE id=$1", [emp.regular]), 'regular self not blocked by this guard');
 check((await db.query('SELECT name, phone, account_number, base_salary::int AS base, is_active FROM public.employees WHERE id=$1', [emp.manager])).rows[0],
-  { name: '서버 작업', phone: '010-3333-4444', account_number: '111', base: 3100000, is_active: true }, 'manager row only changed by owner/service');
+  { name: '서버 작업', phone: '010-3333-4444', account_number: '9999999', base: 3100000, is_active: true }, 'pay condition only changed by owner/service');
 
 // 2) 점장 본인 급여 명세: 추가·금액 수정·정산 완료·삭제, 다른 사람 명세를 본인에게 옮기기, SECURITY DEFINER 계산을 막는다.
 await rejects(as(users.manager, "INSERT INTO public.payroll(store_id, employee_id, year_month, gross) VALUES ($1, $2, '2026-12', 1)", [store, emp.manager]), 'manager self payroll insert');
@@ -113,9 +120,21 @@ await rejects(as(users.manager, "UPDATE public.payroll SET employee_id=$1, year_
 await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=false, settled_at=NULL, gross=gross+1 WHERE employee_id=$1', [emp.manager]), 'unsettle with amount change');
 await ok(as(users.manager, 'SELECT public.qa_unsettle($1)', [emp.manager]), 'server unsettles manager self');
 check((await db.query('SELECT is_settled, gross::int AS gross FROM public.payroll WHERE employee_id=$1', [emp.manager])).rows[0], { is_settled: false, gross: 3000000 }, 'unsettled only');
-// 점장이 직접 보내는 정산 풀기(이미 정산 완료인 행, 금액 그대로)는 허용한다 — 사용자 확인 대기 중인 의도된 예외(노션 질문함 S05).
+// 점장이 정산 완료된 본인 급여를 직접 '정산 전'으로 되돌리는 것은 막고(질문함 #23 → 권한 표 '막기'), 서버 함수 안에서는 그대로 풀린다.
 await ok(as(users.owner, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'owner settles manager again');
-await ok(as(users.manager, 'UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1', [emp.manager]), 'manager direct unsettle allowed (documented)');
+await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1', [emp.manager]), 'manager direct unsettle blocked');
+await ok(as(users.manager, 'SELECT public.qa_unsettle($1)', [emp.manager]), 'server function still unsettles manager self');
+check((await db.query('SELECT bool_or(is_settled) AS s FROM public.payroll WHERE employee_id=$1', [emp.manager])).rows[0].s, false, 'unsettled by server function');
+// 같은 트랜잭션에서 서버 함수가 먼저 급여를 고쳐 역할 기록이 남아 있어도, 이어지는 직접 수정은 다시 기록돼 막힌다.
+await ok(as(users.owner, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'owner settles manager for stale check');
+await rejects(db.transaction(async tx => {
+  await tx.exec('SET LOCAL ROLE authenticated');
+  await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [users.manager]);
+  await tx.query('SELECT public.qa_recalc($1)', [emp.regular]);
+  check((await tx.query("SELECT current_setting('rattle.payroll_writer', true) AS w")).rows[0].w, 'postgres', 'server function recorded as writer');
+  await tx.query('UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1', [emp.manager]);
+}), 'direct unsettle after server function in same transaction');
+await ok(as(users.manager, 'SELECT public.qa_unsettle($1)', [emp.manager]), 'reset manager unsettled');
 // 본인 정산 완료는 막는다.
 await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'manager self settle');
 // 다른 직원 명세는 점장이 계산·정산할 수 있다.
@@ -141,27 +160,28 @@ await rejects(as(users.manager, "INSERT INTO public.payroll(store_id, employee_i
 await rejects(as(users.manager, "UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1 AND year_month='2026-12'", [emp.manager]), 'no-op unsettle on already unsettled own row');
 // 다른 매장(점장이 아니라 직원인 매장)의 본인 행은 이 가드가 막지 않는다(권한은 그 매장 RLS가 판단).
 await db.query("INSERT INTO public.employees(id, store_id, user_id, name) VALUES ($1, $2, $3, '다른 매장 본인')", [id(34), otherStore, users.manager]);
-await ok(as(users.manager, "UPDATE public.employees SET phone='010-1212-3434' WHERE id=$1", [id(34)]), 'own row in store where not manager');
+await ok(as(users.manager, 'UPDATE public.employees SET base_salary=2000000 WHERE id=$1', [id(34)]), 'own row in store where not manager');
 // 매장이 삭제(소프트 삭제)되면 점장 판정이 풀려 가드도 걸리지 않는다.
 await db.query('UPDATE public.stores SET deleted_at=now() WHERE id=$1', [store]);
-await ok(as(users.manager, "UPDATE public.employees SET phone='010-5656-7878' WHERE id=$1", [emp.manager]), 'deleted store is not managed');
+await ok(as(users.manager, 'UPDATE public.employees SET base_salary=3200000 WHERE id=$1', [emp.manager]), 'deleted store is not managed');
 await db.query('UPDATE public.stores SET deleted_at=NULL WHERE id=$1', [store]);
-await rejects(as(users.manager, "UPDATE public.employees SET phone='010-0000-0000' WHERE id=$1", [emp.manager]), 'guard back after restore');
+await rejects(as(users.manager, 'UPDATE public.employees SET base_salary=3300000 WHERE id=$1', [emp.manager]), 'guard back after restore');
 
 // 4) 점장에서 빠지면(사장이 지정 해제) 본인 행 가드도 풀린다 — 판정은 현재 점장 여부 기준.
 await db.query('DELETE FROM private.store_managers WHERE user_id=$1', [users.manager]);
-await ok(as(users.manager, "UPDATE public.employees SET phone='010-7777-8888' WHERE id=$1", [emp.manager]), 'not manager anymore');
+await ok(as(users.manager, 'UPDATE public.employees SET base_salary=3300000 WHERE id=$1', [emp.manager]), 'not manager anymore');
 await db.query('INSERT INTO private.store_managers VALUES ($1, $2, $3, $4)', [store, users.manager, member, emp.manager]);
 
 // 5) 함수 권한·트리거 순서·이후 마이그레이션.
-for (const fn of ['private.is_manager_self_row(uuid,uuid)', 'private.guard_manager_self_pay()']) {
+for (const fn of ['private.is_manager_self_row(uuid,uuid)', 'private.guard_manager_self_pay()', 'private.note_payroll_writer()']) {
   for (const role of ['anon', 'authenticated', 'service_role']) {
     check((await db.query('SELECT has_function_privilege($1, $2, $3) AS ok', [role, fn, 'EXECUTE'])).rows[0].ok, false, `${role} cannot execute ${fn}`);
   }
 }
-for (const table of ['employees', 'employee_wage_history', 'payroll']) {
-  const first = (await db.query(`SELECT tgname FROM pg_trigger WHERE tgrelid=$1::regclass AND NOT tgisinternal ORDER BY tgname LIMIT 1`, [`public.${table}`])).rows[0].tgname;
-  check(first, 'a_manager_self_pay_guard', `guard runs first on ${table}`);
+for (const [table, expected] of [['employees', ['a_manager_self_pay_guard']], ['employee_wage_history', ['a_manager_self_pay_guard']],
+  ['payroll', ['a_manager_self_pay_caller', 'a_manager_self_pay_guard', 'prepare_payroll_work']]]) {
+  const names = (await db.query(`SELECT tgname FROM pg_trigger WHERE tgrelid=$1::regclass AND NOT tgisinternal ORDER BY tgname COLLATE "C"`, [`public.${table}`])).rows.map(row => row.tgname);
+  check(names, expected, `trigger order on ${table}`);
 }
 await db.exec(`CREATE FUNCTION public.qa_noop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
   CREATE TRIGGER "A_early" BEFORE UPDATE ON public.payroll FOR EACH ROW EXECUTE FUNCTION public.qa_noop();`);
@@ -171,7 +191,7 @@ await db.exec('DROP TRIGGER "A_early" ON public.payroll');
 const later = (await readdir(dir)).filter(name => name.endsWith('.sql') && name > MIGRATION);
 for (const name of later) {
   const text = await migration(name);
-  assert.ok(!/guard_manager_self_pay|a_manager_self_pay_guard|is_manager_self_row/.test(text), `${name} must not redefine or drop the manager self pay guard`);
+  assert.ok(!/guard_manager_self_pay|a_manager_self_pay_guard|a_manager_self_pay_caller|note_payroll_writer|is_manager_self_row/.test(text), `${name} must not redefine or drop the manager self pay guard`);
   checks++;
 }
 

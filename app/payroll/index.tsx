@@ -115,9 +115,16 @@ function AdminPayroll({ active }: { active: boolean }) {
   const listLoading = empLoading || payLoading;
   // 급여 조건 이력 실패는 목록을 막지 않는다 — 정규직 금액만 '확인 필요'로 두고 요약 카드에서 다시 불러온다.
   const dataError = employeeError ?? payrollError ?? null;
-  const checkItems = listLoading || dataError ? [] : payrollCheckItems(employees, monthPayrolls);
-  const openSubmissions = submissions.loading || submissions.error ? 0 : openSubmissionCount(submissions.rows, monthPayrolls);
-  const failureCount = workFailures.loading || workFailures.error ? 0 : workFailures.rows.length;
+  // 점장 화면은 사장님이 처리할 점장 본인 일(본인 명세·본인 정정)을 세지 않는다(권한 표 2026-12-03, 질문함 #22). 사장 화면은 매장 전체.
+  const isOwnEmployeeId = (id: string) => {
+    const employee = allEmployees.find(e => e.id === id);
+    return employee ? !canChange(employee) : !access.is_owner && id === access.employee_id;
+  };
+  const checkItems = listLoading || dataError ? [] : payrollCheckItems(employees, monthPayrolls).filter(item => canChange(item.employee));
+  const openSubmissions = submissions.loading || submissions.error ? 0
+    : openSubmissionCount(submissions.rows.filter(row => !isOwnEmployeeId(row.employee_id)), monthPayrolls);
+  const visibleFailures = workFailures.rows.filter(row => !isOwnEmployeeId(row.employee_id));
+  const failureCount = workFailures.loading || workFailures.error ? 0 : visibleFailures.length;
   const checkCount = checkItems.length + openSubmissions + failureCount;
   const checkIncomplete = !!submissions.error || !!workFailures.error;
   const findEmployee = (id: string | null) => (id ? allEmployees.find(employee => employee.id === id) ?? null : null);
@@ -263,7 +270,7 @@ function AdminPayroll({ active }: { active: boolean }) {
           // 기다리는 동안 시트를 직접 닫았으면 아무것도 열지 않는다(내려가는 시트 위 모달·다른 일로 넘어간 뒤 엉뚱한 창 방지).
           if (checkVisibleRef.current) closeThen({ kind: 'work', employeeId: employee.id, submission }, () => setCheckVisible(false));
         }} />
-      <AttendanceWorkIssuesNotice rows={workFailures.rows.map(row => ({
+      <AttendanceWorkIssuesNotice rows={visibleFailures.map(row => ({
         id: `${row.employee_id}:${row.work_date}`, employeeId: row.employee_id, employeeName: row.employee_name,
         workDate: row.work_date, reason: attendanceWorkFailureReason(row.error_code),
         retryPunchId: row.retry_punch_id, retryUnknown: !!row.retry_punch_id && workFailures.isRetryUnknown(row.retry_punch_id),
@@ -284,7 +291,7 @@ function AdminPayroll({ active }: { active: boolean }) {
     {!slipEmployee && workForm}
 
     {infoEmployee && <EmployeeInfoContainer key={infoEmployee.id} employee={infoEmployee} store={store}
-      canDeactivate={canChange(infoEmployee)} readOnly={!canChange(infoEmployee)} update={update} deactivate={deactivate}
+      canDeactivate={canChange(infoEmployee)} contactOnly={!canChange(infoEmployee)} update={update} deactivate={deactivate}
       refresh={() => Promise.all([refetchEmp(true), refetchHist()])} onClose={() => setInfoId(null)} />}
   </View>;
 }
