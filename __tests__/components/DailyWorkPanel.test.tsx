@@ -11,7 +11,7 @@ const mockRefetch = jest.fn();
 let mockRows: DailyWorkRecord[] = [];
 let mockLoading = false;
 let mockError: string | null = null;
-const employee = { id: 'e', store_id: 's', name: '파트', employment_type: 'part_time' } as Employee;
+const employee = { id: 'e', store_id: 's', name: '파트', employment_type: 'part_time', joined_at: '2026-01-01' } as Employee;
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/work/WorkSheet', () => ({ WorkSheet: ({ visible, title, children, footer }: any) => {
   const { Text, View } = require('react-native');
@@ -158,4 +158,42 @@ it.each(['unmount','preview','user','store','employee','revision'])('월 급여 
  }
  await act(async()=>{await buttons.find((b:any)=>b.style!=='cancel').onPress();});
  expect(mockApply).not.toHaveBeenCalled();
+});
+
+test('넣은 날을 고치지 않으면 저장·휴무를 막아 끝낸 정산이 다시 열리지 않는다', () => {
+  mockRows=[row, {...row,id:'z',work_date:'2026-10-03',worked_minutes:0,gross:0,note:'휴무'}];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByLabelText('10월 2일(금) 8시간'));
+  fireEvent.press(screen.getByText('저장하기'));
+  expect(mockSave).not.toHaveBeenCalled();
+  expect(screen.getByRole('button',{name:'저장하기'})).toBeDisabled();
+  pickOption('시간', '7'); pickOption('시간', '8');
+  expect(screen.getByRole('button',{name:'저장하기'})).toBeDisabled();
+  expect(screen.getByRole('button',{name:'휴무였어요'})).not.toBeDisabled();
+});
+test('이미 휴무인 날은 휴무였어요를 다시 누를 수 없다', () => {
+  mockRows=[{...row,worked_minutes:0,gross:0,note:'휴무'}];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByLabelText(/10월 2일\(금\) 휴무/));
+  fireEvent.press(screen.getByText('휴무였어요'));
+  expect(mockSave).not.toHaveBeenCalled();
+});
+test('입사일 전 날짜는 고를 수 없고, 입사일이 없으면 날을 넣을 수 없다', () => {
+  const { rerender } = render(<DailyWorkPanel employee={{...employee, joined_at:'2026-10-20'} as Employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByText('다른 날 넣기'));
+  const wheel = screen.getByTestId('wheel-근무일');
+  expect(within(wheel).queryByText('10월 19일(월)')).toBeNull();
+  expect(within(wheel).getByText('10월 20일(화)')).toBeTruthy();
+  rerender(<DailyWorkPanel employee={{...employee, joined_at:null} as unknown as Employee} yearMonth="2026-10" isAdmin />);
+  expect(screen.getByText('입사일을 정하면 날을 넣을 수 있어요')).toBeTruthy();
+});
+test('돌려보내기는 이유를 적어야 누를 수 있다', () => {
+  mockRows=[{...row,status:'pending'}];
+  render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+  fireEvent.press(screen.getByLabelText('10월 2일(금) 8시간, 직원이 보냄'));
+  expect(screen.getByRole('button',{name:'돌려보내기'})).toBeDisabled();
+  fireEvent.press(screen.getByText('돌려보내기'));
+  expect(mockReview).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByLabelText('확인 메모'),'퇴근 시간 확인');
+  expect(screen.getByRole('button',{name:'돌려보내기'})).not.toBeDisabled();
 });

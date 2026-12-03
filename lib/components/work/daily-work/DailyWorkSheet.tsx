@@ -37,6 +37,9 @@ interface Props {
   readOnly: boolean;
   message: string | null;
   history: DailyWorkHistory[] | null;
+  /** 넣은 날을 고치지 않았으면 저장을 막는다(그대로 저장해도 판이 바뀌고 끝낸 정산이 다시 열림). */
+  saveDisabled: boolean;
+  dayOffDisabled: boolean;
   onDate: (iso: string) => void;
   onMinutes: (minutes: number) => void;
   onNote: (text: string) => void;
@@ -69,10 +72,10 @@ export function DailyWorkSheet(props: Props) {
   const footer = <View style={s.footer}>
     {!!props.message && <Text accessibilityRole="alert" style={s.message}>{props.message}</Text>}
     {reviewing
-      ? <Buttons left={{ label: '돌려보내기', onPress: () => props.onReview('rejected'), disabled: locked }}
+      ? <Buttons left={{ label: '돌려보내기', onPress: () => props.onReview('rejected'), disabled: locked || !props.reviewNote.trim() }}
         right={{ label: '맞아요, 확인', onPress: () => props.onReview('approved'), disabled: locked }} />
-      : <Buttons left={{ label: '휴무였어요', onPress: () => props.onSave(true), disabled: locked || (!row && !props.days.length) }}
-        right={{ label: isAdmin ? '저장하기' : '보내기', onPress: () => props.onSave(false), disabled: locked || (!row && !props.days.length) }} />}
+      : <Buttons left={{ label: '휴무였어요', onPress: () => props.onSave(true), disabled: locked || (!row && !props.days.length) || props.dayOffDisabled }}
+        right={{ label: isAdmin ? '저장하기' : '보내기', onPress: () => props.onSave(false), disabled: locked || (!row && !props.days.length) || props.saveDisabled }} />}
   </View>;
   return <WorkSheet visible={props.visible} title={title} onClose={props.onClose} footer={footer}>
     {row && <Text style={s.sub}>{STATUS_TEXT[row.status]} · 그날 시급 <NumericText style={s.subNum}>{won(Number(row.applied_hourly_wage))}</NumericText></Text>}
@@ -82,9 +85,10 @@ export function DailyWorkSheet(props: Props) {
         <NumericText style={s.submittedValue}>{minutesText(Number(row.worked_minutes))}</NumericText>
         <Text style={s.submittedNote}>{row.note}</Text>
       </View>
-      <Text style={s.fieldLabel}>돌려보낼 때 메모 · 선택</Text>
+      <Text style={s.fieldLabel}>돌려보낼 때는 이유를 적어 주세요</Text>
       <UnderlineInput label="확인 메모" value={props.reviewNote} onChangeText={props.onReviewNote} maxLength={1000}
         placeholder="예: 퇴근 시간 다시 확인해 주세요" editable={!locked} />
+      <Text style={s.hint}>맞으면 메모 없이 '맞아요, 확인'을 눌러요</Text>
       <Pressable accessibilityRole="button" onPress={() => props.onView('edit')} disabled={locked} style={s.quiet}>
         <Text style={s.quietText}>시간 직접 고치기</Text>
       </Pressable>
@@ -122,6 +126,7 @@ const s = StyleSheet.create({
   submittedNote: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, lineHeight: 21, color: Colors.gray700 },
   fieldLabel: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, color: Colors.gray600, marginBottom: 8 },
   gap: { marginTop: 20 },
+  hint: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500, marginTop: 8 },
   caption: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.action, textAlign: 'center', marginTop: 10 },
   empty: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.gray500, textAlign: 'center', paddingVertical: 24 },
   quiet: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8 },

@@ -76,7 +76,8 @@ export default function WageConditionScreen() {
   }, [revealFocusedField]);
   useEffect(() => {
     focusedField.current = null;
-    Keyboard.dismiss();
+    // 2단계는 금액 칸이 스스로 키보드를 연다(autoFocus). 그때는 닫지 않는다.
+    if (step !== 2) Keyboard.dismiss();
     const frame = requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: false }));
     return () => cancelAnimationFrame(frame);
   }, [step]);
@@ -100,7 +101,7 @@ export default function WageConditionScreen() {
   useEffect(() => {
     if (!employee || !history || historyScope.current !== scope || initialized.current === scope) return;
     initialized.current = scope;
-    const defaults = { date: history.length ? todayISO() : initialWageDate(employee), amount: formatMoneyInput(String(employee.employment_type === 'part_time' ? employee.hourly_wage ?? '' : employee.base_salary)), nonTax: Number(employee.non_taxable) ? formatMoneyInput(String(employee.non_taxable)) : '', memo: '' };
+    const defaults = { date: history.length ? wageChangeDate('today', todayISO(), store?.payroll_close_day, employee.joined_at) : initialWageDate(employee), amount: formatMoneyInput(String(employee.employment_type === 'part_time' ? employee.hourly_wage ?? '' : employee.base_salary)), nonTax: Number(employee.non_taxable) ? formatMoneyInput(String(employee.non_taxable)) : '', memo: '' };
     initialDraft.current = defaults;
     setChoice(history.length ? 'today' : 'join');
     setDate(defaults.date); setAmount(defaults.amount); setNonTax(defaults.nonTax); setMemo(defaults.memo);

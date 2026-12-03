@@ -35,13 +35,14 @@ const DAY_OFF_NOTE = '휴무';
 const won = (value: number) => `${Math.round(value).toLocaleString('ko-KR')}원`;
 const shortDate = (iso: string) => formatKoreanDate(iso).replace(/^\d{4}년 /, '');
 
-/** 그 달에서 새로 넣을 수 있는 날(오늘까지, 이미 넣은 날 제외). 최근 날이 먼저 오도록 뒤에서부터 고르게 한다. */
-function openDays(yearMonth: string, rows: readonly DailyWorkRecord[], today: string): string[] {
+/** 그 달에서 새로 넣을 수 있는 날(입사일부터 오늘까지, 이미 넣은 날 제외). 서버도 입사일 전·오늘 뒤를 막는다. */
+function openDays(yearMonth: string, rows: readonly DailyWorkRecord[], today: string, joinedAt: string | null | undefined): string[] {
+  if (!joinedAt) return [];
   const [year, month] = yearMonth.split('-').map(Number);
   const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const used = new Set(rows.map(row => row.work_date));
   return Array.from({ length: last }, (_, i) => `${yearMonth}-${String(i + 1).padStart(2, '0')}`)
-    .filter(day => day <= today && !used.has(day));
+    .filter(day => day <= today && day >= joinedAt && !used.has(day));
 }
 
 interface Draft { date: string; minutes: number; note: string }
@@ -63,7 +64,8 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const sheetRowId = useRef<string | null>(null);
   const [history, setHistory] = useState<DailyWorkHistory[] | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [savedPayroll, setSavedPayroll] = useState(payroll);
@@ -83,28 +85,39 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const totals = dailyWorkTotals(rows);
   const toCheck = rows.filter(row => row.status !== 'approved');
   const checked = rows.filter(row => row.status === 'approved');
-  const days = openDays(yearMonth, rows, kstToday());
+  const days = openDays(yearMonth, rows, kstToday(), employee.joined_at);
   const editing = !!sheet && view === 'edit';
-  const dirty = editing && (draft.date !== baseline.date || draft.minutes !== baseline.minutes || draft.note !== baseline.note);
+  const dirty = (editing && (draft.date !== baseline.date || draft.minutes !== baseline.minutes || draft.note !== baseline.note))
+    || (!!sheet && view === 'review' && !!reviewNote.trim());
+  /** 넣은 날을 그대로 다시 저장하면 판이 바뀌고 끝낸 정산이 다시 열리므로, 바뀐 게 없으면 저장하지 않는다. */
+  const unchanged = (dayOff: boolean) => {
+    const row = sheet?.row;
+    if (!row) return false;
+    const minutes = dayOff ? 0 : draft.minutes;
+    const note = dayOff && !draft.note.trim() ? DAY_OFF_NOTE : draft.note;
+    return minutes === Number(row.worked_minutes) && note === (row.note ?? '');
+  };
   const bypass = useConfirmLeave(dirty || busy, { blockLeave: busy });
 
   function openSheet(row: DailyWorkRecord | null) {
-    const latest = rows.find(item => item.status === 'approved') ?? rows[0];
+    // 새 날 기본 시간은 최근에 실제로 일한 날(휴무 0분 제외)을 따른다.
+    const latest = rows.find(item => item.status === 'approved' && Number(item.worked_minutes) > 0) ?? rows.find(item => Number(item.worked_minutes) > 0);
     const next: Draft = row
       ? { date: row.work_date, minutes: Number(row.worked_minutes), note: row.note ?? '' }
       : { date: days[days.length - 1] ?? '', minutes: latest ? Number(latest.worked_minutes) : DEFAULT_MINUTES, note: '' };
     setDraft(next); setBaseline(next); setReviewNote(''); setHistory(null); setSheetMessage(null); setMessage(null);
     setView(row && isAdmin && row.status === 'pending' ? 'review' : 'edit');
+    sheetRowId.current = row?.id ?? 'new';
     setSheet({ row });
   }
   function closeSheet() {
     if (busy) return;
-    const close = () => { setSheet(null); setHistory(null); setSheetMessage(null); };
+    const close = () => { sheetRowId.current = null; setSheet(null); setHistory(null); setSheetMessage(null); };
     if (dirty) Alert.alert('저장하지 않고 닫을까요?', '고친 근무시간은 저장되지 않아요.', [{ text: '계속 고치기', style: 'cancel' }, { text: '닫기', onPress: close }]);
     else close();
   }
   async function save(dayOff: boolean) {
-    if (!canWrite() || (isAdmin && !canManageStore) || readOnly || lock.current || loading || error || !sheet) return;
+    if (!canWrite() || (isAdmin && !canManageStore) || readOnly || lock.current || loading || error || !sheet || unchanged(dayOff)) return;
     const target = sheet.row;
     const minutes = dayOff ? 0 : draft.minutes;
     const note = dayOff && !draft.note.trim() ? DAY_OFF_NOTE : draft.note;
@@ -121,8 +134,8 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       const loaded = await refetch();
       await refreshPayroll();
       try { await onApplied?.(); } catch { /* 하루 기록은 이미 저장됐다. 저장 안내를 유지한다. */ }
-      setMessage(!loaded ? '저장은 완료됐어요. 목록을 다시 불러와 주세요.'
-        : isAdmin ? `${shortDate(draft.date)} ${minutesText(minutes)}으로 저장했어요.` : '관리자 확인 대기로 제출했어요.');
+      setMessage({ ok: true, text: !loaded ? '저장은 완료됐어요. 목록을 다시 불러와 주세요.'
+        : isAdmin ? `${shortDate(draft.date)} ${minutesText(minutes)}으로 저장했어요.` : '관리자 확인 대기로 제출했어요.' });
     } catch (e) { setSheetMessage(getErrorMessage(e)); }
     finally { lock.current = false; setBusy(false); }
   }
@@ -135,15 +148,18 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       setSheet(null); setHistory(null);
       const loaded = await refetch(); await refreshPayroll();
       try { await onApplied?.(); } catch { /* 확인은 이미 저장됐다. */ }
-      setMessage(!loaded ? '확인은 저장됐어요. 목록을 다시 불러와 주세요.'
-        : status === 'approved' ? `${shortDate(row.work_date)} 근무를 확인했어요.` : `${shortDate(row.work_date)} 근무를 돌려보냈어요.`);
+      setMessage({ ok: true, text: !loaded ? '확인은 저장됐어요. 목록을 다시 불러와 주세요.'
+        : status === 'approved' ? `${shortDate(row.work_date)} 근무를 확인했어요.` : `${shortDate(row.work_date)} 근무를 돌려보냈어요.` });
     } catch (e) { setSheetMessage(getErrorMessage(e)); }
     finally { lock.current = false; setBusy(false); }
   }
   function loadHistory() {
     const row = sheet?.row;
     if (!row) return;
-    void getDailyWorkHistory(employee.store_id, employee.id, row.work_date).then(setHistory).catch(e => setSheetMessage(getErrorMessage(e)));
+    // 늦게 온 응답이 그새 연 다른 날 시트에 섞이지 않게 한다.
+    void getDailyWorkHistory(employee.store_id, employee.id, row.work_date)
+      .then(rows => { if (sheetRowId.current === row.id) setHistory(rows); })
+      .catch(e => { if (sheetRowId.current === row.id) setSheetMessage(getErrorMessage(e)); });
   }
   async function apply() {
     if (!canWrite() || (isAdmin && !canManageStore) || readOnly || lock.current) return;
@@ -151,9 +167,9 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
     try {
       const saved = await applyDailyPayroll(employee, yearMonth, rows, savedPayroll);
       setSavedPayroll(saved);
-      try { await onApplied?.(); setMessage(saved.cacheRefreshFailed ? '급여에 넣었어요. 화면을 다시 불러와 주세요.' : `${month}월 급여에 넣었어요. 공제와 명세를 확인한 뒤 정산을 끝내 주세요.`); }
-      catch { setMessage('급여에 넣었어요. 급여 목록을 다시 불러와 주세요.'); }
-    } catch (e) { setMessage(getErrorMessage(e)); }
+      try { await onApplied?.(); setMessage({ ok: true, text: saved.cacheRefreshFailed ? '급여에 넣었어요. 화면을 다시 불러와 주세요.' : `${month}월 급여에 넣었어요. 공제와 명세를 확인한 뒤 정산을 끝내 주세요.` }); }
+      catch { setMessage({ ok: true, text: '급여에 넣었어요. 급여 목록을 다시 불러와 주세요.' }); }
+    } catch (e) { setMessage({ ok: false, text: getErrorMessage(e) }); }
     finally { lock.current = false; setBusy(false); }
   }
   function close() {
@@ -191,7 +207,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       </View>
       {isAdmin && !payrollLoaded && <Button label="월 급여 다시 불러오기" variant="text" onPress={() => void refreshPayroll()} disabled={busy} />}
       {savedPayroll && <InfoNote>지금 만든 {month}월 급여 세전 {won(Number(savedPayroll.gross))}{!savedPayroll.daily_work_snapshot ? ' · 예전 월 합계 기록은 날짜별로 나누지 않고 그대로 둬요.' : ''}</InfoNote>}
-      {message && <Text accessibilityRole="alert" style={styles.message}>{message}</Text>}
+      {message && <Text accessibilityRole="alert" style={[styles.message, !message.ok && styles.messageBad]}>{message.text}</Text>}
       {!error && toCheck.length > 0 && <>
         <Text style={styles.section} accessibilityRole="header">확인할 날</Text>
         <View style={styles.list}>{toCheck.map((row, i) => <DayRow key={row.id} row={row} first={i === 0} onPress={() => openSheet(row)} />)}</View>
@@ -207,7 +223,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       </>}
       {!error && !loading && <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy || readOnly || !days.length }} disabled={busy || readOnly || !days.length}
         onPress={() => openSheet(null)} style={styles.addDay}>
-        <Text style={[styles.addDayText, (readOnly || !days.length) && styles.addDayOff]}>{days.length ? '다른 날 넣기' : '이 달에 더 넣을 날이 없어요'}</Text>
+        <Text style={[styles.addDayText, (readOnly || !days.length) && styles.addDayOff]}>{days.length ? '다른 날 넣기' : employee.joined_at ? '이 달에 더 넣을 날이 없어요' : '입사일을 정하면 날을 넣을 수 있어요'}</Text>
       </Pressable>}
     </ScrollView>
     {isAdmin && <View style={styles.footer}>
@@ -217,6 +233,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
     </View>}
     <DailyWorkSheet visible={!!sheet} row={sheet?.row ?? null} days={days} view={view} date={draft.date} minutes={draft.minutes} note={draft.note}
       reviewNote={reviewNote} isAdmin={isAdmin} busy={busy} readOnly={readOnly} message={sheetMessage} history={history}
+      saveDisabled={unchanged(false)} dayOffDisabled={unchanged(true)}
       onDate={date => setDraft(value => ({ ...value, date }))} onMinutes={minutes => setDraft(value => ({ ...value, minutes }))}
       onNote={note => setDraft(value => ({ ...value, note }))} onReviewNote={setReviewNote} onView={setView}
       onSave={dayOff => void save(dayOff)} onReview={status => void review(status)} onHistory={loadHistory} onClose={closeSheet} />
@@ -258,6 +275,7 @@ const styles = StyleSheet.create({
   emptyCard: { gap: 8 },
   emptyTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.lg, color: Colors.gray500 },
   message: { fontFamily: Fonts.wantedMedium, fontSize: Type.sm, lineHeight: 19, color: Colors.action, paddingHorizontal: 4 },
+  messageBad: { color: Colors.danger },
   section: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.gray600, paddingHorizontal: 4, marginTop: 8 },
   list: { ...CardStyle, paddingHorizontal: 18 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 56, paddingVertical: 8 },

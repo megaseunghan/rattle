@@ -135,6 +135,8 @@ it('파트타이머 명세는 정규직 전환 후에도 저장된 원천징수�
   view.rerender(<PayslipScreen />);
   expect(screen.getAllByText('−33,000원')).toHaveLength(2); expect(screen.getByText('근무')).toBeTruthy(); expect(screen.getByText('0분')).toBeTruthy();
   expect(screen.queryByText(/3\.3%/)).toBeNull(); expect(screen.queryByText('200,000원')).toBeNull();
+  // 원천징수 명세의 과세 기준 0원은 의미 없는 줄이라 보이지 않는다(모르는 값처럼 보이지 않게).
+  expect(screen.queryByText('세금 계산 기준')).toBeNull();
   expect(screen.queryByText('비과세 수당')).toBeNull(); expect(screen.queryByText('기본급')).toBeNull();
 });
 it('과세 기준액이 누락된 과거 명세는 0원이나 현재 조건으로 추정하지 않는다', async () => {
@@ -143,10 +145,10 @@ it('과세 기준액이 누락된 과거 명세는 0원이나 현재 조건으�
   expect(screen.getAllByText('967,000원').length).toBeGreaterThan(0);
   expect(screen.getByText('세금 계산 기준')).toBeTruthy(); expect(screen.queryByText('세금 계산 기준 0원')).toBeNull();
 });
-it('저장된 과세 기준액 0원은 누락으로 취급하지 않고 공제 0원에 음수 기호를 붙이지 않는다', async () => {
+it('저장된 과세 기준액 0원은 누락으로 취급하지 않고(줄을 숨김) 공제 0원에 음수 기호를 붙이지 않는다', async () => {
   mockRead.mockResolvedValue({ ...payroll(0), taxable_base: 0 }); render(<PayslipScreen />);
-  await waitFor(() => expect(screen.getByText('세금 계산 기준')).toBeTruthy());
-  expect(screen.queryByText('확인 필요')).toBeNull(); expect(screen.queryByText('−0원')).toBeNull();
+  await waitFor(() => expect(screen.getByText('빼는 돈이 없어요')).toBeTruthy());
+  expect(screen.queryByText('세금 계산 기준')).toBeNull(); expect(screen.queryByText('확인 필요')).toBeNull(); expect(screen.queryByText('−0원')).toBeNull();
   // 0원인 공제 줄은 숨기고 합계만 남긴다(시안 WP-v1).
   expect(screen.queryByText('국민연금')).toBeNull(); expect(screen.getByText('빼는 돈이 없어요')).toBeTruthy();
   expect(screen.getAllByText('0원').length).toBeGreaterThan(0);

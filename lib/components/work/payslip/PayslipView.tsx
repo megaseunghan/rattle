@@ -50,7 +50,8 @@ export function PayslipView({ payroll, month }: { payroll: Payroll; month: numbe
       <Line label={`세전 합계${suffix}`} value={won(payroll.gross)} />
       {payroll.worked_minutes != null && <Line sub label="근무" value={durationText(Number(payroll.worked_minutes))} />}
       {payroll.applied_hourly_wage != null && <Line sub label="시급" value={won(Number(payroll.applied_hourly_wage))} />}
-      <Line sub label="세금 계산 기준" value={payroll.taxable_base == null ? null : won(payroll.taxable_base)} />
+      {/* 저장된 과세 기준이 0원이면(3.3% 원천징수·세전 0원 명세) 의미 없는 '0원' 줄을 보이지 않는다. 값이 빠진 명세만 '확인 필요'. */}
+      {(payroll.taxable_base == null || Number(payroll.taxable_base) > 0) && <Line sub label="세금 계산 기준" value={payroll.taxable_base == null ? null : won(payroll.taxable_base)} />}
     </View>
 
     <Text style={s.section} accessibilityRole="header">빼는 돈</Text>
