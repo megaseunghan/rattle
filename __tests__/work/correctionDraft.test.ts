@@ -64,3 +64,9 @@ describe('정정 요청 고치기 계산', () => {
     expect(correctionArgs(missing, { ...initialDraft(missing), mode: 'void', ...reason }, NOW)).toBeNull();
   });
 });
+
+it('종류 바꾸기도 1년 지난 기록은 막는다(원래 시각을 보내므로)', () => {
+  const old: CorrectionTarget = { workDate: '2025-11-01', kind: 'clock_in', punch: { id: 'old', punched_at: kst('2025-11-01', '09:00') } };
+  expect(draftProblem(old, { ...initialDraft(old), mode: 'kind', reason: '사유' }, NOW)).toBe('1년이 지난 기록은 고칠 수 없어요');
+  expect(draftProblem(old, { ...initialDraft(old), mode: 'void', reason: '사유' }, NOW)).toBe('');
+});

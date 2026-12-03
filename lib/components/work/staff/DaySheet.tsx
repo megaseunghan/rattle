@@ -83,21 +83,25 @@ export function DaySheet(props: DaySheetProps) {
   /** 뒤로 가도 고른 값이 남도록 마지막 고치기를 기억한다(보낸 뒤에는 지운다) */
   const kept = useRef<Editing | null>(null);
   const [sent, setSent] = useState(false);
+  /** 이 고치기에서 보낸 요청의 저장만 '보냈어요'로 닫는다(취소·다른 요청의 결과와 섞지 않는다) */
+  const sentHere = useRef(false);
   useEffect(() => { setConfirming(null); setOpen(false); setSent(false); kept.current = null; }, [cell?.date]);
   useEffect(() => {
-    if (!open || correctionOutcome !== 'saved') return;
-    setOpen(false); setSent(true); kept.current = null;
+    if (!open || correctionOutcome !== 'saved' || !sentHere.current) return;
+    sentHere.current = false; setOpen(false); setSent(true); kept.current = null;
   }, [open, correctionOutcome]);
   const title = cell ? longDateText(cell.date) : '';
   const future = !!cell && cell.date > today;
   function edit(kind: Kind) {
-    if (!cell) return;
+    // 요청 취소를 보내는 중에는 열지 않는다.
+    if (!cell || correctionOutcome === 'saving') return;
     const target = correctionTargetFor(cell, record, kind, nowMs);
     const key = `${cell.date}:${kind}:${target.punch?.id ?? 'add'}`;
     const previous = kept.current?.key === key ? kept.current : null;
     const next = previous ?? { key, target, draft: initialDraft(target) };
     kept.current = next;
     props.onResetCorrection();
+    sentHere.current = false;
     setSent(false); setConfirming(null); setEditing(next); setOpen(true);
   }
   function back() {
@@ -135,7 +139,7 @@ export function DaySheet(props: DaySheetProps) {
     return <BackableSheet visible={!!cell} title={correctionTitle(editing.target, editing.draft.mode)} onClose={close} onBack={back}>
       <CorrectionForm target={editing.target} draft={editing.draft} nowMs={nowMs} isManager={props.isManager} outcome={correctionOutcome}
         onChange={draft => { const next = { ...editing, draft }; kept.current = next; setEditing(next); }}
-        onSubmit={props.onSubmitCorrection} onShowRequests={() => { setOpen(false); props.onClose(); props.onShowRequests(); }} />
+        onSubmit={args => { sentHere.current = true; props.onSubmitCorrection(args); }} onShowRequests={() => { setOpen(false); props.onClose(); props.onShowRequests(); }} />
     </BackableSheet>;
   }
   return <BackableSheet visible={!!cell} title={title} onClose={close}>

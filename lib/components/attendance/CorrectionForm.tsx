@@ -3,6 +3,7 @@
  * 무엇을 고칠지 세 가지(시각이 달라요 / 출근·퇴근이었어요 / 잘못 찍었어요) → 시·분 휠(퇴근은 다음 날도) → 사유 → 요청하기.
  * 제목·뒤로는 담는 쪽(하루 시트·정정 요청 화면)이 `correctionTitle`로 그린다. 고른 값은 담는 쪽이 들고 있어 뒤로 가도 남는다.
  */
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
@@ -17,7 +18,6 @@ import {
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
 const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, '0'));
-const noop = () => undefined;
 
 /** useAttendanceCorrections의 보내기 결과 */
 export type CorrectionOutcome = '' | 'saving' | 'saved' | 'unknown' | 'failed' | 'cancelled';
@@ -42,9 +42,12 @@ function dayLabel(date: string): string {
 
 export function CorrectionForm({ target, draft, onChange, nowMs, isManager, outcome, onSubmit, onShowRequests }: CorrectionFormProps) {
   const locked = outcome === 'saving' || outcome === 'unknown';
+  // 휠이 관성으로 도는 동안에는 멈출 값이 정해지지 않았으므로 보내지 않는다.
+  const [hourMoving, setHourMoving] = useState(false);
+  const [minuteMoving, setMinuteMoving] = useState(false);
   const modes = availableModes(target);
   const problem = draftProblem(target, draft, nowMs);
-  const ready = canSubmit(target, draft, nowMs) && !locked;
+  const ready = canSubmit(target, draft, nowMs) && !locked && !hourMoving && !minuteMoving;
   const usesWheel = draft.mode === 'change' || draft.mode === 'add';
   const set = (patch: Partial<CorrectionDraft>) => { if (!locked) onChange({ ...draft, ...patch }); };
   function submit() {
@@ -83,10 +86,10 @@ export function CorrectionForm({ target, draft, onChange, nowMs, isManager, outc
       <View style={s.wheel}>
         <View style={s.band} pointerEvents="none" />
         <ClosingTimeWheel label="시" options={HOURS} index={draft.hour} disabled={locked} numeric
-          onChange={hour => set({ hour })} onMoving={noop} testID="correction-wheel-hour" />
+          onChange={hour => set({ hour })} onMoving={setHourMoving} testID="correction-wheel-hour" />
         <Text style={s.colon}>:</Text>
         <ClosingTimeWheel label="분" options={MINUTES} index={draft.minute} disabled={locked} numeric
-          onChange={minute => set({ minute })} onMoving={noop} testID="correction-wheel-minute" />
+          onChange={minute => set({ minute })} onMoving={setMinuteMoving} testID="correction-wheel-minute" />
       </View>
       {draft.dayOffset === 1 && <Text style={s.hint}>{dayLabel(addDays(target.workDate, 1))} 새벽에 퇴근했어요</Text>}
     </>}
@@ -97,7 +100,7 @@ export function CorrectionForm({ target, draft, onChange, nowMs, isManager, outc
       placeholder={draft.mode === 'add' ? '예: 매장폰이 꺼져 있었어요' : '예: 마감 정리하느라 늦게 찍었어요'} />
     {outcome === 'unknown' ? <>
       <View style={s.note} accessibilityLiveRegion="polite">
-        <Text style={s.noteTitle}>요청이 들어갔는지 확인하지 못했어요</Text>
+        <Text style={s.noteTitle}>앞서 보낸 요청이 처리됐는지 확인하지 못했어요</Text>
         <Text style={s.noteText}>같은 요청을 다시 보내기 전에 요청 기록을 먼저 확인해 주세요</Text>
       </View>
       <Pressable accessibilityRole="button" onPress={onShowRequests} style={[s.button, s.buttonGray]}>
@@ -116,7 +119,7 @@ const s = StyleSheet.create({
   row: { flexDirection: 'row', gap: 8, marginTop: 4, marginBottom: 12 },
   dayRow: { marginTop: 8, marginBottom: 0 },
   choice: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: Colors.gray100, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
-  dayChoice: { minHeight: 40 },
+  dayChoice: { minHeight: 44 },
   choiceOn: { backgroundColor: Colors.bg },
   choiceText: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, color: Colors.gray700 },
   choiceTextOn: { fontFamily: Fonts.wantedSemiBold, color: Colors.action },

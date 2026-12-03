@@ -104,12 +104,14 @@ export function currentRecordText(target: CorrectionTarget): string {
  */
 export function draftProblem(target: CorrectionTarget, draft: CorrectionDraft, nowMs: number): string {
   if (draft.reason.trim().length > REASON_MAX) return `사유는 ${REASON_MAX}자까지 적을 수 있어요`;
-  if (draft.mode === 'void' || draft.mode === 'kind') return '';
+  if (draft.mode === 'void') return '';
   const at = draftTime(target, draft);
   if (!at) return '';
   const ms = Date.parse(at);
   if (ms > nowMs + FUTURE_SLACK_MS) return '아직 오지 않은 시각이에요';
+  // 종류 바꾸기도 원래 시각을 보내므로 서버의 1년 기준을 똑같이 받는다.
   if (ms < nowMs - OLDEST_MS) return '1년이 지난 기록은 고칠 수 없어요';
+  if (draft.mode === 'kind') return '';
   if (draft.mode === 'change' && target.punch && kstTime(target.punch.punched_at) === kstTime(at)
     && kstDateOf(target.punch.punched_at) === kstDateOf(at)) return '지금 기록과 같은 시각이에요';
   if (target.partnerAt) {

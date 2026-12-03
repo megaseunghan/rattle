@@ -117,6 +117,21 @@ describe('직원 하루 시트', () => {
     expect(screen.getByText('11월 25일 수요일')).toBeTruthy();
   });
 
+  it('다른 요청의 저장 결과가 남아 있어도 새로 연 고치기는 닫히지 않는다', () => {
+    const cell = monthCell('2026-11-25', base);
+    render(<DaySheet {...props} correctionOutcome="saved" cell={cell} record={records.get(recordKey('e1', '2026-11-25'))!} dailyWork={null} />);
+    fireEvent.press(screen.getByText('수정 요청'));
+    expect(screen.getByText('출근 시각 고치기')).toBeTruthy();
+    expect(screen.queryByText('정정을 요청했어요')).toBeNull();
+  });
+
+  it('요청 취소를 보내는 중에는 고치기를 열지 않는다', () => {
+    const cell = monthCell('2026-11-25', base);
+    render(<DaySheet {...props} correctionOutcome="saving" cell={cell} record={records.get(recordKey('e1', '2026-11-25'))!} dailyWork={null} />);
+    fireEvent.press(screen.getByText('수정 요청'));
+    expect(screen.queryByText('출근 시각 고치기')).toBeNull();
+  });
+
   it('앞으로 올 날은 근무표만 보인다', () => {
     const cell = monthCell('2026-12-02', base);
     render(<DaySheet {...props} cell={cell} record={null} dailyWork={null} />);

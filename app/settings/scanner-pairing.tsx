@@ -34,7 +34,8 @@ export default function ScannerPhonesScreen() {
     <ErrorMessage message="사장님이나 점장님에게 매장폰 등록을 요청해 주세요" />
   </SafeAreaView>;
   const nowMs = Date.now();
-  const busy = list.outcome === 'saving' || list.outcome === 'unknown';
+  // 목록을 새로 받지 못했으면 지금 매장 목록인지 확신할 수 없으므로 해제를 막는다.
+  const busy = list.outcome === 'saving' || list.outcome === 'unknown' || list.error;
 
   function listCard() {
     if (list.loading) return <SkeletonGroup label="매장폰 목록 불러오는 중" style={s.card}>
@@ -42,7 +43,7 @@ export default function ScannerPhonesScreen() {
       {[0, 1].map(i => <View key={i} style={s.row}><Skeleton width={40} height={40} radius={12} />
         <View style={s.rowText}><Skeleton width="40%" height={15} /><Skeleton width="70%" height={12} radius={6} /></View></View>)}
     </SkeletonGroup>;
-    if (list.error && !list.rows.length) return <View style={[s.card, s.pad]}>
+    if (list.error) return <View style={[s.card, s.pad]}>
       <Text style={s.plain}>매장폰 목록을 불러오지 못했어요</Text>
       <Pressable accessibilityRole="button" style={s.retry} onPress={() => { void list.refetch(); }}><Text style={s.link}>다시 불러오기</Text></Pressable>
     </View>;

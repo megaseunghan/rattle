@@ -15,9 +15,10 @@ jest.mock('../../lib/components/AttendanceQrCode', () => ({ AttendanceQrCode: ({
 jest.mock('../../lib/hooks/useAttendanceScanners', () => ({ useAttendanceScanners: () => mockList }));
 jest.mock('../../lib/hooks/useScannerPairing', () => ({ useScannerPairing: () => mockPairing }));
 
-const NOW = Date.now();
+const NOW = Date.parse('2026-12-03T03:00:00Z');
 const phone = (id: string) => ({ id, store_id: 'store', label: '매장폰', created_by: 'o', created_at: '2026-11-20T01:00:00Z', last_seen_at: new Date(NOW).toISOString(), revoked_at: null, revoked_by: null });
 beforeEach(() => {
+  jest.spyOn(Date, 'now').mockReturnValue(NOW);
   [mockRevoke, mockIssue, mockRecheck, mockRefetch].forEach(fn => fn.mockReset());
   mockList = { allowed: true, loading: false, error: false, rows: [phone('a'), phone('b')], outcome: '', busyId: null, refetch: mockRefetch, revoke: mockRevoke, recheck: mockRecheck };
   mockPairing = { allowed: true, loading: false, error: '', qr: 'pairing-qr', expiresAt: NOW + 125_000, expired: false, issue: mockIssue };
@@ -66,4 +67,13 @@ it('권한이 없으면 목록과 등록 버튼을 보이지 않는다', () => {
   render(<ScannerPhonesScreen />);
   expect(screen.queryByText('새 매장폰 등록하기')).toBeNull();
   expect(screen.getByText('사장님이나 점장님에게 매장폰 등록을 요청해 주세요')).toBeTruthy();
+});
+
+afterEach(() => { jest.restoreAllMocks(); });
+
+it('목록을 새로 받지 못하면 남은 목록을 보이지 않고 해제도 막는다', () => {
+  mockList = { ...mockList, error: true };
+  render(<ScannerPhonesScreen />);
+  expect(screen.getByText('매장폰 목록을 불러오지 못했어요')).toBeTruthy();
+  expect(screen.queryByText('해제')).toBeNull();
 });

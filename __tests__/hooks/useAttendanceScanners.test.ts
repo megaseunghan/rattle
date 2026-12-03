@@ -3,8 +3,9 @@ import { useAttendanceScanners } from '../../lib/hooks/useAttendanceScanners';
 
 let mockMode = 'self';
 let mockCanManage = true;
+let mockStore = 'store';
 const mockList = jest.fn(), mockRevoke = jest.fn();
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'owner' }, store: { id: 'store' }, devPreviewMode: mockMode, canManageStore: mockCanManage, permissionRevision: '1' }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'owner' }, store: { id: mockStore }, devPreviewMode: mockMode, canManageStore: mockCanManage, permissionRevision: '1' }) }));
 jest.mock('../../lib/services/attendance', () => ({
   getAttendanceScanners: (...args: unknown[]) => mockList(...args),
   revokeAttendanceScanner: (...args: unknown[]) => mockRevoke(...args),
@@ -13,7 +14,7 @@ const phone = (id: string, revoked: string | null = null) => ({ id, store_id: 's
 const page = (rows: unknown[]) => ({ status: 'success', data: { rows, nextOffset: null } });
 
 beforeEach(() => {
-  mockMode = 'self'; mockCanManage = true;
+  mockMode = 'self'; mockCanManage = true; mockStore = 'store';
   mockList.mockReset().mockResolvedValue(page([phone('a'), phone('b'), phone('old', '2026-11-25T00:00:00Z')]));
   mockRevoke.mockReset();
 });
@@ -22,7 +23,7 @@ it('해제된 매장폰은 목록에서 뺀다', async () => {
   const { result } = renderHook(() => useAttendanceScanners());
   await waitFor(() => expect(result.current.loading).toBe(false));
   expect(result.current.rows.map(row => row.id)).toEqual(['a', 'b']);
-  expect(mockList).toHaveBeenCalledWith('store', { pageSize: 50 });
+  expect(mockList).toHaveBeenCalledWith('store', { offset: 0, pageSize: 50 });
 });
 
 it('미리보기나 권한 없는 사람은 조회하지 않는다', async () => {
@@ -76,4 +77,36 @@ it('서버가 거절하면 실패로 알린다', async () => {
   await act(async () => { await result.current.revoke('a'); });
   expect(result.current.outcome).toBe('failed');
   expect(result.current.rows.map(row => row.id)).toEqual(['a', 'b']);
+});
+
+it('매장을 바꾼 뒤 조회가 실패하면 이전 매장 목록을 비우고 해제하지 않는다', async () => {
+  const { result, rerender } = renderHook(() => useAttendanceScanners());
+  await waitFor(() => expect(result.current.rows).toHaveLength(2));
+  mockList.mockResolvedValue({ status: 'unknown', error: { code: 'ATTENDANCE_TIMEOUT' } });
+  mockStore = 'other-store'; rerender({});
+  await waitFor(() => expect(result.current.error).toBe(true));
+  expect(result.current.rows).toEqual([]);
+  await act(async () => { await result.current.revoke('a'); });
+  expect(mockRevoke).not.toHaveBeenCalled();
+});
+
+it('같은 매장에서 다시 받기가 실패하면 해제를 막는다', async () => {
+  const { result } = renderHook(() => useAttendanceScanners());
+  await waitFor(() => expect(result.current.rows).toHaveLength(2));
+  mockList.mockRejectedValue(new Error('network'));
+  await act(async () => { await result.current.refetch(); });
+  expect(result.current.error).toBe(true);
+  await act(async () => { await result.current.revoke('a'); });
+  expect(mockRevoke).not.toHaveBeenCalled();
+});
+
+it('해제된 행이 많아도 다음 쪽까지 받아 사용 중인 매장폰을 모두 보인다', async () => {
+  const revoked = Array.from({ length: 50 }, (_, i) => phone(`old${i}`, '2026-11-25T00:00:00Z'));
+  mockList.mockReset()
+    .mockResolvedValueOnce({ status: 'success', data: { rows: revoked, nextOffset: 50 } })
+    .mockResolvedValueOnce({ status: 'success', data: { rows: [phone('kept')], nextOffset: null } });
+  const { result } = renderHook(() => useAttendanceScanners());
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  expect(result.current.rows.map(row => row.id)).toEqual(['kept']);
+  expect(mockList).toHaveBeenLastCalledWith('store', { offset: 50, pageSize: 50 });
 });

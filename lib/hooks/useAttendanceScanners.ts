@@ -9,8 +9,10 @@ import { getAttendanceScanners, revokeAttendanceScanner } from '../services/atte
 import type { AttendanceScanner } from '../../types';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
 
-/** 한 매장에 매장폰이 이보다 많을 일은 없다고 본다(넘으면 앞에서부터 보인다) */
+/** 해제된 행도 함께 오므로 끝까지 이어 받는다(다시 등록할 때마다 행이 쌓인다) */
 const PAGE_SIZE = 50;
+/** 끝없이 받지 않게 막는 상한(50 × 20 = 1,000행) */
+const MAX_PAGES = 20;
 
 export type ScannerRevokeOutcome = '' | 'saving' | 'revoked' | 'unknown' | 'failed';
 
@@ -36,15 +38,24 @@ export function useAttendanceScanners(active = true) {
   const load = useCallback(async (): Promise<AttendanceScanner[] | null> => {
     if (!store || !allowed) { setState({ scope, rows: [], loading: false, error: false, outcome: '', busyId: null }); return null; }
     const version = ++request.current;
+    // 다른 매장·계정의 목록이 남아 있으면 실패해도 보이거나 해제되지 않게 비운다.
+    const fail = () => setState(old => old.scope === scope ? { ...old, loading: false, error: true }
+      : { scope, rows: [], loading: false, error: true, outcome: '', busyId: null });
     try {
-      const result = await getAttendanceScanners(store.id, { pageSize: PAGE_SIZE });
-      if (identity.current !== scope || request.current !== version) return null;
-      if (result.status !== 'success') { setState(old => ({ ...old, scope, loading: false, error: true })); return null; }
-      const rows = result.data.rows.filter(row => !row.revoked_at);
+      const all: AttendanceScanner[] = [];
+      let offset: number | null = 0;
+      for (let page = 0; offset !== null && page < MAX_PAGES; page++) {
+        const result = await getAttendanceScanners(store.id, { offset, pageSize: PAGE_SIZE });
+        if (identity.current !== scope || request.current !== version) return null;
+        if (result.status !== 'success') { fail(); return null; }
+        all.push(...result.data.rows);
+        offset = result.data.nextOffset;
+      }
+      const rows = all.filter(row => !row.revoked_at);
       setState(old => ({ ...(old.scope === scope ? old : { outcome: '', busyId: null }), scope, rows, loading: false, error: false }));
       return rows;
     } catch {
-      if (identity.current === scope && request.current === version) setState(old => ({ ...old, scope, loading: false, error: true }));
+      if (identity.current === scope && request.current === version) fail();
       return null;
     }
   }, [scope, store?.id, allowed]);
@@ -53,7 +64,9 @@ export function useAttendanceScanners(active = true) {
   useEffect(() => { busy.current = false; if (!active) return; void load(); return () => { request.current++; }; }, [load, active]);
 
   async function revoke(id: string) {
-    if (busy.current || !allowed || !canWrite() || identity.current !== scope || !state.rows.some(row => row.id === id)) return;
+    // 목록을 새로 받지 못한 동안(error)에는 지금 매장 목록인지 확신할 수 없으므로 해제하지 않는다.
+    if (busy.current || !allowed || !canWrite() || identity.current !== scope || state.scope !== scope || state.error
+      || !state.rows.some(row => row.id === id)) return;
     busy.current = true;
     setState(old => ({ ...old, outcome: 'saving', busyId: id }));
     try {

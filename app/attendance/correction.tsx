@@ -1,10 +1,11 @@
 /**
  * S50 출퇴근 정정 요청(시안 ATT v1). 평소에는 내 근무 하루 시트 안에서 고치고, 이 화면은 바깥에서 들어올 때 쓴다:
- * - 퇴근 누락 알림: punchId로 그 기록을 바로 고친다.
+ * - 알림(punchId): 퇴근 누락 알림은 짝 없는 출근 기록을 가리키므로, 그날 출근·퇴근 줄에서 고른다(빠진 퇴근 추가). 퇴근 기록이면 바로 고친다.
  * - 예전 링크(addAt·addKind): 빠진 기록 추가.
  * - 내 출퇴근 QR의 '정정 요청하기'(값 없음): 오늘 출근·퇴근 줄에서 고른다. 다른 날은 내 근무 달력에서 고친다.
+ * 확인을 기다리는 요청이 있는 줄은 '확인 대기'로 보이고 다시 보내지 않는다. 뒤로 갔다 와도 적던 값은 남는다.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -24,17 +25,38 @@ import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { CorrectionForm, type CorrectionOutcome } from '../../lib/components/attendance/CorrectionForm';
 import { correctionTitle, initialDraft, KIND_LABEL, type CorrectionDraft, type CorrectionTarget, type PunchKind } from '../../lib/work/correctionDraft';
-import { kstDate, kstDateOf, kstTime, longDateText } from '../../lib/work/dates';
+import { addDays, kstDate, kstDateOf, kstTime, longDateText } from '../../lib/work/dates';
+import type { AttendanceCorrectionWithHistory } from '../../types';
 
-type TodayPunch = { id: string; punched_at: string; work_date?: string } | undefined;
+type DayPunch = { id: string; punched_at: string; work_date?: string } | undefined;
+/** 빠진 퇴근 기본값: 출근 뒤 8시간(지금보다 늦으면 지금) */
+const DEFAULT_SHIFT_MS = 8 * 60 * 60 * 1000;
 
-function todayTarget(kind: PunchKind, start: TodayPunch, end: TodayPunch, today: string): CorrectionTarget {
+/** 그날 출근·퇴근 한 줄을 고치기 대상으로. 빠진 기록의 기본 시각은 지금을 넘지 않는다 */
+export function dayTarget(kind: PunchKind, start: DayPunch, end: DayPunch, fallbackDate: string, nowMs: number): CorrectionTarget {
   const punch = kind === 'clock_in' ? start : end;
   const partner = kind === 'clock_in' ? end : start;
   // 퇴근은 짝 출근의 근무일(익일 퇴근도 전날 근무)을 따른다.
   const anchor = kind === 'clock_out' && start ? start : punch;
-  const workDate = anchor ? anchor.work_date ?? kstDateOf(anchor.punched_at) : today;
-  return { workDate, kind, punch: punch ? { id: punch.id, punched_at: punch.punched_at } : null, partnerAt: partner?.punched_at ?? null };
+  const workDate = anchor ? anchor.work_date ?? kstDateOf(anchor.punched_at) : fallbackDate;
+  let defaultAt: string | null = null;
+  if (!punch) {
+    const planned = kind === 'clock_out' && start ? Date.parse(start.punched_at) + DEFAULT_SHIFT_MS
+      : Date.parse(`${workDate}T${kind === 'clock_in' ? '09:00' : '18:00'}:00+09:00`);
+    defaultAt = new Date(Math.min(planned, nowMs)).toISOString();
+  }
+  return { workDate, kind, punch: punch ? { id: punch.id, punched_at: punch.punched_at } : null, partnerAt: partner?.punched_at ?? null, defaultAt };
+}
+
+/** 그 줄에 확인을 기다리는 요청이 있는지(기록이 있으면 대상 기록, 없으면 같은 날 같은 종류 추가 요청) */
+export function pendingForLine(rows: readonly AttendanceCorrectionWithHistory[], date: string, kind: PunchKind, punchId?: string) {
+  return rows.find(row => {
+    if (row.status !== 'pending') return false;
+    if (punchId) return row.target_punch_id === punchId;
+    if (row.action !== 'add' || row.kind !== kind || !row.requested_time) return false;
+    const requested = kstDateOf(row.requested_time);
+    return requested === date || kind === 'clock_out' && requested === addDays(date, 1);
+  });
 }
 
 export default function AttendanceCorrectionScreen() {
@@ -50,30 +72,39 @@ export default function AttendanceCorrectionScreen() {
   const reminder = useAttendanceCorrectionTarget(employee?.id, punchId);
   const [picked, setPicked] = useState<PunchKind | null>(null);
   const [draft, setDraft] = useState<CorrectionDraft | null>(null);
+  /** 대상별로 적던 값(뒤로 갔다 와도 남는다) */
+  const drafts = useRef(new Map<string, CorrectionDraft>());
   const nowMs = Date.now();
   const todayDate = kstDate(nowMs);
+  const reminderRow = reminder.row;
+  // 짝 없는 출근(퇴근 누락 알림)은 그날 줄에서 고른다. 퇴근 기록은 바로 고친다.
+  const reminderDay = !!reminderRow && reminderRow.kind === 'clock_in';
+  const picking = !addAt && (!punchId || reminderDay);
+  const dayStart: DayPunch = reminderDay ? reminderRow ?? undefined : today.start;
+  const dayEnd: DayPunch = reminderDay ? undefined : today.end;
+  const dayDate = reminderDay && reminderRow ? reminderRow.work_date : todayDate;
 
   const target: CorrectionTarget | null = useMemo(() => {
-    if (punchId) {
-      const row = reminder.row;
-      return row ? { workDate: row.work_date, kind: row.kind, punch: { id: row.id, punched_at: row.punched_at }, partnerAt: null } : null;
+    if (punchId && reminderRow && !reminderDay) {
+      return { workDate: reminderRow.work_date, kind: reminderRow.kind, punch: { id: reminderRow.id, punched_at: reminderRow.punched_at }, partnerAt: null };
     }
     if (addAt) return { workDate: kstDateOf(addAt), kind: addKind, punch: null, defaultAt: addAt };
-    return picked ? todayTarget(picked, today.start, today.end, todayDate) : null;
-  }, [punchId, reminder.row, addAt, addKind, picked, today.start, today.end, todayDate]);
+    return picked ? dayTarget(picked, dayStart, dayEnd, dayDate, nowMs) : null;
+  // nowMs는 대상이 정해질 때만 쓴다(매 렌더 새로 만들지 않는다).
+  }, [punchId, reminderRow, reminderDay, addAt, addKind, picked, dayStart, dayEnd, dayDate]);
   const targetKey = target ? `${target.workDate}:${target.kind}:${target.punch?.id ?? 'add'}` : '';
-  // 대상이 바뀔 때만 처음 값으로 되돌린다(같은 대상이면 고른 값을 지킨다).
-  useEffect(() => { setDraft(target ? initialDraft(target) : null); }, [targetKey]);
+  // 대상이 바뀔 때만 그 대상의 값으로 바꾼다(처음이면 처음 값).
+  useEffect(() => { setDraft(target ? drafts.current.get(targetKey) ?? initialDraft(target) : null); }, [targetKey]);
+  function changeDraft(next: CorrectionDraft) { drafts.current.set(targetKey, next); setDraft(next); }
 
   const outcome = requests.outcome as CorrectionOutcome;
   const saved = outcome === 'saved';
   useConfirmLeave(!!draft?.reason.trim() && !saved || outcome === 'saving', { blockLeave: outcome === 'saving' });
   const previewing = devPreviewMode !== 'self';
-  const picking = !punchId && !addAt;
   const title = saved ? '정정 요청' : target && draft ? correctionTitle(target, draft.mode) : '출퇴근 기록 고치기';
   function goBack() {
     if (outcome === 'saving') return;
-    if (picking && picked && !saved) { setPicked(null); requests.resetOutcome(); return; }
+    if (picking && picked && !saved) { setPicked(null); return; }
     router.back();
   }
 
@@ -90,11 +121,12 @@ export default function AttendanceCorrectionScreen() {
     </View>;
     if (punchId && reminder.loading) return <Loading />;
     if (punchId && (reminder.error || !reminder.row)) return <ErrorMessage message={reminder.error || '기록을 확인하지 못했어요. 내 근무 달력에서 다시 골라 주세요'} />;
-    if (picking && !picked) return <TodayPick loading={today.loading} error={!!today.error} start={today.start} end={today.end} today={todayDate}
+    if (picking && !picked) return <DayPick loading={reminderDay ? false : today.loading || requests.loading} error={!reminderDay && !!today.error}
+      start={dayStart} end={dayEnd} date={dayDate} isToday={dayDate === todayDate} rows={requests.rows}
       onRetry={() => { void today.refetch(); }} onPick={kind => { requests.resetOutcome(); setPicked(kind); }} />;
     if (!target || !draft) return <Loading />;
     return <View style={s.card}>
-      <CorrectionForm target={target} draft={draft} onChange={setDraft} nowMs={nowMs} isManager={storeRole === 'manager'} outcome={outcome}
+      <CorrectionForm target={target} draft={draft} onChange={changeDraft} nowMs={nowMs} isManager={storeRole === 'manager'} outcome={outcome}
         onSubmit={args => { void requests.submit(args); }} onShowRequests={() => router.replace('/attendance/corrections')} />
     </View>;
   }
@@ -113,15 +145,23 @@ function Loading() {
   </SkeletonGroup>;
 }
 
-function TodayPick({ loading, error, start, end, today, onRetry, onPick }: {
-  loading: boolean; error: boolean; start: TodayPunch; end: TodayPunch; today: string; onRetry: () => void; onPick: (kind: PunchKind) => void;
+function DayPick({ loading, error, start, end, date, isToday, rows, onRetry, onPick }: {
+  loading: boolean; error: boolean; start: DayPunch; end: DayPunch; date: string; isToday: boolean;
+  rows: readonly AttendanceCorrectionWithHistory[]; onRetry: () => void; onPick: (kind: PunchKind) => void;
 }) {
   if (loading) return <Loading />;
   if (error) return <ErrorMessage message="오늘 출퇴근 기록을 불러오지 못했어요" onRetry={onRetry} />;
-  const working = !!start && !end;
+  // 오늘 출근만 있으면 근무 중이다. 지난 날(퇴근 누락 알림)은 퇴근을 추가할 수 있다.
+  const working = isToday && !!start && !end;
   const line = (kind: PunchKind) => {
     const punch = kind === 'clock_in' ? start : end;
     const busy = kind === 'clock_out' && working;
+    const pending = pendingForLine(rows, date, kind, punch?.id);
+    if (pending) return <View key={kind} style={s.row}>
+      <Text style={s.rowLabel}>{KIND_LABEL[kind]}</Text>
+      {punch ? <NumericText style={s.rowValue}>{kstTime(punch.punched_at)}</NumericText> : <Text style={[s.rowValue, s.rowMuted]}>기록 없음</Text>}
+      <View style={s.chip}><Text style={s.chipText}>확인 대기</Text></View>
+    </View>;
     return <View key={kind} style={s.row}>
       <Text style={s.rowLabel}>{KIND_LABEL[kind]}</Text>
       {punch ? <NumericText style={s.rowValue}>{kstTime(punch.punched_at)}</NumericText>
@@ -132,9 +172,9 @@ function TodayPick({ loading, error, start, end, today, onRetry, onPick }: {
     </View>;
   };
   return <View style={s.card}>
-    <Text style={s.cardTitle}>오늘 · {longDateText(today)}</Text>
+    <Text style={s.cardTitle}>{isToday ? `오늘 · ${longDateText(date)}` : longDateText(date)}</Text>
     {line('clock_in')}{line('clock_out')}
-    <Text style={s.note}>다른 날 기록은 내 근무 달력에서 날짜를 눌러 고쳐요</Text>
+    <Text style={s.note}>{isToday ? '다른 날 기록은 내 근무 달력에서 날짜를 눌러 고쳐요' : '확인을 기다리는 요청은 정정 요청 내역에서 취소할 수 있어요'}</Text>
   </View>;
 }
 
@@ -150,6 +190,8 @@ const s = StyleSheet.create({
   rowMuted: { fontFamily: Fonts.wantedMedium, fontSize: Type.md, fontWeight: '500', color: Colors.gray400 },
   rowWorking: { color: Colors.positive },
   action: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' },
+  chip: { borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2, backgroundColor: Colors.bg },
+  chipText: { fontFamily: Fonts.wantedSemiBold, fontSize: 12, color: Colors.action },
   link: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.base, color: Colors.action },
   note: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, lineHeight: 20, color: Colors.gray500, marginTop: 6 },
   doneTitle: { fontFamily: Fonts.wantedBold, fontSize: Type.lg, color: Colors.black },

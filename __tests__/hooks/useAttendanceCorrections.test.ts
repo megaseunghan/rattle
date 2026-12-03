@@ -30,3 +30,26 @@ it('새 고치기를 열면 지난 보내기 결과를 지운다', async () => {
   act(() => result.current.resetOutcome());
   expect(result.current.outcome).toBe('');
 });
+
+const addArgs = { p_action: 'add', p_target_punch_id: null, p_kind: 'clock_out', p_time: '2026-11-18T09:00:00.000Z', p_reason: '추가' } as any;
+it('보내기 결과를 모르면 새 고치기를 열어도 잠금이 풀리지 않아 두 번 보내지 않는다', async () => {
+  mockSubmit.mockResolvedValue({ status: 'unknown' });
+  const { result } = renderHook(() => useAttendanceCorrections('employee'));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(result.current.outcome).toBe('unknown');
+  act(() => result.current.resetOutcome());
+  expect(result.current.outcome).toBe('unknown');
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+});
+it('결과를 몰랐던 요청이 다시 받은 목록에 확인 대기로 있으면 보낸 것으로 본다', async () => {
+  mockSubmit.mockResolvedValue({ status: 'unknown' });
+  const { result } = renderHook(() => useAttendanceCorrections('employee'));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  mockRead.mockResolvedValue({ status: 'success', data: { rows: [
+    { id: 'landed', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: '2026-11-18T18:00:00+09:00' },
+  ] } });
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(result.current.outcome).toBe('saved');
+});
