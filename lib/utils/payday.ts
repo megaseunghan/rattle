@@ -148,3 +148,21 @@ export function describePaySchedule(closeDay: number, offset: 0 | 1, payDay: num
   const period = closeDay === STORE_LAST_DAY ? '이번 달 1일~말일' : `전달 ${closeDay + 1}일~이번 달 ${closeDay}일`;
   return `${period} 근무분을 ${offset === 1 ? '다음 달' : '이번 달'} ${dayLabel(payDay)}에 줘요.`;
 }
+
+/** 마감 달(year·month)의 급여 마감일. 말일(0)이나 그 달에 없는 날은 말일로 본다. 쉬는 날이어도 옮기지 않는다. */
+export function closeDateFor(closeDay: number, year: number, month: number): string {
+  return ymd(year, month, resolveDay(year, month, closeDay));
+}
+
+/** 오늘이 급여 마감일이면 마감 달 'YYYY-MM'(S22 급여 마감 홈 알림). 아니면 null. */
+export function findCloseDayMonth(closeDay: number, today: string): string | null {
+  const [year, month] = today.split('-').map(Number);
+  return closeDateFor(closeDay, year, month) === today ? today.slice(0, 7) : null;
+}
+
+/** 홈 알림 '11월 급여를 마감할 날이에요 / 명세를 살펴보고 정산을 마쳐 주세요 · 지급일 12월 10일(목)' */
+export function closeDayAlertCopy(yearMonth: string, payday: string | null): { title: string; body: string } {
+  const month = Number(yearMonth.slice(5, 7));
+  const body = '명세를 살펴보고 정산을 마쳐 주세요';
+  return { title: `${month}월 급여를 마감할 날이에요`, body: payday ? `${body} · 지급일 ${formatMonthDayWeekday(payday)}` : body };
+}

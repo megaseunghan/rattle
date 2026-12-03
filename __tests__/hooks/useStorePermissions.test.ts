@@ -10,7 +10,8 @@ let mockHasStore = true;
 const mockRefetch = jest.fn();
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
   user: { id: 'u' }, store: mockHasStore ? { id: 's' } : null, currentRole: mockRole, canManageStore: mockRole === 'admin' && mockPreview === 'self',
-  storeRole: mockPreview === 'part_time' ? 'part_timer' : mockRole === 'admin' ? 'manager' : mockEmployment === 'regular' ? 'employee' : 'part_timer',
+  // AuthContext와 같게: 미리보기면 part_time→part_timer, 그 밖→employee
+  storeRole: mockPreview === 'part_time' ? 'part_timer' : mockPreview !== 'self' ? 'employee' : mockRole === 'admin' ? 'manager' : mockEmployment === 'regular' ? 'employee' : 'part_timer',
   permissionsReady: mockRole === 'admin' || (!mockLoading && !mockError && !!mockEmployment),
   devPreviewMode: mockPreview, devPreviewEmployeeId: null, canReadFinancials: false,
 }) }));
@@ -49,4 +50,22 @@ it('선택 매장이 없으면 조회·쓰기 권한을 열지 않는다', () =>
   mockHasStore = false; mockRole = 'admin';
   const { result } = renderHook(() => useStorePermissions());
   expect(result.current).toMatchObject({ canReadRecipes: false, canManageRecipes: false, canManageStock: false, canAdjustStock: false });
+});
+// 재료 단가·레시피 원가 보기: 사장·점장·정규직 ○, 파트타이머 ✕(권한 표 2026-12-03). 미리보기는 보는 역할 기준(쓰기는 막힘).
+it.each([
+  ['파트타이머', 'member', 'part_time', 'self', false],
+  ['정규직', 'member', 'regular', 'self', true],
+  ['사장·점장', 'admin', null, 'self', true],
+  ['직원 미리보기', 'admin', null, 'regular', true],
+  ['파트 미리보기', 'admin', null, 'part_time', false],
+] as const)('%s의 원가 보기 권한', (_label, role, employment, preview, expected) => {
+  mockRole = role; mockEmployment = employment; mockPreview = preview;
+  const { result } = renderHook(() => useStorePermissions());
+  expect(result.current.canSeeCost).toBe(expected);
+  if (preview !== 'self') expect(result.current.canManageRecipes).toBe(false);
+});
+it('권한 확인 전에는 원가를 보지 않는다', () => {
+  mockLoading = true;
+  const { result } = renderHook(() => useStorePermissions());
+  expect(result.current.canSeeCost).toBe(false);
 });

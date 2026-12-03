@@ -12,18 +12,21 @@ interface StoreAppBarProps {
   name: string;
   /** 화면 이름. 있으면 '매장 이름 › 화면 이름'으로 보인다. */
   title?: string;
-  unreadCount: number;
-  onNotifications: () => void;
+  unreadCount?: number;
+  /** 없으면 알림 버튼 자리를 비워 둔다(입력 화면처럼 다른 데로 나가지 않게 할 때). */
+  onNotifications?: () => void;
   /** 바로가기·상세 화면: 왼쪽 ‹ 뒤로. */
   onBack?: () => void;
   /** 더보기 탭: 매장 이름을 눌러 매장을 바꾼다. */
   onStorePress?: () => void;
+  /** 알림 왼쪽 작은 +(S07 재고·레시피 추가 입구). label은 화면 읽기용. */
+  action?: { label: string; onPress: () => void };
 }
 
-type Focus = 'back' | 'store' | 'notifications' | null;
+type Focus = 'back' | 'store' | 'action' | 'notifications' | null;
 
 /** The tab shell owns this toolbar: it stays in place while only page contents move. */
-export function StoreAppBar({ name, title, unreadCount, onNotifications, onBack, onStorePress }: StoreAppBarProps) {
+export function StoreAppBar({ name, title, unreadCount = 0, onNotifications, onBack, onStorePress, action }: StoreAppBarProps) {
   const [focused, setFocused] = useState<Focus>(null);
   const focusProps = (key: Exclude<Focus, null>) => ({ onFocus: () => setFocused(key), onBlur: () => setFocused(null) });
   return <View style={styles.bar}>
@@ -31,6 +34,7 @@ export function StoreAppBar({ name, title, unreadCount, onNotifications, onBack,
       style={({ pressed }) => [styles.button, pressed && styles.pressed, focused === 'back' && styles.focused]}>
       <AppIcon name="chevron-back" size={24} color={Colors.gray700} accessible={false} />
     </Pressable> : <View style={styles.spacer} />}
+    {action && <View style={styles.spacer} />}
     {onStorePress ? <Pressable onPress={onStorePress} {...focusProps('store')} accessibilityRole="button" accessibilityLabel={`${name}, 매장 바꾸기`}
       style={({ pressed }) => [styles.center, styles.storeButton, pressed && styles.pressed, focused === 'store' && styles.focused]}>
       <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail" accessible={false}>{name}</Text>
@@ -43,12 +47,16 @@ export function StoreAppBar({ name, title, unreadCount, onNotifications, onBack,
       <Image source={require('../../assets/Rattle_96x96.png')} style={styles.logo} resizeMode="contain" accessible={false} />
       <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail" accessible={false}>{name}</Text>
     </View>}
-    <Pressable onPress={onNotifications} {...focusProps('notifications')}
+    {action && <Pressable onPress={action.onPress} {...focusProps('action')} accessibilityRole="button" accessibilityLabel={action.label}
+      style={({ pressed }) => [styles.button, pressed && styles.pressed, focused === 'action' && styles.focused]}>
+      <AppIcon name="add" size={26} color={Colors.gray700} accessible={false} />
+    </Pressable>}
+    {onNotifications ? <Pressable onPress={onNotifications} {...focusProps('notifications')}
       style={({ pressed }) => [styles.button, pressed && styles.pressed, focused === 'notifications' && styles.focused]}
       accessibilityLabel={unreadCount > 0 ? `알림, 읽지 않은 알림 ${unreadCount}개` : '알림'} accessibilityRole="button">
       <AppIcon name="notifications-outline" size={24} color={Colors.gray700} accessible={false} />
       {unreadCount > 0 && <View style={styles.dot} accessible={false} />}
-    </Pressable>
+    </Pressable> : <View style={styles.spacer} />}
   </View>;
 }
 

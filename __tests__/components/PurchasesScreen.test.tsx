@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ScrollView } from 'react-native';
 import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { PurchasesScreen } from '../../app/purchases/index';
@@ -31,6 +31,10 @@ jest.mock('../../lib/components/CategoryManageModal', () => ({ CategoryManageMod
   return visible ? <Text>카테고리 관리 열림</Text> : null;
 } }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: any) => children, useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
+let mockTempCount = 0;
+const mockTempReload = jest.fn();
+jest.mock('../../lib/hooks/usePurchaseTempDrafts', () => ({ usePurchaseTempDrafts: () => ({
+  drafts: Array.from({ length: mockTempCount }, (_, i) => ({ id: `t${i}` })), loaded: true, reload: mockTempReload, save: jest.fn(), remove: jest.fn() }) }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, children }: any) => {
   const { Text, View } = require('react-native');
@@ -43,7 +47,7 @@ const p = (id: string, date: string, amount: number, extra: Record<string, unkno
 beforeEach(() => {
   jest.clearAllMocks();
   mockManager = true; mockErrorMonth = null; mockViewState = {}; mockMonth = '2026-10';
-  mockByMonth = {};
+  mockByMonth = {}; mockTempCount = 0;
 });
 
 async function renderScreen() {
@@ -180,4 +184,21 @@ it('카테고리 줄을 누르면 거르기 안내가 보이게 맨 위로 올�
   fireEvent.press(screen.getByRole('button', { name: /^식자재 1,000원/ }));
   expect(scrollTo).toHaveBeenCalledWith({ y: 0, animated: true });
   scrollTo.mockRestore();
+});
+
+it('임시 저장한 매입이 있으면 회색 안내로 알리고 이어서 적기는 등록 화면을 연다(날짜 없이)', async () => {
+  mockTempCount = 2;
+  await renderScreen();
+  expect(screen.getByText('임시 저장한 매입이 2건 있어요')).toBeTruthy();
+  fireEvent.press(screen.getByText('이어서 적기'));
+  expect(router.push).toHaveBeenCalledWith('/purchases/new');
+  // 돌아올 때 다시 읽도록 화면 포커스에 걸어 둔다.
+  const focus = jest.mocked(useFocusEffect).mock.calls.at(-1)?.[0] as (() => void);
+  focus();
+  expect(mockTempReload).toHaveBeenCalled();
+});
+
+it('임시 저장이 없으면 안내를 보이지 않는다', async () => {
+  await renderScreen();
+  expect(screen.queryByText(/임시 저장한 매입이/)).toBeNull();
 });

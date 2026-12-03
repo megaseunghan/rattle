@@ -15,6 +15,7 @@ import { clearLegacyPosCache } from '../query/legacyPosCache';
 import { setExpenseCategorySession } from '../utils/expenseCategorySession';
 
 import { clearAttendanceDeviceCredentials } from '../services/attendanceCredentials';
+import { clearPurchaseTempDraftsForUser } from '../services/purchaseTempDrafts';
 
 const LAST_STORE_ID_KEY = 'LAST_STORE_ID';
 const STORE_ACCESS_REFRESH_MS = 5 * 60_000;
@@ -194,7 +195,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     accessController.current?.abort();
     storeRequestId.current += 1;
     authRequestId.current += 1;
-    if (previousUserId) await clearAttendanceDeviceCredentials(previousUserId);
+    if (previousUserId) {
+      await clearAttendanceDeviceCredentials(previousUserId);
+      // 매입 임시 저장(기기 안)도 그 사용자 것만 지운다. 실패해도 로그아웃은 진행한다(키가 사용자별이라 다른 계정에 보이지 않는다).
+      await clearPurchaseTempDraftsForUser(previousUserId).catch(() => {});
+    }
     authenticatedUserId.current = null;
     lastPermissions.current = null;
     await clearQueryData();
@@ -256,6 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const previousUserId = authenticatedUserId.current;
         if (previousUserId && previousUserId !== session?.user?.id) {
           void clearAttendanceDeviceCredentials(previousUserId);
+          void clearPurchaseTempDraftsForUser(previousUserId).catch(() => {});
         }
         if (session?.user) {
           const user = session.user;

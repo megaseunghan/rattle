@@ -59,6 +59,12 @@ async function monthlyRows(stores: Store[], months: string[], scope?: string): P
     return toStorePnl(store, row.revenue, row.operatingProfit, row.purchaseCost, row.laborCost, row.fixedExpense + row.variableExpense);
   }));
 }
+/** S09 전체 매장: 매장 × 달 매출·영업이익 표. 월 요약 캐시(fetchFinancialSummary 묶음 조회)를 그대로 쓴다. */
+export async function getMultiStoreMonthGrid(stores: Store[], months: string[], scope: string): Promise<Record<string, Record<string, { revenue: number; profit: number | null }>>> {
+  const rows = await monthlyRows(stores, months, scope);
+  return Object.fromEntries(stores.map((store, storeIndex) => [store.id,
+    Object.fromEntries(months.map((month, monthIndex) => [month, { revenue: rows[monthIndex][storeIndex].revenue, profit: rows[monthIndex][storeIndex].profit }]))]));
+}
 function yearMonths(year: number): string[] {
   const now = new Date();
   const count = year > now.getFullYear() ? 0 : year === now.getFullYear() ? now.getMonth() + 1 : 12;

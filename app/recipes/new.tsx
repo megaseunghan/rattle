@@ -30,12 +30,21 @@ import { Fonts } from '../../constants/fonts';
 import { NumericText } from '../../lib/components/ui/NumericText';
 import { useRecipes } from '../../lib/hooks/useRecipes';
 import { useIngredients } from '../../lib/hooks/useIngredients';
+import { useIngredientPrices } from '../../lib/hooks/useIngredientPrices';
+import { applyIngredientPrices } from '../../lib/services/ingredients';
 import { useAuth } from '../../lib/contexts/AuthContext';
-import { getRecipeById, updateRecipeFull } from '../../lib/services/recipes';
+import { getRecipeById, saveRecipeDetails, updateRecipeFull, type RecipePhotoChange } from '../../lib/services/recipes';
+import { prepareRecipePhotoBytes } from '../../lib/media/recipePhoto';
+import { recipeDetailsOf } from '../../lib/types/stockRecipe';
+import { useRecipePhotoUrls } from '../../lib/hooks/useRecipePhotoUrls';
+import {
+  RecipeDetailsFields, emptyRecipeDetailsDraft, recipeDetailsChanged, type RecipeDetailsDraft,
+} from '../../lib/components/recipe/RecipeDetailsFields';
 import { updateIngredient } from '../../lib/services/ingredients';
 import { Ingredient } from '../../types';
 import { recipeLineCost, recipeUnitOptionsFor } from '../../lib/utils/unit';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
+import { parsePriceOrNull } from '../../lib/utils/price';
 
 interface RecipeIngredientForm {
   ingredient: Ingredient;
@@ -86,6 +95,10 @@ function NewRecipeScreenForm() {
   const { data: ingredients, create: createIngredient } = useIngredients();
   const { store } = useAuth();
   const { canWrite } = usePreviewWriteGuard();
+  // 예상 원가·마진율·재료 단가는 파트타이머에게만 숨긴다(권한 표 2026-12-03)
+  const { canSeeCost } = useStorePermissions();
+  // 단가는 서버가 파트타이머에게는 주지 않는다(20261202190000). 재료 목록에는 단가가 없어 따로 받아 붙인다.
+  const { prices, ready: pricesReady, failed: pricesFailed } = useIngredientPrices(canSeeCost);
 
   const [name, setName] = useState('');
   const [category, setCategory] = useState('');
@@ -98,6 +111,11 @@ function NewRecipeScreenForm() {
   const [items, setItems] = useState<RecipeIngredientForm[]>([]);
   const [originalStoreId, setOriginalStoreId] = useState<string | null>(null);
   const [original, setOriginal] = useState<{ name: string; category: string; sellingPrice: string; itemsKey: string } | null>(null);
+  // S07: 완성 사진·잔/그릇 설명·만드는 법(20261202171000). 고치기에서는 저장된 값과 비교한다.
+  const [details, setDetails] = useState<RecipeDetailsDraft>(emptyRecipeDetailsDraft);
+  const [savedDetails, setSavedDetails] = useState<{ photoPath: string | null; servingNote: string; steps: string[] }>({ photoPath: null, servingNote: '', steps: [] });
+  const savedPhoto = useRecipePhotoUrls(useMemo(() => [savedDetails.photoPath], [savedDetails.photoPath]));
+  const detailsDirty = recipeDetailsChanged(details, savedDetails);
   const [loading, setLoading] = useState(isEdit);
   const [submitting, setSubmitting] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
@@ -151,8 +169,9 @@ function NewRecipeScreenForm() {
         || category !== original.category
         || sellingPrice !== original.sellingPrice
         || itemsKey(items) !== original.itemsKey
+        || detailsDirty
       )
-    : (name.trim().length > 0 || sellingPrice.trim().length > 0 || items.length > 0);
+    : (name.trim().length > 0 || sellingPrice.trim().length > 0 || items.length > 0 || detailsDirty);
   const bypassLeaveGuard = useConfirmLeave(isDirty, {
     message: isEdit ? '지금 나가면 수정한 레시피 내용이 저장되지 않아요.' : '지금 나가면 입력한 레시피 내용이 저장되지 않아요.',
   });
@@ -172,6 +191,9 @@ function NewRecipeScreenForm() {
         unit: ri.unit ?? ri.ingredient!.unit,
       }));
       setItems(loadedItems);
+      const loadedDetails = recipeDetailsOf(data);
+      setSavedDetails({ photoPath: loadedDetails.photo_path, servingNote: loadedDetails.serving_note ?? '', steps: loadedDetails.steps });
+      setDetails({ photo: { kind: 'keep' }, servingNote: loadedDetails.serving_note ?? '', steps: loadedDetails.steps.length ? loadedDetails.steps : [''] });
       setOriginal({
         name: data.name, category: data.category,
         sellingPrice: String(data.selling_price), itemsKey: itemsKey(loadedItems),
@@ -185,13 +207,16 @@ function NewRecipeScreenForm() {
     }
   }
 
-  const costKnown = items.length > 0 && items.every(item => item.ingredient.last_price != null);
+  const pricedItems = useMemo(() => canSeeCost
+    ? items.map(item => ({ ...item, ingredient: applyIngredientPrices(item.ingredient, prices) }))
+    : items, [items, prices, canSeeCost]);
+  const costKnown = pricedItems.length > 0 && pricedItems.every(item => item.ingredient.last_price != null);
   const cost = useMemo(() => {
-    return items.reduce((sum, item) => {
+    return pricedItems.reduce((sum, item) => {
       const qty = parseFloat(item.quantity) || 0;
       return sum + recipeLineCost(qty, item.unit, item.ingredient);
     }, 0);
-  }, [items]);
+  }, [pricedItems]);
 
   const marginRate = useMemo(() => {
     const sp = parseFloat(sellingPrice) || 0;
@@ -220,7 +245,9 @@ function NewRecipeScreenForm() {
         store_id: store.id,
         name: newName.trim(),
         unit: newUnit.trim(),
-        last_price: parseFloat(newPrice) || 0,
+        // 단가를 볼 수 없는 역할은 단가를 적지 않는다(모름으로 두고 매입·관리자가 채움).
+        // 빈칸·숫자가 아닌 값은 '모름'(null), 0원과 구분한다.
+        last_price: canSeeCost ? parsePriceOrNull(newPrice) : null,
         category: '기타',
         current_stock: 0,
         min_stock: 0,
@@ -266,6 +293,30 @@ function NewRecipeScreenForm() {
     );
   }
 
+  /** 사진·잔 설명·만드는 법 저장. 실패하면 '다시 저장하기'/'나중에 하기'를 묻는다. 나가도 되면 true. */
+  async function saveDetailsWithRetry(recipeId: string): Promise<boolean> {
+    if (!store || !canWrite()) return false;
+    try {
+      const photo: RecipePhotoChange = details.photo.kind === 'new'
+        ? { kind: 'new', bytes: await prepareRecipePhotoBytes(details.photo.uri) }
+        : details.photo;
+      const result = await saveRecipeDetails({
+        storeId: store.id, recipeId, servingNote: details.servingNote, steps: details.steps,
+        photo, previousPhotoPath: savedDetails.photoPath,
+      });
+      setSavedDetails({ photoPath: result.photoPath, servingNote: details.servingNote, steps: details.steps });
+      setDetails(prev => ({ ...prev, photo: { kind: 'keep' } }));
+      return true;
+    } catch (e) {
+      return new Promise<boolean>(resolve => {
+        Alert.alert('레시피는 저장했어요', `${getErrorMessage(e, '사진·만드는 법은 저장하지 못했어요.')}\n사진·만드는 법을 다시 저장할까요?`, [
+          { text: '나중에 하기', style: 'cancel', onPress: () => resolve(true) },
+          { text: '다시 저장하기', onPress: () => { void saveDetailsWithRetry(recipeId).then(resolve); } },
+        ], { cancelable: false });
+      });
+    }
+  }
+
   async function handleSubmit() {
     if (!store || (isEdit && originalStoreId !== store.id)) return;
     if (!name.trim()) {
@@ -290,13 +341,21 @@ function NewRecipeScreenForm() {
         unit: i.unit,
       }));
 
+      let recipeId: string | undefined;
       if (isEdit && id) {
         if (!canWrite()) return;
         await updateRecipeFull(id, name.trim(), category.trim() || '기타', sp, ingredientData);
-        Alert.alert('성공', '레시피가 수정되었습니다.');
+        recipeId = id;
       } else {
-        await create(name.trim(), category.trim() || '기타', sp, ingredientData);
+        recipeId = await create(name.trim(), category.trim() || '기타', sp, ingredientData);
       }
+      // 레시피 본문은 저장됐다. 사진·만드는 법은 따로 저장하고, 실패하면 입력을 지키며 다시 저장하게 한다.
+      if (recipeId && detailsDirty) {
+        const savedTo = recipeId;
+        const saved = await saveDetailsWithRetry(savedTo);
+        if (!saved) return;
+      }
+      if (isEdit) Alert.alert('레시피를 고쳤어요');
       bypassLeaveGuard();
       router.back();
     } catch (e: any) {
@@ -419,7 +478,7 @@ function NewRecipeScreenForm() {
             keyboardType="numeric"
           />
 
-          <View style={styles.costPreview}>
+          {canSeeCost && <View style={styles.costPreview}>
             <View style={styles.costItem}>
               <Text style={styles.costLabel}>예상 원가</Text>
               <NumericText style={styles.costValue}>{costKnown ? `${Math.round(cost).toLocaleString('ko-KR')}원` : items.length ? '단가 확인 필요' : '재료 미등록'}</NumericText>
@@ -431,7 +490,7 @@ function NewRecipeScreenForm() {
                 {costKnown && sellingPriceNum > 0 ? `${marginRate.toFixed(1)}%` : '확인 필요'}
               </NumericText>
             </View>
-          </View>
+          </View>}
 
           <View style={styles.itemsHeader}>
             <Text style={styles.label}>재료</Text>
@@ -449,11 +508,13 @@ function NewRecipeScreenForm() {
               <View key={item.ingredient.id} style={styles.recipeItem}>
                 <View style={styles.recipeItemLeft}>
                   <Text style={styles.recipeItemName}>{item.ingredient.name}</Text>
-                  <Text style={styles.recipeItemPrice}>
-                    {item.ingredient.last_price != null
-                      ? `단가 ${(item.ingredient.last_price ?? 0).toLocaleString('ko-KR')}원/${item.ingredient.unit}`
+                  {canSeeCost && <Text style={styles.recipeItemPrice}>
+                    {!pricesReady
+                      ? (pricesFailed ? '단가를 못 불러왔어요' : '단가 불러오는 중')
+                      : prices.get(item.ingredient.id) != null
+                      ? `단가 ${(prices.get(item.ingredient.id) ?? 0).toLocaleString('ko-KR')}원/${item.ingredient.unit}`
                       : '단가 미설정'}
-                  </Text>
+                  </Text>}
                 </View>
                 <View style={styles.recipeItemRight}>
                   <TextInput
@@ -488,6 +549,10 @@ function NewRecipeScreenForm() {
               </View>
             ))
           )}
+
+          <RecipeDetailsFields value={details} onChange={setDetails} disabled={submitting}
+            savedPhotoPath={savedDetails.photoPath} savedPhotoUrl={savedDetails.photoPath ? savedPhoto.urls[savedDetails.photoPath] : undefined}
+            savedPhotoFailed={savedPhoto.failed || savedPhoto.settled} />
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -519,14 +584,14 @@ function NewRecipeScreenForm() {
                     placeholder="단위 (g, ml…)"
                     placeholderTextColor={Colors.gray300}
                   />
-                  <TextInput
+                  {canSeeCost && <TextInput
                     style={[styles.newInput, { flex: 1 }]}
                     value={newPrice}
                     onChangeText={setNewPrice}
                     placeholder="단가 (원)"
                     placeholderTextColor={Colors.gray300}
                     keyboardType="numeric"
-                  />
+                  />}
                 </View>
                 <View style={styles.newInputRow}>
                   <TouchableOpacity

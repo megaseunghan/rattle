@@ -16,7 +16,7 @@ const FULL = {
   social_insurance_enrolled: false,
 };
 
-let mockAuth: { user: { id: string }; store: { id: string; owner_id: string }; currentRole: 'admin' | 'member' };
+let mockAuth: { user: { id: string }; store: { id: string; owner_id: string }; currentRole: 'admin' | 'member'; access?: { is_owner: boolean; employee_id: string | null } };
 let mockFill: Record<string, unknown> = EMPTY;
 const mockGetItem = jest.fn();
 const mockSetItem = jest.fn();
@@ -25,6 +25,8 @@ jest.mock('../../lib/services/stores', () => ({
   getStoreFill: async () => mockFill,
   updateStoreFill: jest.fn(),
 }));
+const mockGetPayrollByMonth = jest.fn();
+jest.mock('../../lib/services/payroll', () => ({ getPayrollByMonth: (...args: unknown[]) => mockGetPayrollByMonth(...args) }));
 jest.mock('../../lib/utils/secureStorageAdapter', () => ({
   secureStorageAdapter: { getItem: (...args: unknown[]) => mockGetItem(...args), setItem: (...args: unknown[]) => mockSetItem(...args) },
 }));
@@ -38,6 +40,7 @@ beforeEach(() => {
   mockFill = EMPTY;
   mockGetItem.mockReset().mockResolvedValue(null);
   mockSetItem.mockReset().mockResolvedValue(undefined);
+  mockGetPayrollByMonth.mockReset().mockResolvedValue([]);
 });
 afterEach(() => { jest.useRealTimers(); });
 
@@ -117,4 +120,81 @@ test('급여 날짜를 안 정했으면 월급날 알림이 없다', async () =>
   const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
   await waitFor(() => expect(result.current.values).not.toBeNull());
   expect(result.current.paydayAlert).toBeNull();
+});
+
+describe('급여 마감일 홈 알림(S22)', () => {
+  const CLOSE_DAY = new Date('2026-11-30T03:00:00Z'); // KST 2026-11-30, 말일 마감
+  test('마감일 당일에 정산 전 명세가 있으면 그 달 알림을 보이고 급여 마감 캐시 키로 읽는다', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockGetPayrollByMonth.mockResolvedValue([{ id: 'p', is_settled: false }]);
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.closeDayAlert).toEqual({ yearMonth: '2026-11', title: '11월 급여를 마감할 날이에요', body: '명세를 살펴보고 정산을 마쳐 주세요 · 지급일 12월 10일(목)' }));
+    expect(mockGetPayrollByMonth).toHaveBeenCalledWith('store', '2026-11');
+    const keys = mockSharedQueryClient.getQueryCache().getAll().map(q => q.queryKey);
+    expect(keys).toContainEqual(expect.arrayContaining(['rattle', 'store', 'payroll', '2026-11']));
+  });
+
+  test('모두 정산한 달은 알림을 숨긴다', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockGetPayrollByMonth.mockResolvedValue([{ id: 'p', is_settled: true }]);
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(mockGetPayrollByMonth).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.closeDayAlert).toBeNull());
+  });
+
+  test('점장은 본인 명세를 빼고 판정해, 나머지를 모두 정산했으면 알림을 숨긴다', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockAuth = { user: { id: 'mgr-user' }, store: { id: 'store', owner_id: 'owner' }, currentRole: 'admin', access: { is_owner: false, employee_id: 'mgr' } };
+    mockGetPayrollByMonth.mockResolvedValue([{ id: 'p1', employee_id: 'a', is_settled: true }, { id: 'p2', employee_id: 'mgr', is_settled: false }]);
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(mockGetPayrollByMonth).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.closeDayAlert).toBeNull());
+  });
+
+  test('사장은 점장 명세가 정산 전이면 알림을 남긴다(매장 전체 기준)', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockAuth = { ...mockAuth, access: { is_owner: true, employee_id: null } };
+    mockGetPayrollByMonth.mockResolvedValue([{ id: 'p1', employee_id: 'a', is_settled: true }, { id: 'p2', employee_id: 'mgr', is_settled: false }]);
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.closeDayAlert?.yearMonth).toBe('2026-11'));
+  });
+
+  test('명세를 못 읽어도 알림은 남긴다(정산 여부를 모르면 숨기지 않는다)', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockGetPayrollByMonth.mockRejectedValue(new Error('network'));
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.closeDayAlert?.yearMonth).toBe('2026-11'));
+  });
+
+  test('말일이 아닌 날 마감하는 매장은 마감일이어도 알림이 없다(기간 전환 전까지)', async () => {
+    jest.setSystemTime(new Date('2026-11-25T03:00:00Z'));
+    mockFill = { ...FULL, payroll_close_day: 25, payday_day: 10 };
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.values).not.toBeNull());
+    expect(result.current.closeDayAlert).toBeNull();
+    expect(mockGetPayrollByMonth).not.toHaveBeenCalled();
+  });
+
+  test('마감일이 아니면 명세를 읽지 않고 알림도 없다', async () => {
+    mockFill = FULL;
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await waitFor(() => expect(result.current.values).not.toBeNull());
+    expect(result.current.closeDayAlert).toBeNull();
+    expect(mockGetPayrollByMonth).not.toHaveBeenCalled();
+  });
+
+  test('관리자가 아니면 마감일이어도 읽지 않는다', async () => {
+    jest.setSystemTime(CLOSE_DAY);
+    mockFill = FULL;
+    mockAuth = { ...mockAuth, currentRole: 'member' };
+    const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current.closeDayAlert).toBeNull();
+    expect(mockGetPayrollByMonth).not.toHaveBeenCalled();
+  });
 });

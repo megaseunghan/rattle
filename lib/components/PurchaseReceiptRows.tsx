@@ -9,6 +9,9 @@ import { AppIcon } from '../icons/AppIcon';
 import { EditChip, FieldError, InlineAmount, MiniPanel, ui, won } from './purchase/PurchaseUi';
 import { SwipeRemoveRow } from './purchase/SwipeRemoveRow';
 
+/** 품목 줄이 쓰는 재고 품목 정보. 임시 저장도 이 세 값만 남긴다(단가·재고 수량은 남기지 않음). */
+export type ReceiptIngredientRef = Pick<Ingredient, 'id' | 'name' | 'unit'>;
+
 export interface ReceiptDraftRow {
   id: string;
   name: string;
@@ -17,7 +20,7 @@ export interface ReceiptDraftRow {
   unit?: string;
   amount: string;
   quantity: string;
-  ingredient?: Ingredient;
+  ingredient?: ReceiptIngredientRef;
   removed?: boolean;
 }
 
