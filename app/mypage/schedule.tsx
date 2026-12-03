@@ -1,143 +1,63 @@
+/* design-system: DESIGN.md · S18 내 근무 요일 (시안 WP-v1, 확정 2026-12-03 · docs/intent/근무-급여-세부-화면.md) */
 import { remainingScheduledDays } from '../../lib/utils/remainingSchedule';
-import { GlassBackdrop } from '../../lib/components/GlassBackdrop';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, AppState, Platform, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../../constants/colors';
-import { Spacing } from '../../constants/designTokens';
+import { Fonts } from '../../constants/fonts';
+import { Spacing, Type } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useEmployees } from '../../lib/hooks/useEmployees';
 import { useSchedule } from '../../lib/hooks/useSchedule';
-import { AppIcon } from '../../lib/icons/AppIcon';
+import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { AppBar, Button } from '../../lib/components/ui';
 import { NumericText } from '../../lib/components/ui/NumericText';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
+import { InfoNote } from '../../lib/components/payroll/payrollUi';
+import { DayList, PendingCard } from '../../lib/components/work/my-schedule/MyScheduleParts';
 import { getErrorMessage } from '../../lib/utils/error';
 import { resolveSelfEmployee } from '../../lib/utils/resolveSelfEmployee';
-import { EmployeeSchedule, ScheduleDayInput } from '../../types';
-import { checkShiftInput, isOvernight, shiftRangeText } from '../../lib/utils/overnightShift';
+import { isInvalidShift, sameShift, toWeek, WEEK_ORDER, weekTotalText, type Week } from '../../lib/work/scheduleEdit';
+import type { ScheduleDayInput } from '../../types';
 
-const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
-const DISPLAY_DAYS = [1, 2, 3, 4, 5, 6, 0];
-function defaultDays(): ScheduleDayInput[] {
-  return WEEKDAYS.map((_, day_of_week) => ({ day_of_week, is_working: false, start_time: null, end_time: null }));
-}
-/** 확정된 근무표를 편집용 7요일 값으로 바꾼다(없는 요일은 쉬는 날). */
-function toEditableDays(schedule: readonly EmployeeSchedule[]): ScheduleDayInput[] {
-  return defaultDays().map(base => {
-    const row = schedule.find(item => item.day_of_week === base.day_of_week);
-    return row ? { day_of_week: row.day_of_week, is_working: row.is_working, start_time: row.start_time, end_time: row.end_time } : base;
+/** 한 주를 요청 입력(7요일)으로. 쉬는 날·정하지 않은 요일은 근무 안 함으로 보낸다(지금까지와 같은 요청 모양). */
+function toRequestDays(week: Week): ScheduleDayInput[] {
+  return [0, 1, 2, 3, 4, 5, 6].map(day => {
+    const shift = week[day];
+    return { day_of_week: day, is_working: !!shift, start_time: shift ? `${shift.start}:00` : null, end_time: shift ? `${shift.end}:00` : null };
   });
-}
-function toTime(date: Date): string {
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}:00`;
-}
-function asDate(time: string): Date {
-  const date = new Date();
-  const [hours, minutes] = time.split(':').map(Number);
-  date.setHours(hours, minutes, 0, 0);
-  return date;
-}
-function summary(time: string): string {
-  const [hours, minutes] = time.split(':').map(Number);
-  return `${hours >= 12 ? '오후' : '오전'} ${hours % 12 || 12}:${String(minutes).padStart(2, '0')}`;
-}
-
-function DayEditor({ day, onCancel, onApply }: {
-  day: ScheduleDayInput;
-  onCancel: () => void;
-  onApply: (day: ScheduleDayInput, otherDays: number[]) => void;
-}) {
-  const [working, setWorking] = useState(day.is_working);
-  const [start, setStart] = useState(day.start_time ?? '09:00:00');
-  const [end, setEnd] = useState(day.end_time ?? '18:00:00');
-  const [field, setField] = useState<'start' | 'end' | null>(null);
-  const [others, setOthers] = useState<number[]>([]);
-  const check = working ? checkShiftInput(start, end) : null;
-  const endText = `${check?.ok && check.overnight ? '다음 날 ' : ''}${summary(end)}`;
-  const blocked = check !== null && !check.ok;
-  return <View style={styles.editor} testID={`schedule-editor-${day.day_of_week}`}>
-    <View style={styles.workRow}>
-      <Text style={styles.body}>근무</Text>
-      <Switch accessibilityLabel={`${WEEKDAYS[day.day_of_week]}요일 근무 여부`} value={working}
-        onValueChange={value => { setWorking(value); setField(null); }}
-        trackColor={{ false: Colors.gray200, true: Colors.primary }} thumbColor={Colors.white} />
-    </View>
-    {working && <>
-      <View style={styles.timeButtons}>
-        {(['start', 'end'] as const).map(key => <TouchableOpacity key={key}
-          accessibilityRole="button" accessibilityLabel={`${key === 'start' ? '시작' : '종료'} 시간 ${key === 'start' ? summary(start) : endText}`}
-          accessibilityState={{ expanded: field === key }} activeOpacity={0.7}
-          onPress={() => setField(value => value === key ? null : key)}
-          style={[styles.timeButton, field === key && styles.timeSelected]}>
-          <Text style={[styles.timeLabel, field === key && styles.selectedText]}>{key === 'start' ? '시작' : '종료'}</Text>
-          <NumericText style={[styles.timeValue, field === key && styles.selectedText]}>{key === 'start' ? summary(start) : endText}</NumericText>
-        </TouchableOpacity>)}
-      </View>
-      {field && <View style={styles.pickerWrap}>
-        <DateTimePicker key={field} testID="schedule-time-picker" value={asDate(field === 'start' ? start : end)}
-          mode="time" locale="ko-KR" is24Hour={false} display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          style={styles.picker} themeVariant="light" textColor={Colors.black}
-          onChange={(event, date) => {
-            if (Platform.OS === 'android') setField(null);
-            if (event.type === 'dismissed' || !date) return;
-            if (field === 'start') setStart(toTime(date)); else setEnd(toTime(date));
-          }} />
-      </View>}
-      {check && !check.ok && <Text testID="schedule-time-error" accessibilityLiveRegion="polite" style={styles.timeError}>{check.message}</Text>}
-      {check?.ok && check.warning && <Text testID="schedule-time-warning" accessibilityLiveRegion="polite" style={styles.timeWarning}>{check.warning}</Text>}
-      <Text style={styles.bulkLabel}>다른 요일에도 적용</Text>
-      <View style={styles.bulkDays}>
-        {DISPLAY_DAYS.filter(i => i !== day.day_of_week).map(i => <TouchableOpacity key={i}
-          accessibilityRole="checkbox" accessibilityLabel={`${WEEKDAYS[i]}요일에도 적용`} accessibilityState={{ checked: others.includes(i) }}
-          onPress={() => setOthers(values => values.includes(i) ? values.filter(v => v !== i) : [...values, i])}
-          style={[styles.bulkDay, others.includes(i) && styles.bulkSelected]}>
-          <Text style={[styles.body, others.includes(i) && styles.selectedText]}>{WEEKDAYS[i]}</Text>
-        </TouchableOpacity>)}
-      </View>
-    </>}
-    <View style={styles.actions}>
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel="요일 수정 취소" onPress={onCancel} style={styles.cancel}>
-        <Text style={styles.body}>취소</Text>
-      </TouchableOpacity>
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel="요일 변경 적용" accessibilityState={{ disabled: blocked }}
-        disabled={blocked} style={[styles.apply, blocked && styles.applyDisabled]}
-        onPress={() => !blocked && onApply({ ...day, is_working: working, start_time: working ? start : null, end_time: working ? end : null }, working ? others : [])}>
-        <Text style={styles.applyText}>적용</Text>
-      </TouchableOpacity>
-    </View>
-  </View>;
 }
 
 export default function ScheduleSettingsScreen() {
   const { day: routeDay } = useLocalSearchParams<{ day?: string | string[] }>();
   const requestedDay = typeof routeDay === 'string' && /^[0-6]$/.test(routeDay) ? Number(routeDay) : null;
-  const { user, store, realRole, devPreviewMode, devPreviewEmployeeId } = useAuth();
+  const { user, store, realRole, devPreviewMode, devPreviewEmployeeId, canManageStore } = useAuth();
   const { employees, loading, error, refetch } = useEmployees();
   const employee = resolveSelfEmployee(employees, user?.id, devPreviewEmployeeId);
   useEffect(() => { void refetch().catch(() => {}); }, [refetch]);
+  const previewing = realRole === 'admin' && devPreviewMode !== 'self';
   const scope = `${user?.id ?? ''}:${store?.id ?? ''}:${employee?.id ?? ''}:${devPreviewMode}:${devPreviewEmployeeId ?? ''}:${requestedDay ?? ''}`;
-  return <SafeAreaView style={styles.container}><GlassBackdrop />
-    <AppBar transparent title="내 스케줄" onBack={() => router.back()} />
-    {!employee ? loading ? <View style={styles.scroll}><ScheduleSkeleton label="직원 정보 불러오는 중" withIntro /></View>
-      : <View style={styles.empty}><Text style={styles.note}>{error ?? '연결된 직원 정보가 없어요'}</Text></View> : <ScheduleContent key={scope} employeeId={employee.id} employeeName={employee.name} storeName={store?.name ?? ''}
-      previewing={realRole === 'admin' && devPreviewMode !== 'self'} requestedDay={requestedDay} />}
+  return <SafeAreaView style={styles.container}>
+    {!employee ? <>
+      <AppBar title="내 근무 요일" onBack={() => router.back()} />
+      {loading ? <View style={styles.scroll}><ScheduleSkeleton label="직원 정보 불러오는 중" withIntro /></View>
+        : <View style={styles.empty}><Text style={styles.note}>{error ?? '연결된 직원 정보가 없어요'}</Text></View>}
+    </> : <ScheduleContent key={scope} employeeId={employee.id} employeeName={employee.name}
+      previewing={previewing} selfReview={!!canManageStore && !previewing} requestedDay={requestedDay} />}
   </SafeAreaView>;
 }
 
 /** 요일별 근무 목록과 같은 높이의 자리 표시. */
 function ScheduleSkeleton({ label, withIntro = false }: { label: string; withIntro?: boolean }) {
   return <SkeletonGroup label={label} style={styles.skeleton}>
-    {withIntro && <View style={styles.intro}><Skeleton width="44%" height={12} radius={6} /><Skeleton width="70%" height={24} /></View>}
-    <View style={styles.heading}><Skeleton width={56} height={12} radius={6} /><Skeleton width={84} height={12} radius={6} /></View>
-    <View style={styles.list}>{DISPLAY_DAYS.map(i => <View key={i} style={styles.row}><Skeleton width={28} height={14} /><Skeleton width="46%" height={14} /></View>)}</View>
+    {withIntro && <View style={styles.intro}><Skeleton width="70%" height={24} /><Skeleton width="44%" height={12} radius={6} /></View>}
+    <View style={styles.skeletonList}>{WEEK_ORDER.map(i => <View key={i} style={styles.skeletonRow}><Skeleton width={28} height={14} /><Skeleton width="46%" height={14} /></View>)}</View>
   </SkeletonGroup>;
 }
 
-function ScheduleContent({ employeeId, employeeName, storeName, previewing, requestedDay }: {
-  employeeId: string; employeeName: string; storeName: string; previewing: boolean; requestedDay: number | null;
+function ScheduleContent({ employeeId, employeeName, previewing, selfReview, requestedDay }: {
+  employeeId: string; employeeName: string; previewing: boolean; selfReview: boolean; requestedDay: number | null;
 }) {
   const { schedule, pendingRequest, lastReviewed, loading, submitting, refetch, submit } = useSchedule(employeeId);
   const rejectNote = !pendingRequest && lastReviewed?.status === 'rejected' ? lastReviewed.review_note?.trim() || null : null;
@@ -151,53 +71,56 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
     const subscription = AppState.addEventListener('change', state => { if (state === 'active') update(); });
     return () => { clearInterval(timer); subscription.remove(); };
   }, []);
-  const [days, setDays] = useState(defaultDays);
-  const [editing, setEditing] = useState<number | null>(null);
+  const base = useMemo(() => toWeek(schedule), [schedule]);
+  const defined = useMemo(() => new Set(schedule.map(row => row.day_of_week)), [schedule]);
+  // 고치기 시작하면 받은 근무표가 바뀌어도 고치던 한 주를 덮어쓰지 않는다(null = 고치지 않음).
+  const [draft, setDraft] = useState<Week | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const week = draft ?? base;
+  const changed = WEEK_ORDER.some(day => !sameShift(week[day], base[day]));
+  const dirty = draft !== null && changed;
+  const invalid = WEEK_ORDER.some(day => isInvalidShift(week[day]));
   const remaining = remainingScheduledDays(schedule, now);
   const headline = !ready || loading ? '이번 주 근무를 확인하고 있어요'
-    : error ? '근무 일정을 불러오지 못했어요'
-    : remaining === null ? '이번 주 근무 일정을 확인해보세요'
-    : remaining > 0 ? `이번 주는 ${remaining}일 더 근무할 예정이에요`
-    : '이번 주 예정된 근무를 모두 마쳤어요';
+    : error ? '근무 요일을 불러오지 못했어요'
+    : remaining === null ? '이번 주 근무 요일을 확인해 보세요'
+    : remaining > 0 ? `이번 주는 ${remaining}일 더 근무해요`
+    : '이번 주 근무를 모두 마쳤어요';
   const openedRequestedDay = useRef(false);
   const alive = useRef(true);
   const saving = useRef(false);
-  const dirtyRef = useRef(false);
-  const editingRef = useRef<number | null>(null);
-  editingRef.current = editing;
+  const busyRef = useRef(false);
+  busyRef.current = draft !== null || open !== null;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     let current = true;
     setReady(false);
     void refetch().then(() => { if (current) { setReady(true); setError(null); } })
-      .catch(reason => { if (current) { setError(getErrorMessage(reason, '일정을 불러오지 못했어요')); setReady(true); } });
+      .catch(reason => { if (current) { setError(getErrorMessage(reason, '근무 요일을 불러오지 못했어요')); setReady(true); } });
     return () => { current = false; };
   }, [refetch]);
-  // 승인 대기 중인 요청이 있으면 처리될 때까지 새 요청을 만들지 않는다(같은 요청이 여러 건 쌓이지 않게).
+  // 확인 기다리는 요청이 있으면 처리될 때까지 새 요청을 만들지 않는다(같은 요청이 여러 건 쌓이지 않게, #167).
   const waiting = !!pendingRequest;
   useEffect(() => {
-    if (dirtyRef.current || editingRef.current !== null) return;
-    setDays(toEditableDays(schedule));
-    if (ready && !error && requestedDay !== null && !openedRequestedDay.current) {
-      // 대기 중이라 열지 못한 경우도 처리한 것으로 본다(나중에 대기가 풀려도 갑자기 열리지 않게).
-      openedRequestedDay.current = true;
-      if (!waiting) setEditing(requestedDay);
-    }
-  }, [schedule, editing, ready, error, requestedDay, waiting]);
-  // 작성 중에 다른 대기 요청이 확인되면 보낼 수 없으니 작성안을 접고 확정 근무표로 되돌린다.
+    if (!ready || error || requestedDay === null || openedRequestedDay.current) return;
+    // 기다리는 중이라 열지 못한 경우도 처리한 것으로 본다(나중에 풀려도 갑자기 열리지 않게).
+    openedRequestedDay.current = true;
+    if (!waiting) setOpen(requestedDay);
+  }, [ready, error, requestedDay, waiting]);
+  // 고치는 중에 다른 요청이 확인되면 보낼 수 없으니 고치던 내용을 접고 확정 근무표로 되돌린다.
   useEffect(() => {
-    if (!waiting || (!dirtyRef.current && editingRef.current === null)) return;
-    dirtyRef.current = false; setDirty(false); setEditing(null); setDays(toEditableDays(schedule));
-    // 대기 상태로 바뀔 때만 실행한다(근무표는 그 렌더의 값을 쓴다).
+    if (!waiting) return;
+    setDraft(null); setOpen(null);
   }, [waiting]);
-  // 화면에 다시 들어오거나 앱이 앞으로 오면 승인·반려 결과를 다시 받는다(작성·편집·전송 중이면 건너뛴다).
+  useConfirmLeave(dirty && !previewing, { message: '고친 근무 요일은 아직 보내지 않았어요.', discardLabel: '고친 내용 버리고 나가기', blockLeave: submitting });
+  // 화면에 다시 들어오거나 앱이 앞으로 오면 확인 결과를 다시 받는다(고치는 중·보내는 중이면 건너뛴다).
   const readyRef = useRef(false);
   readyRef.current = ready;
   const quietRefresh = useCallback(() => {
-    if (!readyRef.current || dirtyRef.current || editingRef.current !== null || saving.current) return;
+    if (!readyRef.current || busyRef.current || saving.current) return;
     void refetch().catch(() => undefined);
   }, [refetch]);
   const focused = useRef(false);
@@ -212,102 +135,75 @@ function ScheduleContent({ employeeId, employeeName, storeName, previewing, requ
   async function retry() {
     if (loading) return;
     try { await refetch(); if (alive.current) setError(null); }
-    catch (reason) { if (alive.current) setError(getErrorMessage(reason, '일정을 불러오지 못했어요')); }
+    catch (reason) { if (alive.current) setError(getErrorMessage(reason, '근무 요일을 불러오지 못했어요')); }
   }
-  async function save() {
-    if (previewing || waiting || loading || saving.current || submitting || !ready || error || editing !== null || !dirty) return;
-    saving.current = true;
+  function toggle(day: number) {
+    if (saving.current || waiting) return;
+    setNotice(null);
+    setOpen(current => current === day ? null : day);
+  }
+  function change(next: Week) {
+    if (saving.current || waiting) return;
+    setNotice(null);
+    // 원래대로 되돌렸으면 고치지 않은 상태로 돌아가 새로 받은 근무표를 따른다.
+    setDraft(WEEK_ORDER.every(day => sameShift(next[day], base[day])) ? null : next);
+  }
+  async function send() {
+    if (previewing || waiting || loading || saving.current || submitting || !ready || error || !dirty || invalid) return;
+    saving.current = true; setNotice(null);
     try {
-      await submit(days);
-      // 보낸 요청은 대기 중으로 남는다. 작성 중 상태를 풀고 지금 확정된 근무표를 다시 보인다(같은 요청을 또 보내지 않게).
-      if (alive.current) { dirtyRef.current = false; setDirty(false); setDays(toEditableDays(schedule)); }
-      if (alive.current) Alert.alert('요청 완료', '변경한 스케줄은 사장님 승인 후 확정돼요.');
+      await submit(toRequestDays(week));
+      // 보낸 요청은 기다리는 중으로 남는다. 고치던 상태를 풀고 지금 확정된 근무표를 다시 보인다(같은 요청을 또 보내지 않게).
+      if (alive.current) { setDraft(null); setOpen(null); setNotice({ ok: true, text: selfReview ? '요청했어요. 근무표 편집에서 바로 확인할 수 있어요.' : '요청했어요. 사장님이 확인하면 근무표에 들어가요.' }); }
     } catch (reason) {
-      if (alive.current) Alert.alert('요청 실패', getErrorMessage(reason, '잠시 후 다시 시도해주세요.'));
+      if (alive.current) setNotice({ ok: false, text: `요청하지 못했어요. ${getErrorMessage(reason, '잠시 뒤 다시 보내 주세요.')}` });
     } finally { saving.current = false; }
   }
-  return <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-    <View style={styles.intro}>
-      <Text style={styles.note}>{storeName} · {employeeName}</Text>
-      <Text style={styles.title}>{headline}</Text>
-    </View>
-    {previewing && <Text style={styles.banner}>{employeeName}님 화면 미리보기 중이에요. 실제 제출은 본인 계정으로 로그인해야 반영돼요.</Text>}
-    {pendingRequest && <Text style={styles.banner} testID="schedule-pending-banner">변경 요청 승인 대기 중이에요. 처리되면 다시 바꿀 수 있어요.</Text>}
-    {rejectNote && <View style={styles.rejected} testID="schedule-reject-note"><Text style={styles.rejectedTitle}>지난 변경 요청이 반려됐어요</Text><Text style={styles.rejectedBody}>{rejectNote}</Text></View>}
-    {!ready ? <ScheduleSkeleton label="스케줄 불러오는 중" />
-      : error ? <View style={styles.empty}><Text style={styles.note}>{error}</Text><Button label="다시 불러오기" variant="secondary" onPress={() => { void retry(); }} /></View>
-        : <>
-          {schedule.length === 0 && !dirty && !waiting && <Text style={styles.note}>등록된 일정이 없어요. 요일을 눌러 설정해주세요.</Text>}
-          <View style={styles.heading}><Text style={styles.note}>요일별 근무</Text><Text style={styles.note}>{waiting ? '승인 대기 중' : dirty ? '작성 중인 변경안' : '시간을 눌러 변경'}</Text></View>
-          <View style={styles.list}>
-            {DISPLAY_DAYS.map(i => {
-              const day = days[i];
-              const open = editing === i;
-              return <View key={i} testID={`schedule-day-${i}`}>
-                <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${WEEKDAYS[i]}요일 ${day.is_working ? `${day.start_time ? summary(day.start_time) : '시작 시간 미확인'}부터 ${day.end_time ? `${isOvernight(day.start_time, day.end_time) ? '다음 날 ' : ''}${summary(day.end_time)}` : '종료 시간 미확인'}까지 근무` : '휴무'}, 일정 수정`}
-                  accessibilityState={{ expanded: open, disabled: submitting || waiting }} disabled={submitting || waiting}
-                  onPress={() => { if (!saving.current && !waiting) setEditing(open ? null : i); }} style={[styles.row, open && styles.rowOpen, waiting && styles.rowLocked]}>
-                  <Text style={[styles.day, open && styles.selectedText]}>{WEEKDAYS[i]}</Text>
-                  {day.is_working ? <NumericText style={styles.rowTime}>{day.start_time && day.end_time ? shiftRangeText(day.start_time, day.end_time, ' — ') : `${day.start_time?.slice(0, 5) ?? '--:--'} — ${day.end_time?.slice(0, 5) ?? '--:--'}`}</NumericText>
-                    : <Text style={styles.off}>휴무</Text>}
-                  <AppIcon name={open ? 'chevron-down' : 'chevron-forward'} size={16} color={open ? Colors.action : Colors.gray500} />
-                </TouchableOpacity>
-                {open && <DayEditor key={i} day={day} onCancel={() => setEditing(null)} onApply={(updated, others) => {
-                  if (saving.current || waiting) return;
-                  const targets = new Set([i, ...others]);
-                  setDays(values => values.map(value => targets.has(value.day_of_week) ? { ...updated, day_of_week: value.day_of_week } : value));
-                  dirtyRef.current = true; setDirty(true); setEditing(null);
-                }} />}
-              </View>;
-            })}
-          </View>
-          <Text style={styles.note}>변경한 일정은 사장님 승인 후 확정돼요.</Text>
-          {(dirty || previewing) && !waiting && <Button label={previewing ? '미리보기 중 (제출 불가)' : submitting ? '요청 중...' : '변경 요청하기'}
-            variant="primary" onPress={save} loading={submitting} disabled={previewing || loading || editing !== null || submitting} />}
-        </>}
-  </ScrollView>;
+  const showFooter = ready && !error && !waiting && (dirty || previewing);
+  return <>
+    <AppBar title="내 근무 요일" onBack={() => router.back()} />
+    <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <View style={styles.intro}>
+        <Text style={styles.title} accessibilityRole="header">{headline}</Text>
+        {ready && !error && <Text style={styles.note}>한 주 {changed
+          ? <><NumericText style={styles.struck}>{weekTotalText(base)}</NumericText> → <NumericText style={styles.strongBlue}>{weekTotalText(week)}</NumericText></>
+          : <NumericText style={styles.strong}>{weekTotalText(week)}</NumericText>}</Text>}
+      </View>
+      {previewing && <InfoNote>{employeeName}님 화면 미리보기예요. 요청은 본인 계정에서만 보낼 수 있어요.</InfoNote>}
+      {!ready ? <ScheduleSkeleton label="근무 요일 불러오는 중" />
+        : error ? <View style={styles.empty}><Text style={styles.note}>{error}</Text><Button label="다시 불러오기" variant="secondary" onPress={() => { void retry(); }} /></View>
+          : <>
+            {pendingRequest && <PendingCard base={base} days={pendingRequest.days ?? []} requestedAt={pendingRequest.requested_at} />}
+            {rejectNote && <View testID="schedule-reject-note"><InfoNote>지난 요청은 반영되지 않았어요 · 사장님 메모: {rejectNote}</InfoNote></View>}
+            {schedule.length === 0 && !dirty && !waiting && <Text style={styles.note}>아직 정한 근무 요일이 없어요. 요일을 눌러 정해 주세요.</Text>}
+            <DayList base={base} draft={week} defined={defined} open={open} locked={waiting || submitting} onToggle={toggle} onChange={change} />
+            {notice && <Text accessibilityLiveRegion="polite" style={[styles.notice, !notice.ok && styles.noticeBad]} testID="schedule-notice">{notice.text}</Text>}
+          </>}
+    </ScrollView>
+    {showFooter && <View style={styles.footer}>
+      <Button label={previewing ? '미리보기에서는 보낼 수 없어요' : '바꾸기 요청 보내기'} variant="primary" onPress={() => { void send(); }}
+        loading={submitting} disabled={previewing || loading || submitting || invalid} />
+      <Text style={styles.caption}>{invalid ? '시작과 끝이 같은 요일을 먼저 고쳐 주세요'
+        : selfReview ? '보낸 요청은 근무표 편집에서 바로 확인할 수 있어요' : '사장님이 확인하면 근무표에 들어가요'}</Text>
+    </View>}
+  </>;
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.homeCanvas },
-  scroll: { paddingHorizontal: Spacing.screenX, paddingBottom: 40, gap: 18 },
-  intro: { paddingTop: 18, paddingBottom: 8, gap: 8 },
+  scroll: { paddingHorizontal: Spacing.screenX, paddingBottom: 32, gap: 12 },
+  intro: { paddingTop: 12, paddingBottom: 6, gap: 6 },
   skeleton: { gap: 18 },
-  title: { fontSize: 22, fontWeight: '600', color: Colors.black, letterSpacing: -0.8 },
-  note: { fontSize: 12, color: Colors.gray500, lineHeight: 19 },
-  heading: { flexDirection: 'row', justifyContent: 'space-between', gap: 8 },
-  list: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: Colors.gray200 },
-  row: { minHeight: 69, flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: Colors.gray200 },
-  rowOpen: { borderColor: Colors.taskBorder },
-  rowLocked: { opacity: 0.5 },
-  day: { width: 40, fontSize: 14, fontWeight: '500', color: Colors.black },
-  rowTime: { flex: 1, fontSize: 15, fontWeight: '500', color: Colors.black },
-  off: { flex: 1, fontSize: 14, color: Colors.gray500 },
-  rejected: { backgroundColor: Colors.gray100, padding: 14, borderRadius: 12, gap: 4 },
-  rejectedTitle: { fontSize: 13, fontWeight: '600', color: Colors.black },
-  rejectedBody: { fontSize: 13, lineHeight: 19, color: Colors.gray600 },
-  banner: { backgroundColor: Colors.bg, color: Colors.action, padding: 14, borderRadius: 12, fontSize: 12, lineHeight: 19 },
+  skeletonList: { gap: 22, paddingTop: 8 },
+  skeletonRow: { flexDirection: 'row', gap: 16 },
+  title: { fontFamily: Fonts.wantedBold, fontSize: 22, lineHeight: 30, color: Colors.black },
+  note: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, lineHeight: 21, color: Colors.gray500 },
+  strong: { fontFamily: Fonts.geistSemiBold, color: Colors.gray700 },
+  strongBlue: { fontFamily: Fonts.geistSemiBold, color: Colors.action },
+  struck: { fontFamily: Fonts.geistMedium, color: Colors.gray400, textDecorationLine: 'line-through' },
+  notice: { fontFamily: Fonts.wantedMedium, fontSize: Type.sm, lineHeight: 19, color: Colors.action, paddingHorizontal: 4 },
+  noticeBad: { color: Colors.danger },
   empty: { flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  editor: { paddingVertical: 16, paddingHorizontal: 8, gap: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: Colors.gray200 },
-  workRow: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  body: { fontSize: 14, color: Colors.gray600 },
-  timeButtons: { flexDirection: 'row', gap: 8 },
-  timeButton: { flex: 1, minHeight: 70, backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.gray200, borderRadius: 12, padding: 12, gap: 5 },
-  timeSelected: { borderColor: Colors.primary, backgroundColor: Colors.bg },
-  timeLabel: { fontSize: 12, color: Colors.gray500 },
-  timeValue: { fontSize: 17, fontWeight: '500', color: Colors.black },
-  selectedText: { color: Colors.action },
-  pickerWrap: { width: '100%', alignItems: 'center', overflow: 'hidden' },
-  picker: { width: '100%', height: 150 },
-  bulkLabel: { fontSize: 12, color: Colors.gray500 },
-  bulkDays: { flexDirection: 'row', flexWrap: 'wrap', gap: 2 },
-  bulkDay: { flexGrow: 1, minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 9 },
-  bulkSelected: { backgroundColor: Colors.bg },
-  actions: { flexDirection: 'row', gap: 8 },
-  cancel: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.gray100, borderRadius: 10 },
-  apply: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', backgroundColor: Colors.action, borderRadius: 10 },
-  applyDisabled: { backgroundColor: Colors.gray300 },
-  timeError: { fontSize: 12, lineHeight: 18, color: Colors.danger },
-  timeWarning: { fontSize: 12, lineHeight: 18, color: Colors.gray600 },
-  applyText: { fontSize: 14, color: Colors.white, fontWeight: '600' },
+  footer: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 6, backgroundColor: Colors.homeCanvas },
+  caption: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500, textAlign: 'center' },
 });
