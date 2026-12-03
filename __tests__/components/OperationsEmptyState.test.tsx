@@ -1,15 +1,13 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import CleaningScreen from '../../app/cleaning';
-import RequestScreen from '../../app/mypage/requests';
 import { PosScreen } from '../../app/pos';
 import { kstDate } from '../../lib/work/dates';
-let mockCleaning:any, mockRequests:any, mockSales:any;
-const mockRead=jest.fn(), mockReview=jest.fn();
+let mockCleaning:any, mockSales:any;
+const mockRead=jest.fn();
 jest.mock('expo-router',()=>({router:{push:jest.fn(),back:jest.fn()},useFocusEffect:jest.fn(),useLocalSearchParams:()=>({})}));
 jest.mock('../../lib/contexts/AuthContext',()=>({useAuth:()=>({store:{id:'s'},user:{id:'u'},currentRole:'admin'})}));
 jest.mock('../../lib/hooks/useEmployees',()=>({useEmployees:()=>({employees:[],refetch:mockRead})}));
 jest.mock('../../lib/hooks/useCleaningChecklist',()=>({useCleaningChecklist:()=>mockCleaning}));
-jest.mock('../../lib/hooks/useRequestApprovals',()=>({useRequestApprovals:()=>mockRequests}));
 jest.mock('../../lib/hooks/useManualSales',()=>({useManualSales:()=>mockSales}));
 jest.mock('../../lib/hooks/useTossSync',()=>({useTossSync:()=>({loadTodaySales:mockRead,autoSyncRecent:mockRead})}));
 jest.mock('../../lib/hooks/usePosAnalytics',()=>({usePosAnalytics:()=>({summaries:[],fetchSummariesByRange:mockRead})}));
@@ -22,7 +20,6 @@ jest.mock('../../lib/components/ui',()=>{const {Text}=require('react-native');re
 beforeEach(()=>{
  jest.clearAllMocks();mockRead.mockResolvedValue(undefined);
  mockCleaning={items:[],logs:[],loading:false,error:null,itemsReady:true,checkingId:null,refetch:mockRead};
- mockRequests={scheduleRequests:[],loading:false,ready:true,error:null,actionError:null,totalPending:0,reviewingId:null,refetch:mockRead,reviewSchedule:mockReview};
  mockSales={sales:[],loading:false,ready:true,total:0,error:null,actionError:null,removingId:null,refetch:mockRead};
 });
 it('체크리스트 조회 오류를 항목 미등록으로 표시하지 않는다',()=>{
@@ -33,16 +30,7 @@ it('체크리스트 조회 오류를 항목 미등록으로 표시하지 않는�
 it('체크리스트를 정상 조회한 빈 상태만 미등록으로 표시한다',()=>{
  render(<CleaningScreen/>);expect(screen.getByText('등록된 체크리스트가 없어요')).toBeTruthy();
 });
-it('요청함 조회 실패는 요청 없음으로 표시하지 않는다',()=>{
- mockRequests={...mockRequests,error:'요청 조회 실패',ready:false,totalPending:null};render(<RequestScreen/>);
- expect(screen.getByText('요청 조회 실패')).toBeTruthy();expect(screen.queryByText('대기 중인 요청이 없어요')).toBeNull();
-});
-it('스케줄 변경 요청은 요청함에서 바로 승인하지 않고 근무표 편집의 신청 시트로 보낸다',()=>{
- const { router } = require('expo-router');
- mockRequests={...mockRequests,actionError:'처리 확인 필요',totalPending:1,scheduleRequests:[{id:'r',employee_name:'QA',days:[]}]};render(<RequestScreen/>);
- expect(screen.getByText('QA')).toBeTruthy();expect(screen.queryByRole('button',{name:'스케줄 변경 요청 승인'})).toBeNull();
- fireEvent.press(screen.getByText('근무표 편집에서 확인하기'));expect(router.push).toHaveBeenCalledWith('/schedule-edit?requests=1');
-});
+// 요청함(S17)은 근무표 편집 신청 목록으로 보내는 이동 화면이 됐다(2026-12-03 RQ-34) — RequestApprovalsRedirect.test.tsx
 it('직접 입력 매출 조회 실패는 매출 없음·0원으로 표시하지 않는다',async()=>{
  mockSales={...mockSales,error:'매출 조회 실패',ready:false,total:null};render(<PosScreen/>);
  await waitFor(()=>expect(screen.getByText('매출을 불러오지 못했어요')).toBeTruthy());
