@@ -15,6 +15,13 @@ export const TILE_TONES: Record<TileTone, { background: string; color: string }>
   orange: { background: Colors.sentiment.neutralBg, color: Colors.sentiment.neutral },
 };
 
+/** 홈 할 일 타일과 할 일 목록 편집(S42)이 같은 아이콘을 쓴다(2026-12-03 확정). */
+export const HOME_ACTION_ICONS = {
+  open_check: 'checkbox-outline', close_check: 'checkbox-outline', weekday_check: 'checkbox-outline', stock: 'cube-outline',
+  stock_edit: 'create-outline', schedule: 'calendar-outline', purchase: 'cart-outline', recipes: 'restaurant-outline',
+  sales: 'stats-chart-outline', expenses: 'receipt-outline',
+} as const satisfies Record<HomeActionId, string>;
+
 interface TileCopy { title: string; description: string; tone: TileTone }
 const COPY: Record<HomeActionId, TileCopy> = {
   open_check: { title: '오픈 준비 끝내기', description: '오픈 체크리스트', tone: 'blue' },

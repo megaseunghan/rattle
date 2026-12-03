@@ -84,24 +84,36 @@ export async function addCleaningItem(
   return data as CleaningItem;
 }
 
-export async function updateCleaningItem(id: string, title: string): Promise<void> {
-  const { error } = await supabase.from('cleaning_items').update({ title }).eq('id', id);
+/** 서버가 권한 없이 거절한 고치기·지우기는 오류 없이 0행이 되므로, 바뀐 행이 없으면 실패로 알린다. */
+const NOT_ALLOWED_MESSAGE = '이 항목을 고칠 수 없어요. 다시 불러와 주세요.';
+const NOT_REMOVED_MESSAGE = '이 항목을 지울 수 없어요. 목록을 다시 불러왔어요.';
+function assertChanged(data: unknown[] | null, message = NOT_ALLOWED_MESSAGE) {
+  if (!data?.length) throw new UserFacingError(message);
+}
+
+/** 이름을 고치고, 요일별 항목이면 요일도 함께 고친다(weekday를 넘길 때만). */
+export async function updateCleaningItem(id: string, title: string, weekday?: number): Promise<void> {
+  const patch = weekday === undefined ? { title } : { title, weekday };
+  const { data, error } = await supabase.from('cleaning_items').update(patch).eq('id', id).select('id');
   if (error) throw new Error(error.message);
   await invalidateCachedStore(undefined, ['cleaning', 'notifications']);
+  assertChanged(data);
 }
 
 export async function removeCleaningItem(id: string): Promise<void> {
-  const { error } = await supabase.from('cleaning_items').delete().eq('id', id);
+  const { data, error } = await supabase.from('cleaning_items').delete().eq('id', id).select('id');
   if (error) throw new Error(error.message);
   await invalidateCachedStore(undefined, ['cleaning', 'notifications']);
+  assertChanged(data, NOT_REMOVED_MESSAGE);
 }
 
 export async function reorderCleaningItems(items: { id: string; sort_order: number }[]): Promise<void> {
   if (!items.length) return;
   const results = await Promise.all(
-    items.map(item => supabase.from('cleaning_items').update({ sort_order: item.sort_order }).eq('id', item.id)),
+    items.map(item => supabase.from('cleaning_items').update({ sort_order: item.sort_order }).eq('id', item.id).select('id')),
   );
   await invalidateCachedStore(undefined, ['cleaning', 'notifications']); // Successful siblings may have committed even if one failed.
   const failed = results.find(result => result.error);
   if (failed?.error) throw new Error(failed.error.message);
+  if (results.some(result => !result.data?.length)) throw new UserFacingError(NOT_ALLOWED_MESSAGE);
 }

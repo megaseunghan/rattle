@@ -49,7 +49,7 @@ it('새 월 조회 중 이전 월 금액을 즉시 숨긴다', async () => {
   mockRead.mockResolvedValueOnce(payroll(111)).mockReturnValueOnce(deferred().promise);
   render(<PayslipScreen />); await waitFor(() => expect(screen.getAllByText('111원').length).toBeGreaterThan(0));
   fireEvent.press(screen.getByLabelText('이전 달')); expect(screen.queryByText('111원')).toBeNull();
-  expect(screen.queryByText('이 달은 아직 급여명세가 작성되지 않았어요')).toBeNull();
+  expect(screen.queryByText(/명세가 아직 없어요/)).toBeNull();
 });
 it('계정과 직원 변경 뒤 이전 계정 응답을 숨긴다', async () => {
   const old = deferred(); mockRead.mockReturnValueOnce(old.promise).mockResolvedValueOnce(payroll(333));
@@ -78,7 +78,7 @@ it('현재 월 조회 실패는 빈 명세와 구분하며 재시도할 수 있�
   mockRead.mockRejectedValueOnce(new Error('failed')).mockResolvedValueOnce(null);
   render(<PayslipScreen />); await waitFor(() => expect(screen.getByText('처리하지 못했어요. 다시 시도해주세요.')).toBeTruthy());
   fireEvent.press(screen.getByText('처리하지 못했어요. 다시 시도해주세요.'));
-  await waitFor(() => expect(screen.getByText('이 달은 아직 급여명세가 작성되지 않았어요')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/명세가 아직 없어요/)).toBeTruthy());
   expect(mockRead).toHaveBeenCalledTimes(2);
 });
 it('미리보기 직원을 바꾸면 새 직원 명세만 표시한다', async () => {
@@ -121,11 +121,11 @@ it('현재 고용형태·기본급·비과세 조건이 바뀌어도 과거 명�
   mockEmployees = { ...mockEmployees, employees: [{ ...mockEmployees.employees[0], employment_type: 'part_time', base_salary: 9999999, non_taxable: 500000, hourly_wage: 50000 }] };
   view.rerender(<PayslipScreen />);
   expect(screen.getAllByText('2,767,890원').length).toBeGreaterThan(0);
-  expect(screen.getByText('3,000,000원')).toBeTruthy(); expect(screen.getByText('2,800,000원')).toBeTruthy();
+  expect(screen.getAllByText('3,000,000원').length).toBeGreaterThan(0); expect(screen.getByText('2,800,000원')).toBeTruthy();
   expect(screen.getByText('−126,000원')).toBeTruthy(); expect(screen.getByText('−99,260원')).toBeTruthy();
   expect(screen.getByText('−6,850원')).toBeTruthy();
   expect(screen.queryByText('500,000원')).toBeNull(); expect(screen.queryByText('9,999,999원')).toBeNull();
-  expect(screen.queryByText(/급여 작성 근무:/)).toBeNull(); expect(mockRead).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText('근무')).toBeNull(); expect(mockRead).toHaveBeenCalledTimes(1);
 });
 it('파트타이머 명세는 정규직 전환 후에도 저장된 원천징수·0분을 보존하고 세율을 추정하지 않는다', async () => {
   mockRead.mockResolvedValue({ ...payroll(967000), gross: 1000000, taxable_base: 0, withholding_tax: 33000, worked_minutes: 0 });
@@ -133,19 +133,23 @@ it('파트타이머 명세는 정규직 전환 후에도 저장된 원천징수�
   await waitFor(() => expect(screen.getAllByText('967,000원').length).toBeGreaterThan(0));
   mockEmployees = { ...mockEmployees, employees: [{ ...mockEmployees.employees[0], employment_type: 'regular', non_taxable: 200000, base_salary: 3500000 }] };
   view.rerender(<PayslipScreen />);
-  expect(screen.getAllByText('−33,000원')).toHaveLength(2); expect(screen.getByText('급여 작성 근무: 0분 (0시간 0분)')).toBeTruthy();
+  expect(screen.getAllByText('−33,000원')).toHaveLength(2); expect(screen.getByText('근무')).toBeTruthy(); expect(screen.getByText('0분')).toBeTruthy();
   expect(screen.queryByText(/3\.3%/)).toBeNull(); expect(screen.queryByText('200,000원')).toBeNull();
+  // 원천징수 명세의 과세 기준 0원은 의미 없는 줄이라 보이지 않는다(모르는 값처럼 보이지 않게).
+  expect(screen.queryByText('세금 계산 기준')).toBeNull();
   expect(screen.queryByText('비과세 수당')).toBeNull(); expect(screen.queryByText('기본급')).toBeNull();
 });
 it('과세 기준액이 누락된 과거 명세는 0원이나 현재 조건으로 추정하지 않는다', async () => {
   mockRead.mockResolvedValue({ ...payroll(967000), gross: 1000000, taxable_base: null });
   render(<PayslipScreen />); await waitFor(() => expect(screen.getByText('확인 필요')).toBeTruthy());
   expect(screen.getAllByText('967,000원').length).toBeGreaterThan(0);
-  expect(screen.getByText('앱이 계산한 예상 금액이에요. 실제 지급·공제액은 다를 수 있어요. 당시 기본급·비과세 세부 조건은 관리자에게 확인해주세요.')).toBeTruthy();
+  expect(screen.getByText('세금 계산 기준')).toBeTruthy(); expect(screen.queryByText('세금 계산 기준 0원')).toBeNull();
 });
-it('저장된 과세 기준액 0원은 누락으로 취급하지 않고 공제 0원에 음수 기호를 붙이지 않는다', async () => {
+it('저장된 과세 기준액 0원은 누락으로 취급하지 않고(줄을 숨김) 공제 0원에 음수 기호를 붙이지 않는다', async () => {
   mockRead.mockResolvedValue({ ...payroll(0), taxable_base: 0 }); render(<PayslipScreen />);
-  await waitFor(() => expect(screen.getByText('명세에 저장된 과세 기준액')).toBeTruthy());
-  expect(screen.queryByText('확인 필요')).toBeNull(); expect(screen.queryByText('−0원')).toBeNull();
+  await waitFor(() => expect(screen.getByText('빼는 돈이 없어요')).toBeTruthy());
+  expect(screen.queryByText('세금 계산 기준')).toBeNull(); expect(screen.queryByText('확인 필요')).toBeNull(); expect(screen.queryByText('−0원')).toBeNull();
+  // 0원인 공제 줄은 숨기고 합계만 남긴다(시안 WP-v1).
+  expect(screen.queryByText('국민연금')).toBeNull(); expect(screen.getByText('빼는 돈이 없어요')).toBeTruthy();
   expect(screen.getAllByText('0원').length).toBeGreaterThan(0);
 });

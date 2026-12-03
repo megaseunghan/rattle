@@ -94,10 +94,10 @@ export function useCleaningChecklist() {
     return item;
   }
 
-  async function editItem(id: string, title: string) {
+  async function editItem(id: string, title: string, weekday?: number) {
     assertCanWrite();
-    await updateCleaningItem(id, title);
-    await updateItems(prev => prev.map(i => (i.id === id ? { ...i, title } : i)));
+    await updateCleaningItem(id, title, weekday);
+    await updateItems(prev => prev.map(i => (i.id === id ? { ...i, title, ...(weekday === undefined ? {} : { weekday }) } : i)));
   }
 
   async function removeItem(id: string) {

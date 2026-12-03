@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
-import { dismissNotification, getNotifications, markAllNotificationsRead, markNotificationRead } from '../services/notifications';
+import { dismissNotification, getMyNotifications, markAllNotificationsRead, markNotificationRead } from '../services/notifications';
 import { AppNotification, NotificationCategory } from '../../types';
 import { queryClient, queryKeys, useQueryScope, isAccessDenied } from '../query';
 import { getErrorMessage } from '../utils/error';
@@ -22,7 +22,7 @@ export function useNotifications() {
   const [writeError, setWriteError] = useState<{ scope: string; message: string } | null>(null);
   const options = {
     queryKey: queryKeys.store(scope, storeId ?? '', 'notifications'),
-    queryFn: () => getNotifications(storeId!, undefined, canReadFinancials), staleTime: 15_000,
+    queryFn: () => getMyNotifications(storeId!, user!.id, canReadFinancials), staleTime: 15_000,
   };
   // Only focused subscribers start reads; sharing a query does not create more timers.
   const query = useQuery({ ...options, enabled: false }, queryClient);
@@ -30,7 +30,7 @@ export function useNotifications() {
     if (!storeId || !user) return;
     try {
       await queryClient.fetchQuery({ queryKey: queryKeys.store(scope, storeId, 'notifications'),
-        queryFn: () => getNotifications(storeId, undefined, canReadFinancials), staleTime: force ? 0 : 15_000 });
+        queryFn: () => getMyNotifications(storeId, user.id, canReadFinancials), staleTime: force ? 0 : 15_000 });
     } catch { /* The query error is displayed below. */ }
   }, [scope, storeId, user?.id, canReadFinancials]);
   const refetch = useCallback(async (_category?: NotificationCategory) => { await load(true); }, [load]);

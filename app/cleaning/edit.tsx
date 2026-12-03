@@ -1,37 +1,57 @@
-import { entityKey } from '../../lib/utils/listKeys';
-import { getErrorMessage } from '../../lib/utils/error';
-import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
-import { View, Text, TextInput, StyleSheet, TouchableOpacity, Alert, KeyboardAvoidingView, Platform, ActivityIndicator, AppState } from 'react-native';
+/**
+ * S10 청소 체크리스트 편집 (확정 2026-12-03, 질문함 #33 A안 '맨 아래 입력줄').
+ * 새 항목은 맨 아래 고정 입력줄에서(엔터 = 추가, 칸을 비우고 키보드 유지). 항목을 누르면 고치기 시트, 손잡이로 순서 바꾸기.
+ * 사장·점장·정규직만 연다(권한 표 ④). 파트타이머는 안내만 보이고 서버도 cleaning_items 쓰기를 거절한다.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, AppState, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import type { ViewToken } from 'react-native';
 import type { FlatList } from 'react-native-gesture-handler';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
-import { AppIcon } from '../../lib/icons/AppIcon';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import DraggableFlatList, { RenderItemParams, ScaleDecorator } from 'react-native-draggable-flatlist';
-import { useQueryScope } from '../../lib/query';
-import { useAuth } from '../../lib/contexts/AuthContext';
-import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
+import { Spacing } from '../../constants/designTokens';
+import { useQueryScope } from '../../lib/query';
+import { useAuth } from '../../lib/contexts/AuthContext';
+import { AppIcon } from '../../lib/icons/AppIcon';
+import { AppBar } from '../../lib/components/ui';
+import { entityKey } from '../../lib/utils/listKeys';
+import { getErrorMessage } from '../../lib/utils/error';
 import { useCleaningChecklist } from '../../lib/hooks/useCleaningChecklist';
-import { CleaningItem, CleaningSegment } from '../../types';
+import { GrayNotice } from '../../lib/components/notifications/GrayNotice';
+import { TextTabs, useCanEditChecklist, WEEKDAY_LABELS } from '../../lib/components/cleaning/cleaningUi';
+import { WeekdayPicker } from '../../lib/components/cleaning/WeekdayPicker';
+import { CleaningItemSheet } from '../../lib/components/cleaning/CleaningItemSheet';
+import type { CleaningItem, CleaningSegment } from '../../types';
 
-const SEGMENTS: { key: CleaningSegment; label: string }[] = [
-  { key: 'open', label: '오픈' }, { key: 'close', label: '마감' }, { key: 'weekday', label: '요일별' },
-];
-const WEEKDAY_LABELS = ['일', '월', '화', '수', '목', '금', '토'];
+const TABS = [{ key: 'open' as const, label: '오픈' }, { key: 'close' as const, label: '마감' }, { key: 'weekday' as const, label: '요일별' }];
 type Draft = { title: string; weekday: number };
-const emptyDrafts = (): Record<CleaningSegment, Draft> => ({ open: { title: '', weekday: 0 }, close: { title: '', weekday: 0 }, weekday: { title: '', weekday: 0 } });
+const emptyDrafts = (): Record<CleaningSegment, Draft> => ({ open: { title: '', weekday: 0 }, close: { title: '', weekday: 0 }, weekday: { title: '', weekday: new Date().getDay() } });
+type Pending = 'add' | 'edit' | 'delete' | 'reorder' | null;
 
 export default function CleaningEditScreen() {
   const scope = useQueryScope();
-  const { store } = useAuth();
+  const { store, permissionsReady, storeRole } = useAuth();
+  const canEdit = useCanEditChecklist();
+  const params = useLocalSearchParams<{ segment?: string }>();
+  const initial: CleaningSegment = params.segment === 'close' || params.segment === 'weekday' ? params.segment : 'open';
+  if (!canEdit) {
+    return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <AppBar title="청소 체크리스트 편집" onBack={() => router.back()} />
+      <View style={styles.blocked}>{permissionsReady
+        ? <GrayNotice text={storeRole === 'part_timer' ? '파트타이머는 체크만 할 수 있어요. 항목은 사장님·점장님·직원이 고쳐요.' : '항목을 고칠 권한이 없어요. 사장님·점장님에게 물어봐 주세요.'} />
+        : <ActivityIndicator color={Colors.action} accessibilityLabel="권한 확인 중" />}</View>
+    </SafeAreaView>;
+  }
   const editorScope = JSON.stringify([scope, store?.id]);
-  return <CleaningEditor key={editorScope} scope={editorScope} />;
+  return <CleaningEditor key={editorScope} scope={editorScope} initialSegment={initial} />;
 }
 
-function CleaningEditor({ scope }: { scope: string }) {
+function CleaningEditor({ scope, initialSegment }: { scope: string; initialSegment: CleaningSegment }) {
   const { items, itemsReady, error, refetch, addItem, editItem, removeItem, reorder } = useCleaningChecklist();
+  const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<CleaningItem>>(null);
   const addInput = useRef<TextInput>(null);
   const mounted = useRef(true), mutation = useRef(false), dragging = useRef(false);
@@ -41,38 +61,47 @@ function CleaningEditor({ scope }: { scope: string }) {
   const scrollRetry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addedContext = useRef<{ scope: string; segment: CleaningSegment } | null>(null);
   const [addedId, setAddedId] = useState<string | null>(null);
-  const [segment, setSegment] = useState<CleaningSegment>('open');
+  const [segment, setSegment] = useState<CleaningSegment>(initialSegment);
   const [orderedItems, setOrderedItems] = useState<CleaningItem[]>([]);
   const orderedItemsRef = useRef(orderedItems); orderedItemsRef.current = orderedItems;
   const [drafts, setDrafts] = useState(emptyDrafts);
-  const [addOpen, setAddOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState('');
-  const [menuId, setMenuId] = useState<string | null>(null);
-  const [pending, setPending] = useState<'add' | 'edit' | 'delete' | 'reorder' | null>(null);
+  const [sheetId, setSheetId] = useState<string | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+  const [pending, setPending] = useState<Pending>(null);
   const [dragActive, setDragActive] = useState(false);
   const [dragRevision, setDragRevision] = useState(0);
   const [writeError, setWriteError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [keyboardShown, setKeyboardShown] = useState(false);
   const busy = pending !== null || dragActive;
   const draft = drafts[segment];
+  const sheetItem = orderedItems.find(item => item.id === sheetId) ?? null;
   const patchDraft = (patch: Partial<Draft>) => setDrafts(previous => ({ ...previous, [segment]: { ...previous[segment], ...patch } }));
+
   useEffect(() => {
     mounted.current = true;
     const subscription = AppState.addEventListener('change', state => {
       if (state !== 'active' && dragging.current) {
+        // 앱이 내려가며 끊긴 끌기는 원래 순서로 돌린다(손이 떨어진 뒤 늦게 오는 종료 콜백은 무시).
         dragging.current = false;
         setOrderedItems(dragSnapshot.current);
         dragSnapshot.current = [];
         setDragActive(false);
-        // Reset only the interrupted native drag, never during an active touch.
         dragRevisionRef.current += 1;
         setDragRevision(dragRevisionRef.current);
       }
     });
     return () => { mounted.current = false; dragging.current = false; dragSnapshot.current = []; subscription.remove(); if (scrollRetry.current) clearTimeout(scrollRetry.current); };
   }, []);
+  useEffect(() => {
+    const show = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardShown(true));
+    const hide = Keyboard.addListener(Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardShown(false));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   useFocusEffect(useCallback(() => { void refetch(); }, [refetch]));
-  useEffect(() => { if (!dragging.current && !mutation.current) setOrderedItems(items.filter(i => i.segment === segment).sort((a, b) => a.sort_order - b.sort_order)); }, [items, segment]);
+  // 실패 뒤(resyncTick)에도 최신 목록으로 다시 맞춘다. 다른 기기에서 이미 지운 항목이 줄로 남지 않게.
+  const [resyncTick, setResyncTick] = useState(0);
+  useEffect(() => { if (!dragging.current && !mutation.current) setOrderedItems(items.filter(i => i.segment === segment).sort((a, b) => a.sort_order - b.sort_order)); }, [items, segment, resyncTick]);
 
   const onViewableItemsChanged = useCallback(({ viewableItems }: { viewableItems: ViewToken<CleaningItem>[] }) => {
     if (scrollTarget.current && viewableItems.some(row => row.item.id === scrollTarget.current?.id)) {
@@ -89,61 +118,58 @@ function CleaningEditor({ scope }: { scope: string }) {
     if (index < 0) { if (scrollTarget.current?.id === addedId) clearTarget(); return; }
     if (scrollRetry.current) clearTimeout(scrollRetry.current);
     scrollTarget.current = { id: addedId, index, retries: 0 };
-    const frame = requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.2 }));
+    const frame = requestAnimationFrame(() => listRef.current?.scrollToIndex({ index, animated: true, viewPosition: 0.8 }));
     return () => cancelAnimationFrame(frame);
   }, [addedId, orderedItems, scope, segment]);
 
-  function begin(kind: NonNullable<typeof pending>) {
+  function begin(kind: NonNullable<Pending>) {
     if (!mounted.current || mutation.current || dragging.current || !itemsReady) return false;
-    mutation.current = true; setPending(kind); setWriteError(null); return true;
+    mutation.current = true; setPending(kind); setWriteError(null); setAddError(null); setSheetError(null); return true;
   }
-  function finish() { mutation.current = false; if (mounted.current) setPending(null); }
+  function finish(failed = false) { mutation.current = false; if (mounted.current) { setPending(null); if (failed) setResyncTick(tick => tick + 1); } }
+
   async function handleAdd() {
     const title = draft.title.trim();
-    if (!title || editingId || !begin('add')) return;
+    if (!title || !begin('add')) return;
     const submittedSegment = segment;
     try {
       const added = await addItem(submittedSegment, title, submittedSegment === 'weekday' ? draft.weekday : null);
       if (!mounted.current) return;
-      setDrafts(previous => ({ ...previous, [submittedSegment]: { ...previous[submittedSegment], title: '' } }));
-      // Keep the footer open and the keyboard available for consecutive additions.
+      // 저장하는 동안 더 적은 글은 지우지 않는다(입력칸은 잠그지 않아 키보드가 내려가지 않는다).
+      setDrafts(previous => previous[submittedSegment].title.trim() === title ? { ...previous, [submittedSegment]: { ...previous[submittedSegment], title: '' } } : previous);
       setOrderedItems(previous => [...previous.filter(item => item.id !== added.id), added].sort((a, b) => a.sort_order - b.sort_order));
       addedContext.current = { scope, segment: submittedSegment }; setAddedId(added.id);
+    } catch (e) { if (mounted.current) setAddError(getErrorMessage(e, '항목을 추가하지 못했어요. 적은 내용은 그대로 두었어요.')); }
+    finally {
+      finish();
+      // 엔터로 계속 적을 수 있게 키보드를 닫지 않는다.
       requestAnimationFrame(() => { if (mounted.current) addInput.current?.focus(); });
-    } catch (e) { if (mounted.current) setWriteError(getErrorMessage(e, '항목을 추가하지 못했어요. 입력은 유지했어요.')); }
-    finally { finish(); }
+    }
   }
-  function startEdit(item: CleaningItem) {
-    if (mutation.current || dragging.current || editingId) return;
-    setMenuId(null); setEditingId(item.id); setEditingTitle(item.title); setWriteError(null);
-  }
-  async function handleSaveEdit() {
-    const title = editingTitle.trim(), id = editingId;
-    if (!id || !title || !begin('edit')) return;
+  async function handleSave(title: string, weekday: number | undefined) {
+    const id = sheetId;
+    if (!id || !begin('edit')) return; let failed = false;
     try {
-      await editItem(id, title);
-      if (mounted.current) { setOrderedItems(previous => previous.map(item => item.id === id ? { ...item, title } : item)); setEditingId(null); }
-    } catch (e) { if (mounted.current) setWriteError(getErrorMessage(e, '수정하지 못했어요. 입력은 유지했어요.')); }
-    finally { finish(); }
+      await editItem(id, title, weekday);
+      if (mounted.current) { setOrderedItems(previous => previous.map(item => item.id === id ? { ...item, title, ...(weekday === undefined ? {} : { weekday }) } : item)); setSheetId(null); }
+    } catch (e) { failed = true; if (mounted.current) setSheetError(getErrorMessage(e, '저장하지 못했어요. 적은 내용은 그대로 두었어요.')); }
+    finally { finish(failed); }
   }
-  function confirmRemove(item: CleaningItem) {
-    if (mutation.current || dragging.current || editingId) return;
-    Alert.alert('항목 삭제', `"${item.title}" 항목을 삭제할까요?`, [
-      { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: async () => {
-        if (!mounted.current || !begin('delete')) return;
-        try { await removeItem(item.id); if (mounted.current) { setOrderedItems(previous => previous.filter(row => row.id !== item.id)); setMenuId(null); } }
-        catch (e) { if (mounted.current) setWriteError(getErrorMessage(e, '삭제하지 못했어요. 목록은 유지했어요.')); }
-        finally { finish(); }
-      } },
-    ]);
+  async function handleDelete() {
+    const id = sheetId;
+    if (!id || !begin('delete')) return; let failed = false;
+    try {
+      await removeItem(id);
+      if (mounted.current) { setOrderedItems(previous => previous.filter(row => row.id !== id)); setSheetId(null); }
+    } catch (e) { failed = true; if (mounted.current) setSheetError(getErrorMessage(e, '지우지 못했어요. 항목은 그대로 있어요.')); }
+    finally { finish(failed); }
   }
   async function saveOrder(data: CleaningItem[], original: CleaningItem[]) {
-    if (!begin('reorder')) return;
-    setOrderedItems(data); setMenuId(null);
+    if (!begin('reorder')) return; let failed = false;
+    setOrderedItems(data);
     try { await reorder(data); }
-    catch (e) { if (mounted.current) { setOrderedItems(original); setWriteError(getErrorMessage(e, '순서를 저장하지 못했어요. 이전 순서로 돌렸어요.')); } }
-    finally { finish(); }
+    catch (e) { failed = true; if (mounted.current) { setOrderedItems(original); setWriteError(getErrorMessage(e, '순서를 저장하지 못했어요. 이전 순서로 돌렸어요.')); } }
+    finally { finish(failed); }
   }
   function handleDragEnd(data: CleaningItem[], revision: number) {
     if (!mounted.current || !dragging.current || revision !== dragRevisionRef.current) return;
@@ -153,52 +179,47 @@ function CleaningEditor({ scope }: { scope: string }) {
     if (data.length !== original.length || new Set(data.map(item => item.id)).size !== ids.size || data.some(item => !ids.has(item.id))) {
       setOrderedItems(original); return;
     }
+    if (data.every((item, index) => item.id === original[index]?.id)) return;
     void saveOrder(data, original);
   }
   function moveItem(item: CleaningItem, delta: number) {
-    if (mutation.current || dragging.current || editingId) return;
+    if (mutation.current || dragging.current) return;
     const current = orderedItemsRef.current, index = current.findIndex(row => row.id === item.id), target = index + delta;
     if (index < 0 || target < 0 || target >= current.length) return;
     const next = [...current]; [next[index], next[target]] = [next[target], next[index]];
     void saveOrder(next, current);
   }
-  const listExtraData = useMemo(() => ({ editingId, editingTitle, segment, busy, menuId }), [editingId, editingTitle, segment, busy, menuId]);
-  const renderItem = ({ item, drag, isActive }: RenderItemParams<CleaningItem>) => {
-    const editing = editingId === item.id;
-    return <ScaleDecorator><View>
-      <View testID={`cleaning-edit-row-${item.id}`} style={[styles.row, isActive && styles.rowActive]}>
-        <TouchableOpacity disabled={pending !== null || editingId !== null} onPressIn={() => { if (!mutation.current && !editingId) drag(); }} style={styles.dragHandle}
-          accessibilityRole="button" accessibilityLabel={`${item.title} 순서 이동`} accessibilityHint="누른 채 위아래로 끌거나 더보기에서 순서를 바꿔요"
-          accessibilityState={{ disabled: pending !== null || editingId !== null }} accessibilityActions={[{ name: 'increment', label: '아래로 이동' }, { name: 'decrement', label: '위로 이동' }]}
-          onAccessibilityAction={({ nativeEvent }) => { if (nativeEvent.actionName === 'increment') moveItem(item, 1); if (nativeEvent.actionName === 'decrement') moveItem(item, -1); }}>
-          <View accessible={false} style={styles.dots}>{[0, 1, 2].map(i => <View key={i} style={styles.dotPair}><View style={styles.dot} /><View style={styles.dot} /></View>)}</View>
-        </TouchableOpacity>
-        {editing ? <View style={styles.inline}>
-          <TextInput autoFocus accessibilityLabel="항목명" value={editingTitle} onChangeText={setEditingTitle} editable={!busy} style={styles.input} selectTextOnFocus returnKeyType="done" onSubmitEditing={() => { void handleSaveEdit(); }} />
-          <TouchableOpacity disabled={busy} onPress={() => { setEditingId(null); setWriteError(null); }} style={styles.textButton} accessibilityRole="button" accessibilityLabel="항목명 수정 취소"><Text style={styles.cancelText}>취소</Text></TouchableOpacity>
-          <TouchableOpacity disabled={busy || !editingTitle.trim()} onPress={() => { void handleSaveEdit(); }} style={[styles.textButton, styles.saveButton, (busy || !editingTitle.trim()) && styles.disabled]} accessibilityRole="button" accessibilityLabel="항목명 저장">
-            {pending === 'edit' ? <ActivityIndicator size="small" color={Colors.action} /> : <Text style={styles.saveText}>저장</Text>}
-          </TouchableOpacity>
-        </View> : <>
-          <TouchableOpacity disabled={busy || editingId !== null} onPress={() => startEdit(item)} style={styles.titleButton} accessibilityRole="button" accessibilityLabel={`${item.title} 수정`}>
-            <Text style={styles.rowTitle}>{item.title}</Text>{segment === 'weekday' && item.weekday != null && <Text style={styles.rowWeekday}>{WEEKDAY_LABELS[item.weekday]}요일</Text>}
-          </TouchableOpacity>
-          <TouchableOpacity disabled={busy || editingId !== null} onPress={() => setMenuId(previous => previous === item.id ? null : item.id)} style={styles.textButton} accessibilityRole="button" accessibilityLabel={`${item.title} 더보기`} accessibilityState={{ expanded: menuId === item.id, disabled: busy || editingId !== null }}><AppIcon name="ellipsis-horizontal" size={18} color={Colors.gray600} /></TouchableOpacity>
-        </>}
-      </View>
-      {menuId === item.id && !editing && <View style={styles.menu}>
-        <TouchableOpacity disabled={busy || orderedItems[0]?.id === item.id} onPress={() => moveItem(item, -1)} style={styles.textButton} accessibilityRole="button" accessibilityLabel={`${item.title} 위로`}><Text style={styles.cancelText}>위로</Text></TouchableOpacity>
-        <TouchableOpacity disabled={busy || orderedItems[orderedItems.length - 1]?.id === item.id} onPress={() => moveItem(item, 1)} style={styles.textButton} accessibilityRole="button" accessibilityLabel={`${item.title} 아래로`}><Text style={styles.cancelText}>아래로</Text></TouchableOpacity>
-        <TouchableOpacity disabled={busy} onPress={() => confirmRemove(item)} style={styles.textButton} accessibilityRole="button" accessibilityLabel={`${item.title} 삭제`}><Text style={styles.deleteText}>삭제</Text></TouchableOpacity>
-      </View>}
-    </View></ScaleDecorator>;
-  };
-  return <SafeAreaView style={styles.container}>
-    <View style={styles.header}><TouchableOpacity onPress={() => router.back()} style={styles.textButton} accessibilityRole="button" accessibilityLabel="뒤로가기"><AppIcon name="chevron-back" size={20} color={Colors.gray700} /></TouchableOpacity><Text style={styles.headerTitle}>체크리스트 편집</Text></View>
-    <View style={styles.segmentRow} accessibilityRole="tablist">
-      {SEGMENTS.map(s => <TouchableOpacity key={s.key} disabled={busy || editingId !== null} style={[styles.segmentTab, segment === s.key && styles.segmentTabActive]} onPress={() => { setSegment(s.key); setMenuId(null); setWriteError(null); }} accessibilityRole="tab" accessibilityLabel={s.label} accessibilityState={{ selected: segment === s.key, disabled: busy || editingId !== null }}><Text style={[styles.segmentText, segment === s.key && styles.segmentTextActive]}>{s.label}</Text></TouchableOpacity>)}
+
+  const listExtraData = useMemo(() => ({ segment, busy, count: orderedItems.length }), [segment, busy, orderedItems.length]);
+  const renderItem = ({ item, drag, isActive, getIndex }: RenderItemParams<CleaningItem>) => {
+    const index = getIndex?.() ?? 0;
+    return <ScaleDecorator>
+    <View testID={`cleaning-edit-row-${item.id}`} style={[styles.row, index === 0 && styles.rowFirst, index === orderedItems.length - 1 && styles.rowLast,
+      index > 0 && styles.rowBorder, isActive && styles.rowActive]}>
+      <Pressable disabled={pending !== null} onPressIn={() => { if (!mutation.current) drag(); }} style={styles.handle}
+        accessibilityRole="adjustable" accessibilityLabel={`${item.title} 순서 바꾸기`} accessibilityHint="누른 채 위아래로 끌어요"
+        accessibilityState={{ disabled: pending !== null }} accessibilityActions={[{ name: 'increment', label: '아래로 옮기기' }, { name: 'decrement', label: '위로 옮기기' }]}
+        onAccessibilityAction={({ nativeEvent }) => { if (nativeEvent.actionName === 'increment') moveItem(item, 1); if (nativeEvent.actionName === 'decrement') moveItem(item, -1); }}>
+        <AppIcon name="reorder-three-outline" size={22} color={Colors.gray400} accessible={false} />
+      </Pressable>
+      <Pressable disabled={busy} onPress={() => { setSheetError(null); setSheetId(item.id); }} style={({ pressed }) => [styles.rowMain, pressed && styles.pressed]}
+        accessibilityRole="button" accessibilityLabel={`${item.title} 고치기`}>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle}>{item.title}</Text>
+          {segment === 'weekday' && item.weekday != null && <Text style={styles.rowSub}>{WEEKDAY_LABELS[item.weekday]}요일</Text>}
+        </View>
+        <AppIcon name="chevron-forward" size={18} color={Colors.gray400} accessible={false} />
+      </Pressable>
     </View>
-    {(error || writeError) && <ErrorMessage message={writeError ?? error!} onRetry={() => { void refetch(); }} />}
+  </ScaleDecorator>;
+  };
+
+  const canSubmit = !!draft.title.trim() && !busy && itemsReady;
+  return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <AppBar title="청소 체크리스트 편집" onBack={() => router.back()} />
+    <View style={styles.tabs}>
+      <TextTabs tabs={TABS} value={segment} disabled={busy} onChange={key => { setSegment(key); setWriteError(null); setAddError(null); }} />
+    </View>
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <DraggableFlatList key={dragRevision} ref={listRef} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" onViewableItemsChanged={onViewableItemsChanged}
         onScrollToIndexFailed={({ index, averageItemLength }) => {
@@ -210,42 +231,68 @@ function CleaningEditor({ scope }: { scope: string }) {
             if (scrollTarget.current !== target) return;
             const currentIndex = orderedItemsRef.current.findIndex(item => item.id === target.id);
             if (currentIndex < 0) { scrollTarget.current = null; setAddedId(null); return; }
-            target.index = currentIndex; listRef.current?.scrollToIndex({ index: currentIndex, animated: true, viewPosition: 0.2 });
+            target.index = currentIndex; listRef.current?.scrollToIndex({ index: currentIndex, animated: true, viewPosition: 0.8 });
           }, 100);
         }}
-        initialNumToRender={5} maxToRenderPerBatch={10} windowSize={5} data={orderedItems} keyExtractor={entityKey}
-        onDragBegin={() => { if (!mounted.current || mutation.current || editingId || dragRevision !== dragRevisionRef.current) return; dragging.current = true; dragSnapshot.current = [...orderedItemsRef.current]; setDragActive(true); setMenuId(null); }}
-        onDragEnd={({ data }) => handleDragEnd(data, dragRevision)} extraData={listExtraData} renderItem={renderItem} activationDistance={0} dragItemOverflow autoscrollThreshold={60} contentContainerStyle={styles.scroll}
-        ListHeaderComponent={pending === 'reorder' ? <Text style={styles.hintText}>순서 저장 중...</Text> : null}
-        ListFooterComponent={<View style={styles.addSection}>
-          {addOpen ? <>
-            <View style={styles.addRow}><TextInput ref={addInput} accessibilityLabel="새 항목" placeholder="새 항목명" placeholderTextColor={Colors.gray500} value={draft.title} onChangeText={title => patchDraft({ title })} editable={!busy && !editingId} style={styles.input} returnKeyType="done" onSubmitEditing={() => { void handleAdd(); }} />
-              <TouchableOpacity disabled={busy || editingId !== null} onPress={() => { patchDraft({ title: '' }); setAddOpen(false); setWriteError(null); }} style={styles.textButton} accessibilityRole="button" accessibilityLabel="항목 추가 취소"><Text style={styles.cancelText}>취소</Text></TouchableOpacity>
-              <TouchableOpacity disabled={busy || !!editingId || !draft.title.trim() || !itemsReady} onPress={() => { void handleAdd(); }} style={[styles.textButton, styles.saveButton, (busy || !!editingId || !draft.title.trim() || !itemsReady) && styles.disabled]} accessibilityRole="button" accessibilityLabel="항목 추가">
-                {pending === 'add' ? <ActivityIndicator size="small" color={Colors.action} /> : <Text style={styles.saveText}>추가</Text>}
-              </TouchableOpacity>
-            </View>
-            {segment === 'weekday' && <View style={styles.weekdayRow} accessibilityRole="radiogroup" accessibilityLabel="발생 요일">{WEEKDAY_LABELS.map((label, idx) => <TouchableOpacity key={label} disabled={busy || editingId !== null} onPress={() => patchDraft({ weekday: idx })} style={[styles.weekdayButton, draft.weekday === idx && styles.weekdaySelected]} accessibilityRole="radio" accessibilityLabel={`${label}요일`} accessibilityState={{ checked: draft.weekday === idx, disabled: busy || editingId !== null }}><Text style={[styles.weekdayText, draft.weekday === idx && styles.saveText]}>{label}</Text></TouchableOpacity>)}</View>}
-          </> : <TouchableOpacity disabled={busy || editingId !== null || !itemsReady} onPress={() => { setAddOpen(true); setMenuId(null); requestAnimationFrame(() => addInput.current?.focus()); }} style={styles.addTrigger} accessibilityRole="button" accessibilityLabel="항목 추가 열기"><Text style={styles.addText}>＋ 항목 추가</Text></TouchableOpacity>}
-          <Text style={styles.hintText}>항목명을 눌러 수정 · 손잡이를 끌어 순서 변경</Text>
+        initialNumToRender={8} maxToRenderPerBatch={10} windowSize={5} data={orderedItems} keyExtractor={entityKey}
+        onDragBegin={() => { if (!mounted.current || mutation.current || dragRevision !== dragRevisionRef.current) return; dragging.current = true; dragSnapshot.current = [...orderedItemsRef.current]; setDragActive(true); }}
+        onDragEnd={({ data }) => handleDragEnd(data, dragRevision)} extraData={listExtraData} renderItem={renderItem} activationDistance={0} dragItemOverflow autoscrollThreshold={60}
+        containerStyle={styles.flex} contentContainerStyle={styles.scroll}
+        ListHeaderComponent={<View style={styles.header}>
+          {error && <GrayNotice text={error} action="다시 시도" onPress={() => { void refetch(); }} />}
+          {writeError && <GrayNotice text={writeError} />}
+          {pending === 'reorder' && <Text style={styles.hint}>순서를 저장하고 있어요</Text>}
         </View>}
+        ListEmptyComponent={itemsReady ? <Text style={styles.empty}>아직 항목이 없어요. 아래 칸에 적고 추가해 주세요.</Text>
+          : <ActivityIndicator style={styles.loading} color={Colors.action} accessibilityLabel="항목 불러오는 중" />}
+        ListFooterComponent={orderedItems.length > 0 ? <Text style={styles.hint}>항목을 누르면 고칠 수 있어요. 손잡이를 끌면 순서가 바뀌어요.</Text> : null}
       />
+      <View style={[styles.addBar, { paddingBottom: keyboardShown ? 8 : Math.max(insets.bottom, 12) }]}>
+        {addError && <View style={styles.addError} accessibilityLiveRegion="polite"><GrayNotice text={addError} /></View>}
+        {segment === 'weekday' && <View style={styles.addWeekday}><WeekdayPicker large value={draft.weekday} onChange={weekday => patchDraft({ weekday })} disabled={busy} /></View>}
+        <View style={styles.addRow}>
+          <TextInput ref={addInput} accessibilityLabel="새 항목" placeholder="새 항목 적기" placeholderTextColor={Colors.gray400} value={draft.title}
+            onChangeText={title => patchDraft({ title })} editable={itemsReady} style={styles.addInput} maxLength={80}
+            returnKeyType="done" submitBehavior="submit" onSubmitEditing={() => { void handleAdd(); }} />
+          <Pressable accessibilityRole="button" accessibilityLabel="항목 추가" accessibilityState={{ disabled: !canSubmit, busy: pending === 'add' }} disabled={!canSubmit}
+            onPress={() => { void handleAdd(); }} style={({ pressed }) => [styles.addButton, !canSubmit && styles.addButtonOff, pressed && styles.pressed]}>
+            {pending === 'add' ? <ActivityIndicator color={Colors.white} /> : <Text style={[styles.addButtonText, !canSubmit && styles.addButtonTextOff]}>추가</Text>}
+          </Pressable>
+        </View>
+      </View>
     </KeyboardAvoidingView>
+    <CleaningItemSheet item={sheetItem} pending={pending === 'edit' || pending === 'delete' ? pending : null} error={sheetError}
+      onClose={() => { setSheetId(null); setSheetError(null); }} onSave={(title, weekday) => { void handleSave(title, weekday); }} onDelete={() => { void handleDelete(); }} />
   </SafeAreaView>;
 }
+
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F7F9FC' }, flex: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, minHeight: 56 }, headerTitle: { fontFamily: Fonts.wantedMedium, fontSize: 18, color: Colors.black },
-  segmentRow: { flexDirection: 'row', gap: 8, marginHorizontal: 20, marginTop: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8EDF3' },
-  segmentTab: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderBottomWidth: 2, borderBottomColor: 'transparent' }, segmentTabActive: { borderBottomColor: Colors.action },
-  segmentText: { fontFamily: Fonts.wantedMedium, fontSize: 13, color: Colors.gray600 }, segmentTextActive: { color: Colors.action },
-  scroll: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 40 },
-  row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8EDF3' }, rowActive: { backgroundColor: Colors.taskBg },
-  dragHandle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }, dots: { gap: 3 }, dotPair: { flexDirection: 'row', gap: 3 }, dot: { width: 2.5, height: 2.5, borderRadius: 1.25, backgroundColor: Colors.gray500 },
-  titleButton: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: 'center', paddingVertical: 10, paddingHorizontal: 6 }, rowTitle: { fontFamily: Fonts.wantedMedium, fontSize: 13, lineHeight: 19, color: Colors.black }, rowWeekday: { fontFamily: Fonts.wantedRegular, fontSize: 11, lineHeight: 16, color: Colors.gray600, marginTop: 2 },
-  inline: { flex: 1, minWidth: 0, minHeight: 63, flexDirection: 'row', alignItems: 'center', gap: 2 }, input: { flex: 1, minWidth: 0, minHeight: 40, paddingVertical: 8, paddingHorizontal: 6, borderBottomWidth: 1, borderBottomColor: Colors.homeBorder, fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.black },
-  textButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }, saveButton: { borderRadius: 10, backgroundColor: '#E8F0FC' }, saveText: { fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.action }, cancelText: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.gray600 }, deleteText: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.negative }, disabled: { opacity: 0.45 },
-  menu: { flexDirection: 'row', justifyContent: 'flex-end', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#E8EDF3' },
-  addSection: { marginTop: 8 }, addTrigger: { minHeight: 44, justifyContent: 'center', paddingVertical: 10 }, addText: { fontFamily: Fonts.wantedMedium, fontSize: 13, color: Colors.action }, addRow: { minHeight: 64, paddingLeft: 44, flexDirection: 'row', alignItems: 'center', gap: 2 },
-  hintText: { fontFamily: Fonts.wantedRegular, fontSize: 11, lineHeight: 17, color: Colors.gray600, paddingVertical: 12 }, weekdayRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 2, paddingLeft: 44, paddingVertical: 6 }, weekdayButton: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 }, weekdaySelected: { backgroundColor: Colors.taskBg }, weekdayText: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.gray600 },
+  container: { flex: 1, backgroundColor: Colors.homeCanvas }, flex: { flex: 1 },
+  blocked: { paddingHorizontal: Spacing.screenX, paddingTop: 12 },
+  tabs: { paddingHorizontal: Spacing.screenX, paddingBottom: 4 },
+  scroll: { paddingHorizontal: Spacing.screenX, paddingBottom: 24 },
+  header: { gap: 8, paddingBottom: 8 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 60, paddingVertical: 4, paddingLeft: 4, paddingRight: 12, backgroundColor: Colors.white },
+  rowFirst: { borderTopLeftRadius: 20, borderTopRightRadius: 20 },
+  rowLast: { borderBottomLeftRadius: 20, borderBottomRightRadius: 20 },
+  rowBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.homeBorder },
+  rowActive: { backgroundColor: Colors.taskBg, borderRadius: 14 },
+  handle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  rowMain: { flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  rowText: { flex: 1, minWidth: 0 },
+  rowTitle: { fontFamily: Fonts.wantedMedium, fontSize: 16, lineHeight: 22, color: Colors.black },
+  rowSub: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500, marginTop: 2 },
+  hint: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 19, color: Colors.gray500, textAlign: 'center', paddingVertical: 12 },
+  empty: { fontFamily: Fonts.wantedRegular, fontSize: 14, lineHeight: 21, color: Colors.gray500, textAlign: 'center', paddingVertical: 40 },
+  loading: { paddingVertical: 40 },
+  addBar: { backgroundColor: Colors.white, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.gray200, paddingTop: 8, paddingHorizontal: 12 },
+  addWeekday: { marginBottom: 8 },
+  addError: { marginBottom: 8 },
+  addRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  addInput: { flex: 1, minHeight: 44, borderRadius: 12, backgroundColor: Colors.gray100, paddingHorizontal: 14, fontFamily: Fonts.wantedRegular, fontSize: 16, color: Colors.black },
+  addButton: { minHeight: 44, minWidth: 60, paddingHorizontal: 14, borderRadius: 12, backgroundColor: Colors.action, alignItems: 'center', justifyContent: 'center' },
+  addButtonOff: { backgroundColor: Colors.gray200 },
+  addButtonText: { fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.white },
+  addButtonTextOff: { color: Colors.gray500 },
+  pressed: { opacity: 0.7 },
 });

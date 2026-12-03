@@ -30,9 +30,9 @@ it('매장 관리 묶음은 관리자만, 점장 지정·손익 공유 범위는
   expect(ids(storeMenuRows(regular))).toEqual(['cleaning']);
 });
 
-it('계정 묶음: 미리보기에선 내 계정 숨김, 알림 설정은 관리자, 비밀번호는 이메일 가입자', () => {
+it('계정 묶음: 미리보기에선 내 계정 숨김, 알림 설정은 모든 역할, 비밀번호는 이메일 가입자', () => {
   const ids = (rows: { id: string }[]) => rows.map(row => row.id);
-  expect(ids(accountMenuRows({ isPreviewing: false, canChangePassword: true, canManageStore: true }))).toEqual(['account', 'notifications', 'password']);
-  expect(ids(accountMenuRows({ isPreviewing: true, canChangePassword: false, canManageStore: false }))).toEqual([]);
-  expect(ids(accountMenuRows({ isPreviewing: false, canChangePassword: false, canManageStore: false }))).toEqual(['account']);
+  expect(ids(accountMenuRows({ isPreviewing: false, canChangePassword: true }))).toEqual(['account', 'notifications', 'password']);
+  expect(ids(accountMenuRows({ isPreviewing: true, canChangePassword: false }))).toEqual(['notifications']);
+  expect(ids(accountMenuRows({ isPreviewing: false, canChangePassword: false }))).toEqual(['account', 'notifications']);
 });

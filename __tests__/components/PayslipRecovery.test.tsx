@@ -22,7 +22,7 @@ it('이전 월 응답이 늦게 끝나도 선택 월의 명세를 덮지 않는�
 it('조회 실패와 미작성 명세를 분리하고 같은 월을 재시도한다', async () => {
   mockRead.mockRejectedValueOnce(new Error('offline')); render(<PayslipScreen />);
   await waitFor(() => expect(screen.getByText('다시 시도')).toBeTruthy());
-  expect(screen.queryByText('이 달은 아직 급여명세가 작성되지 않았어요')).toBeNull();
+  expect(screen.queryByText(/명세가 아직 없어요/)).toBeNull();
   fireEvent.press(screen.getByText('다시 시도'));
   await waitFor(() => expect(screen.getAllByText('950,000원').length).toBeGreaterThan(0));
   expect(mockRead.mock.calls[0]).toEqual(mockRead.mock.calls[1]);

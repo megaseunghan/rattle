@@ -11,7 +11,7 @@ jest.mock('expo-router', () => ({ useFocusEffect: (callback: () => void | (() =>
   const React = require('react'); React.useEffect(callback, [callback]);
 } }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 'a' }, user: mockUser, realRole: 'admin', canReadFinancials: true, currentRole: mockRole, canManageStore: mockRole === 'admin', memberRoles: {}, devPreviewMode: mockPreview }) }));
-jest.mock('../../lib/services/notifications', () => ({ dismissNotification: (...args: unknown[]) => mockDismiss(...args), getNotifications: (...args: unknown[]) => mockGet(...args), markNotificationRead: (...args: unknown[]) => mockRead(...args), markAllNotificationsRead: (...args: unknown[]) => mockAll(...args) }));
+jest.mock('../../lib/services/notifications', () => ({ dismissNotification: (...args: unknown[]) => mockDismiss(...args), getMyNotifications: (...args: unknown[]) => mockGet(...args), markNotificationRead: (...args: unknown[]) => mockRead(...args), markAllNotificationsRead: (...args: unknown[]) => mockAll(...args) }));
 const notifications = [{ id: 'n1', category: 'stock', is_read: false }, { id: 'n2', category: 'members', is_read: false }];
 beforeAll(() => { notifyManager.setNotifyFunction(callback => { act(() => callback()); }); });
 afterAll(() => { notifyManager.setNotifyFunction(callback => callback()); });
