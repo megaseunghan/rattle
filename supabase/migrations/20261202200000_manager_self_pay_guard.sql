@@ -11,8 +11,13 @@
 -- 허용 그대로: 사장, 점장이 다른 직원 행을 바꾸는 것, 로그인 없이 도는 서버 작업(auth.uid() 없음),
 --       서버 함수(SECURITY DEFINER) 안에서 점장 본인 정산 완료만 푸는 수정(점장 QR 퇴근·근무 저장, 사장이 점장 정정 승인 등).
 --       '서버 함수 안'은 그 문장을 실행한 역할(current_user)이 authenticated·anon이 아닌 것으로 본다.
---       그 역할은 SECURITY INVOKER 트리거 note_payroll_writer가 트랜잭션 설정 rattle.payroll_writer에 적어 두고 가드가 읽는다
---       (가드는 SECURITY DEFINER라 스스로는 호출한 역할을 알 수 없음). 앱·PostgREST는 이 설정을 바꿀 수 없다.
+--       그 역할은 트리거 a_manager_self_pay_caller(SECURITY INVOKER 함수 note_payroll_writer)가 행마다 트랜잭션 설정
+--       rattle.payroll_writer에 적어 두고 가드가 읽는다(가드는 SECURITY DEFINER라 스스로는 호출한 역할을 알 수 없음).
+--       앱·PostgREST는 이 설정을 가드보다 늦게 바꿀 수 없다. 새 SECURITY DEFINER 함수가 호출자가 고른 행의 정산만 푸는 일을 하면
+--       그 함수는 점장 직접 되돌리기 우회로가 되므로, payroll을 고치는 함수를 추가할 때 이 가드를 다시 검토한다
+--       (scripts/validate-manager-self-pay-guard-sql.mjs가 payroll UPDATE 문 목록이 바뀌면 실패한다).
+--       참고: 파트타이머 점장이 출퇴근 기록 '다시 시도'(retry_attendance_work_record)를 누르면 서버 재계산이 정산 완료를 풀 수 있다.
+--       모든 파트타이머에게 원래 있던 서버 자동 해제이며 권한 표의 '서버 자동 해제'로 본다.
 -- 적용 순서(중요): 앱 PR #181(인건비·직원 정보 화면 본인 줄)·#182(급여 마감 화면 본인 행 제외)가 production에 발행된 뒤 적용한다.
 --       그 전 설치본의 '전체 정산 확정'은 점장 본인 행을 함께 보내 문장 전체가 거절되고, 직원 정보 화면은 본인 급여 조건 칸을 열어 둔다.
 --       발행 뒤에도 앱을 다시 열지 않은 기기는 예전 화면을 쓰므로, 적용 전 점장이 지정된 매장 수를 읽기 전용으로 확인하고 해당 점장에게 앱을 다시 열도록 안내한다.
@@ -63,8 +68,12 @@ BEGIN
   IF private.is_manager_self_row(owner_store, owner_user)
    OR (TG_TABLE_NAME<>'employees' AND owner_user=auth.uid() AND private.is_manager_self_row((r->>'store_id')::uuid, owner_user)) THEN
    -- 본인 직원 행의 연락처·계좌만 바꾸는 수정은 허용한다(그 밖의 칸은 하나도 바뀌지 않아야 함).
+   -- 계좌번호는 평문 숫자만 받는다. 'enc:v1:' 토큰을 직접 넣으면(위조·다른 직원 토큰 복사) 암호화 트리거가 그대로 통과시키므로 막는다.
+   -- 바뀌지 않은 칸을 함께 보내도 통과하며, 그 뒤 값 보정 트리거(수습 비율 채우기 등)는 그대로 돈다.
    IF TG_TABLE_NAME='employees' AND TG_OP='UPDATE'
-    AND (to_jsonb(NEW) - contact_keys) = (to_jsonb(OLD) - contact_keys) THEN
+    AND (to_jsonb(NEW) - contact_keys) = (to_jsonb(OLD) - contact_keys)
+    AND NOT ((to_jsonb(NEW)->>'account_number') LIKE 'enc:v1:%'
+     AND (to_jsonb(NEW)->'account_number') IS DISTINCT FROM (to_jsonb(OLD)->'account_number')) THEN
     CONTINUE;
    END IF;
    -- 서버 함수가 정산 완료만 푸는 수정은 허용한다. 이미 정산 완료인 행에서만, 금액 등 다른 열은 그대로여야 한다.
@@ -95,7 +104,8 @@ DO $$DECLARE t text; BEGIN
 END $$;
 
 -- 멈춤 조건: 가드보다 먼저 도는 BEFORE 행 트리거가 있으면(정산 풀기·연락처 비교가 어긋남),
--- 또는 authenticated가 set_config를 쓸 수 없으면(앱의 급여 수정이 모두 실패함) 적용하지 않는다.
+-- authenticated가 set_config를 쓸 수 없으면(앱의 급여 수정이 모두 실패함), SECURITY DEFINER 함수 소유자가
+-- authenticated·anon이면(그 함수 안의 정산 풀기가 '직접 요청'으로 보여 막힘) 적용하지 않는다.
 DO $$DECLARE bad text; BEGIN
  SELECT string_agg(c.relname||'.'||t.tgname, ', ') INTO bad FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid
   JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -106,6 +116,9 @@ DO $$DECLARE bad text; BEGIN
  IF NOT has_function_privilege('authenticated', 'pg_catalog.set_config(text,text,boolean)', 'EXECUTE') THEN
   RAISE EXCEPTION 'MANAGER_SELF_PAY_GUARD_SET_CONFIG';
  END IF;
+ SELECT string_agg(p.oid::regprocedure::text, ', ') INTO bad FROM pg_proc p
+  WHERE p.prosecdef AND pg_get_userbyid(p.proowner) IN ('authenticated','anon');
+ IF bad IS NOT NULL THEN RAISE EXCEPTION 'MANAGER_SELF_PAY_GUARD_DEFINER_OWNER: %', bad; END IF;
 END $$;
 
 REVOKE ALL ON FUNCTION private.is_manager_self_row(uuid,uuid), private.guard_manager_self_pay(), private.note_payroll_writer()

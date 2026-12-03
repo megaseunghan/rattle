@@ -48,7 +48,7 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE TABLE public.stores(id uuid PRIMARY KEY, owner_id uuid, deleted_at timestamptz);
   CREATE TABLE public.store_members(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid, user_id uuid, status text);
   CREATE TABLE public.employees(id uuid PRIMARY KEY, store_id uuid NOT NULL, user_id uuid, name text, phone text, bank_name text, account_number text,
-    account_last4 text GENERATED ALWAYS AS (right(account_number, 4)) STORED,
+    account_last4 text GENERATED ALWAYS AS (CASE WHEN account_number LIKE 'enc:v1:%' THEN split_part(account_number, ':', 3) END) STORED,
     base_salary numeric, joined_at date, is_probation boolean NOT NULL DEFAULT false, dependents integer NOT NULL DEFAULT 1,
     is_active boolean NOT NULL DEFAULT true);
   CREATE TABLE private.store_managers(store_id uuid, user_id uuid, member_id uuid, employee_id uuid);
@@ -61,7 +61,19 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE FUNCTION public.prepare_payroll_work() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
     IF TG_OP='UPDATE' THEN NEW.revision := OLD.revision + 1; END IF; NEW.updated_at := clock_timestamp(); RETURN NEW; END $$;
   CREATE TRIGGER prepare_payroll_work BEFORE INSERT OR UPDATE ON public.payroll FOR EACH ROW EXECUTE FUNCTION public.prepare_payroll_work();
-  GRANT SELECT, INSERT, UPDATE, DELETE ON public.employees, public.payroll, public.employee_wage_history TO authenticated;`);
+  GRANT SELECT, INSERT, UPDATE, DELETE ON public.employees, public.payroll, public.employee_wage_history TO authenticated;
+  -- 실제 protect_account_number처럼 평문 계좌번호를 'enc:v1:<끝 4자리>:<암호문>' 토큰으로 바꾸고 토큰은 그대로 둔다(가드보다 뒤에 돈다).
+  CREATE FUNCTION private.guard_account_number() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$ BEGIN
+    IF NEW.account_number IS NOT NULL AND NEW.account_number NOT LIKE 'enc:v1:%' THEN
+      NEW.account_number := 'enc:v1:' || right(regexp_replace(NEW.account_number, '[^0-9]', '', 'g'), 4) || ':qa-cipher';
+    END IF; RETURN NEW; END $$;
+  CREATE TRIGGER protect_account_number BEFORE INSERT OR UPDATE ON public.employees FOR EACH ROW EXECUTE FUNCTION private.guard_account_number();
+  -- 실제 QR 출퇴근 기록처럼, 다른 표의 AFTER 트리거가 SECURITY DEFINER 함수로 정산 완료만 푼다(점장 본인 QR 퇴근 경로).
+  CREATE TABLE public.qa_punches(id serial PRIMARY KEY, employee_id uuid NOT NULL);
+  CREATE FUNCTION private.qa_refresh_after_punch() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$ BEGIN
+    UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=NEW.employee_id AND is_settled; RETURN NEW; END $$;
+  CREATE TRIGGER qa_refresh_after_punch AFTER INSERT ON public.qa_punches FOR EACH ROW EXECUTE FUNCTION private.qa_refresh_after_punch();
+  GRANT SELECT, INSERT ON public.qa_punches TO authenticated; GRANT USAGE ON SEQUENCE public.qa_punches_id_seq TO authenticated;`);
 for (const name of ['public.is_store_owner', 'public.is_store_manager']) {
   await db.exec(await definitionOf('20261117150000_role_model_core.sql', name));
 }
@@ -97,6 +109,11 @@ for (const [column, value] of [['base_salary', '9000000'], ['joined_at', '2026-0
   await rejects(as(users.manager, `UPDATE public.employees SET ${column}=$1 WHERE id=$2`, [value, emp.manager]), `manager self ${column}`);
 }
 await rejects(as(users.manager, "UPDATE public.employees SET phone='010-0000-1111', base_salary=9000000 WHERE id=$1", [emp.manager]), 'contact with pay condition');
+// 계좌 토큰을 직접 넣는 것(위조·다른 직원 토큰 복사)은 막고, 바뀌지 않은 토큰을 함께 보내는 것은 통과한다.
+await rejects(as(users.manager, "UPDATE public.employees SET account_number='enc:v1:1234:forged' WHERE id=$1", [emp.manager]), 'manager self forged account token');
+const ownToken = (await db.query('SELECT account_number FROM public.employees WHERE id=$1', [emp.manager])).rows[0].account_number;
+check(ownToken, 'enc:v1:9999:qa-cipher', 'plain account number encrypted after guard');
+await ok(as(users.manager, "UPDATE public.employees SET phone='010-9999-0000', account_number=$1 WHERE id=$2", [ownToken, emp.manager]), 'unchanged token with contact');
 await rejects(as(users.manager, 'DELETE FROM public.employees WHERE id=$1', [emp.manager]), 'manager self delete');
 await rejects(as(users.manager, 'UPDATE public.employees SET user_id=$1 WHERE id=$2', [users.manager, emp.unlinked]), 'manager links another row to self');
 await rejects(as(users.manager, "INSERT INTO public.employees(id, store_id, user_id, name) VALUES ($1, $2, $3, '새 본인')", [id(39), store, users.manager]), 'manager inserts own row');
@@ -108,7 +125,7 @@ await ok(as(null, "UPDATE public.employees SET name='서버 작업' WHERE id=$1"
 // 직원 본인(점장 아님)은 이 가드에 걸리지 않는다(권한은 RLS가 따로 판단).
 await ok(as(users.regular, "UPDATE public.employees SET phone='010-5555-6666' WHERE id=$1", [emp.regular]), 'regular self not blocked by this guard');
 check((await db.query('SELECT name, phone, account_number, base_salary::int AS base, is_active FROM public.employees WHERE id=$1', [emp.manager])).rows[0],
-  { name: '서버 작업', phone: '010-3333-4444', account_number: '9999999', base: 3100000, is_active: true }, 'pay condition only changed by owner/service');
+  { name: '서버 작업', phone: '010-3333-4444', account_number: 'enc:v1:9999:qa-cipher', base: 3100000, is_active: true }, 'pay condition only changed by owner/service');
 
 // 2) 점장 본인 급여 명세: 추가·금액 수정·정산 완료·삭제, 다른 사람 명세를 본인에게 옮기기, SECURITY DEFINER 계산을 막는다.
 await rejects(as(users.manager, "INSERT INTO public.payroll(store_id, employee_id, year_month, gross) VALUES ($1, $2, '2026-12', 1)", [store, emp.manager]), 'manager self payroll insert');
@@ -135,6 +152,10 @@ await rejects(db.transaction(async tx => {
   await tx.query('UPDATE public.payroll SET is_settled=false, settled_at=NULL WHERE employee_id=$1', [emp.manager]);
 }), 'direct unsettle after server function in same transaction');
 await ok(as(users.manager, 'SELECT public.qa_unsettle($1)', [emp.manager]), 'reset manager unsettled');
+// 점장 본인 QR 출퇴근처럼 다른 표의 AFTER 트리거(SECURITY DEFINER)가 푸는 것은 통과한다.
+await ok(as(users.owner, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'owner settles manager before punch');
+await ok(as(users.manager, 'INSERT INTO public.qa_punches(employee_id) VALUES ($1)', [emp.manager]), 'manager own punch');
+check((await db.query('SELECT bool_or(is_settled) AS s FROM public.payroll WHERE employee_id=$1', [emp.manager])).rows[0].s, false, 'own punch unsettles through after trigger');
 // 본인 정산 완료는 막는다.
 await rejects(as(users.manager, 'UPDATE public.payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1', [emp.manager]), 'manager self settle');
 // 다른 직원 명세는 점장이 계산·정산할 수 있다.
@@ -178,7 +199,7 @@ for (const fn of ['private.is_manager_self_row(uuid,uuid)', 'private.guard_manag
     check((await db.query('SELECT has_function_privilege($1, $2, $3) AS ok', [role, fn, 'EXECUTE'])).rows[0].ok, false, `${role} cannot execute ${fn}`);
   }
 }
-for (const [table, expected] of [['employees', ['a_manager_self_pay_guard']], ['employee_wage_history', ['a_manager_self_pay_guard']],
+for (const [table, expected] of [['employees', ['a_manager_self_pay_guard', 'protect_account_number']], ['employee_wage_history', ['a_manager_self_pay_guard']],
   ['payroll', ['a_manager_self_pay_caller', 'a_manager_self_pay_guard', 'prepare_payroll_work']]]) {
   const names = (await db.query(`SELECT tgname FROM pg_trigger WHERE tgrelid=$1::regclass AND NOT tgisinternal ORDER BY tgname COLLATE "C"`, [`public.${table}`])).rows.map(row => row.tgname);
   check(names, expected, `trigger order on ${table}`);
@@ -188,6 +209,18 @@ await db.exec(`CREATE FUNCTION public.qa_noop() RETURNS trigger LANGUAGE plpgsql
 await assert.rejects(db.exec(sql), e => /MANAGER_SELF_PAY_GUARD_ORDER/.test(String(e.message)), 'earlier BEFORE trigger stops the migration'); checks++;
 await db.exec('ROLLBACK').catch(() => {});
 await db.exec('DROP TRIGGER "A_early" ON public.payroll');
+// payroll을 쓰는 문(UPDATE·INSERT)이 있는 마이그레이션 목록을 고정한다. 새 함수가 payroll을 고치면(특히 정산만 푸는 SECURITY DEFINER 함수)
+// 점장 직접 되돌리기 우회로가 될 수 있으므로, 목록이 바뀌면 이 가드를 다시 검토하고 여기를 고친다.
+const PAYROLL_WRITERS = {'20261016_manual_work_minutes.sql':2,'20261019_payroll_submissions.sql':1,'20261027011000_daily_work_snapshots.sql':3,
+  '20261117170000_manager_rpc_policy.sql':3,'20261118120000_qr_attendance_daily_work.sql':1,'20261118140000_attendance_auto_apply.sql':1,
+  '20261119130000_attendance_kind_corrections.sql':1};
+const writers = {};
+for (const name of (await readdir(dir)).filter(name => name.endsWith('.sql')).sort()) {
+  const text = await migration(name);
+  const count = (text.match(/UPDATE\s+(public\.)?payroll\s+(?:[a-z]+\s+)?SET\b/gi) ?? []).length + (text.match(/INSERT\s+INTO\s+(public\.)?payroll\s*\(/gi) ?? []).length;
+  if (count) writers[name] = count;
+}
+check(writers, PAYROLL_WRITERS, 'payroll writer migrations unchanged (review manager self pay guard when this changes)');
 const later = (await readdir(dir)).filter(name => name.endsWith('.sql') && name > MIGRATION);
 for (const name of later) {
   const text = await migration(name);

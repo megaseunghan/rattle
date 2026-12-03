@@ -230,10 +230,9 @@ it('점장 화면의 정산 전 확인할 것은 사장님이 처리할 점장 �
   const ownerView = renderScreen();
   const ownerCount = countOf();
   ownerView.unmount();
-  // 정규(r)가 점장 본인: 미작성 명세·근무시간 제출·출퇴근 문제 3건이 빠진다.
+  // 사장 화면은 정규(r)의 미작성 명세·근무시간 제출·출퇴근 문제 3건. 정규(r)가 점장 본인이면 셋 다 빠져 줄이 사라진다.
   auth({ access: { is_owner: false, employee_id: 'r' }, user: { id: 'u-r' } });
   renderScreen();
-  if (ownerCount - 3 > 0) expect(countOf()).toBe(ownerCount - 3);
-  else expect(screen.queryByText(/정산 전 확인할 것 \d+건/)).toBeNull();
-  expect(ownerCount).toBeGreaterThanOrEqual(3);
+  expect(ownerCount).toBe(3);
+  expect(screen.queryByRole('button', { name: /^정산 전 확인할 것/ })).toBeNull();
 });
