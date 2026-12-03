@@ -24,6 +24,8 @@ interface UseIngredientsResult {
   data: Ingredient[];
   loading: boolean;
   loadingMore: boolean;
+  /** 첫 페이지·다음 페이지·뒤에서 새로 받기 중 무엇이든 받는 중. loadMore는 이때 아무 일도 하지 않는다. */
+  fetching: boolean;
   hasMore: boolean;
   error: string | null;
   refetch: (force?: boolean) => Promise<void>;
@@ -56,6 +58,7 @@ export function useIngredients(): UseIngredientsResult {
   const data = useMemo(() => storeId ? query.data?.pages.flat() ?? [] : [], [storeId, query.data]);
   const loading = !!storeId && query.isPending;
   const loadingMore = query.isFetchingNextPage;
+  const fetching = !!storeId && query.isFetching;
   const hasMore = !!storeId && !!query.hasNextPage;
   const error = mutationError?.identity === identity ? mutationError.message
     : query.error ? getErrorMessage(query.error) : null;
@@ -126,5 +129,5 @@ export function useIngredients(): UseIngredientsResult {
     if (active.current === identity) setMutationError(null);
   }
 
-  return { data, loading, loadingMore, hasMore, error, refetch, loadMore, create, update, remove, bulkCreate, bulkUpdateCategory };
+  return { data, loading, loadingMore, fetching, hasMore, error, refetch, loadMore, create, update, remove, bulkCreate, bulkUpdateCategory };
 }

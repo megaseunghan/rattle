@@ -30,8 +30,9 @@ jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { i
 jest.mock('../../lib/hooks/useStorePermissions', () => ({ useStorePermissions: () => ({ canReadRecipes: true, canManageRecipes: mockManage, canManageStock: mockManage, canAdjustStock: mockReady, isPartTime: !mockManage, isAdmin: mockAdmin, canSeeCost: mockManage, permissionsReady: mockReady }) }));
 let mockIngHasMore = false;
 let mockIngError: string | null = null;
+let mockIngFetching = false;
 const mockIngLoadMore = jest.fn();
-jest.mock('../../lib/hooks/useIngredients', () => ({ useIngredients: () => ({ data: mockPickerIngredients, loading: false, hasMore: mockIngHasMore, loadingMore: false, error: mockIngError, loadMore: mockIngLoadMore, refetch: mockRefetch, update: mockUpdate, create: mockCreate }) }));
+jest.mock('../../lib/hooks/useIngredients', () => ({ useIngredients: () => ({ data: mockPickerIngredients, loading: false, hasMore: mockIngHasMore, loadingMore: false, fetching: mockIngFetching, error: mockIngError, loadMore: mockIngLoadMore, refetch: mockRefetch, update: mockUpdate, create: mockCreate }) }));
 let mockHasMore = false;
 let mockLoadMoreFailed = false;
 const mockLoadMore = jest.fn();
@@ -58,7 +59,7 @@ jest.mock('../../lib/components/CategoryManageModal', () => ({ CategoryManageMod
 jest.mock('../../lib/components/CatalogImportModal', () => ({ CatalogImportModal: () => null }));
 jest.mock('../../lib/components/BulkCategoryModal', () => ({ BulkCategoryModal: () => null }));
 jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => visible ? children : null }));
-beforeEach(() => { jest.clearAllMocks(); mockIngHasMore = false; mockIngError = null; mockPriceHook.mockImplementation((enabled: boolean) => ({ prices: enabled ? new Map([['i', mockPrice]]) : new Map(), failed: false, ready: enabled })); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockStockItems = []; mockHasMore = false; mockLoadMoreFailed = false; mockLoadMore.mockResolvedValue(true); mockUpdate.mockResolvedValue(undefined); mockRemove.mockResolvedValue(true); });
+beforeEach(() => { jest.clearAllMocks(); mockIngHasMore = false; mockIngError = null; mockIngFetching = false; mockPriceHook.mockImplementation((enabled: boolean) => ({ prices: enabled ? new Map([['i', mockPrice]]) : new Map(), failed: false, ready: enabled })); mockRecipeCost = 0; mockPrice = 3; mockManage = false; mockMode='self'; mockRecipeIngredients=[];mockPickerIngredients=[]; mockAdmin = false; mockReady = true; mockParams = { id: 'i' }; mockItemStore = 's'; mockRecipesPopulated = false; mockStockItems = []; mockHasMore = false; mockLoadMoreFailed = false; mockLoadMore.mockResolvedValue(true); mockUpdate.mockResolvedValue(undefined); mockRemove.mockResolvedValue(true); });
 it('PT 재고 상세는 수량만 편집하고 저장 payload도 한 필드뿐이다', async () => {
   await renderAsync(<StockDetail />);
   expect(screen.getByLabelText('현재 재고 수량')).toBeTruthy();
@@ -343,6 +344,20 @@ describe('레시피 재료 검색 칸(RQ-29, + 추가 시트 대신)', () => {
     fireEvent.changeText(screen.getByLabelText('재료 검색'), '홍차');
     expect(screen.queryByLabelText('홍차 새 재료로 추가')).toBeNull();
     expect(screen.getByText('재료 목록을 마저 불러오고 있어요')).toBeTruthy();
+  });
+  it('뒤에서 새로 받는 중이라 이어 받지 못했으면, 받기가 끝난 뒤 다시 이어 받는다', async () => {
+    mockManage = true; mockParams = {}; mockIngHasMore = true; mockIngFetching = true;
+    await renderAsync(<RecipeNew />);
+    expect(mockIngLoadMore).not.toHaveBeenCalled();
+    mockIngFetching = false;
+    await screen.rerenderAsync(<RecipeNew />);
+    expect(mockIngLoadMore).toHaveBeenCalledTimes(1);
+  });
+  it('다 받은 목록은 뒤에서 새로 받기만 실패해도 새 재료 줄을 그대로 보인다', async () => {
+    mockManage = true; mockParams = {}; mockIngError = '네트워크'; mockPickerIngredients = [mockMilk()];
+    await renderAsync(<RecipeNew />);
+    fireEvent.changeText(screen.getByLabelText('재료 검색'), '홍차');
+    expect(screen.getByLabelText('홍차 새 재료로 추가')).toBeTruthy();
   });
   it('재료 목록을 못 받았으면 새 재료 줄 대신 다시 불러오기를 보인다', async () => {
     mockManage = true; mockParams = {}; mockIngError = '네트워크';

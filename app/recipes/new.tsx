@@ -81,13 +81,16 @@ function NewRecipeScreenForm() {
   const { data: recipes, create } = useRecipes();
   const {
     data: ingredients, create: createIngredient, loading: ingredientsLoading, hasMore: moreIngredients,
-    loadingMore: loadingMoreIngredients, error: ingredientsError, loadMore: loadMoreIngredients, refetch: refetchIngredients,
+    fetching: fetchingIngredients, error: ingredientsError, loadMore: loadMoreIngredients, refetch: refetchIngredients,
   } = useIngredients();
   // 재료 검색은 화면에 받은 목록만 거른다. 20개씩 나눠 받으므로 끝까지 받아 둔다(못 받은 재료를 새로 또 만들지 않게).
+  // 뒤에서 새로 받는 중에는 loadMore가 아무 일도 안 하므로, 받기가 끝나면 다시 이어 받는다.
   useEffect(() => {
-    if (moreIngredients && !loadingMoreIngredients && !ingredientsError) void loadMoreIngredients();
-  }, [moreIngredients, loadingMoreIngredients, ingredientsError]);
-  const ingredientListState = ingredientsError ? 'failed' : ingredientsLoading || moreIngredients ? 'loading' : 'ready';
+    if (moreIngredients && !fetchingIngredients && !ingredientsError) void loadMoreIngredients();
+  }, [moreIngredients, fetchingIngredients, ingredientsError]);
+  // 다 받은 뒤 뒤에서 새로 받기만 실패했으면 받은 목록으로 계속 쓴다. 덜 받았거나 아무것도 못 받았을 때만 실패로 본다.
+  const ingredientListState = ingredientsError && (moreIngredients || ingredients.length === 0) ? 'failed'
+    : ingredientsLoading || moreIngredients ? 'loading' : 'ready';
   const { store } = useAuth();
   const { canWrite } = usePreviewWriteGuard();
   // 예상 원가·마진율·재료 단가는 파트타이머에게만 숨긴다(권한 표 2026-12-03)
