@@ -23,7 +23,9 @@ const POLL_INTERVAL_MS = 5000;
 type SyncStatus = 'connected' | 'waiting';
 
 export default function PosSyncScreen() {
-  const { store, canManageStore } = useAuth();
+  const { store, user, canManageStore } = useAuth();
+  // POS 연결 번호는 사장님만 정한다(권한 표 2026-12-03). 점장은 연결 상태만 본다.
+  const isOwner = !!user && store?.owner_id === user.id;
   const { setup } = useLocalSearchParams<{ setup?: string }>();
   const leave = () => setup === '1' ? router.replace('/(tabs)') : router.back();
 
@@ -61,15 +63,15 @@ export default function PosSyncScreen() {
     return () => { loadRequest.current += 1; inFlightStore.current = null; };
   }, [load]));
 
-  // 연동 대기중에는 자동 폴링 → 웹훅으로 자동매칭되면 '연동완료' 자동 전환
+  // 연동 대기중에는 자동 폴링 → 웹훅으로 자동매칭되면 '연동완료' 자동 전환. 점장은 연결할 수 없으니 화면을 열 때 한 번만 본다.
   useFocusEffect(useCallback(() => {
-    if (status === 'waiting') {
+    if (status === 'waiting' && isOwner) {
       pollRef.current = setInterval(load, POLL_INTERVAL_MS);
     }
     return () => {
       if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     };
-  }, [status, load]));
+  }, [status, load, isOwner]));
 
   function copyServiceCode() {
     Clipboard.setString(SERVICE_CODE);
@@ -108,6 +110,12 @@ export default function PosSyncScreen() {
               <Text style={styles.goToPosBtnText}>매출 확인</Text>
               <AppIcon name="arrow-forward" size={16} color={Colors.white} />
             </TouchableOpacity>
+          </View>
+        ) : !isOwner ? (
+          /* ── 점장: 연결 전 상태만 ── */
+          <View style={styles.card}>
+            <Text style={styles.waitingTitle}>아직 POS가 연결되지 않았어요</Text>
+            <Text style={[styles.waitingDesc, styles.managerNote]}>POS 연결은 사장님이 할 수 있어요. 연결되면 여기에서 바로 확인할 수 있어요.</Text>
           </View>
         ) : (
           <>
@@ -191,5 +199,6 @@ const styles = StyleSheet.create({
   waitingCopy: { flex: 1, gap: 3 },
   waitingTitle: { fontSize: 14, fontWeight: '700', color: Colors.black },
   waitingDesc: { fontSize: 13, color: Colors.gray500, lineHeight: 19 },
+  managerNote: { marginTop: 6 },
   noticeText: { fontSize: 13, color: Colors.gray500, lineHeight: 20 },
 });

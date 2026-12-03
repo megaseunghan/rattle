@@ -26,9 +26,13 @@ export async function getStoreDetails(storeId: string): Promise<StoreDetails> {
   return data as StoreDetails;
 }
 
+/**
+ * 매장 정보 화면(사장·점장)이 고치는 칸. 사업자번호는 마저 채우기(updateStoreFill), POS 연결 번호는 토스 웹훅이 정한다 —
+ * 둘 다 사장님 전용이라 서버 가드(STORE_FILL_OWNER_REQUIRED)가 점장 수정을 막으므로 여기서는 받지 않는다(권한 표 2026-12-03).
+ */
 export async function updateStoreInfo(
   storeId: string,
-  data: Partial<Pick<StoreDetails, 'name' | 'business_number' | 'owner_phone' | 'address' | 'toss_merchant_id' | 'labor_ratio_target' | 'cogs_ratio_target'>>,
+  data: Partial<Pick<StoreDetails, 'name' | 'owner_phone' | 'address' | 'labor_ratio_target' | 'cogs_ratio_target'>>,
 ): Promise<void> {
   const { error } = await supabase
     .from('stores')

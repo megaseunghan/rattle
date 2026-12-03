@@ -11,7 +11,8 @@
  *       (오늘 날짜를 기기에 남겨 같은 날 다시 띄우지 않는다).
  *   - onLater(): 시트를 닫는다. '채우기'를 눌렀을 때도 먼저 onLater()로 시트를 닫은 뒤 router.push('/store-fill') 한다
  *       (모달이 다음 화면 위에 남지 않게). active가 false가 되어도 시트를 닫는다.
- *   - alert: 다 채우기 전 관리자(사장·점장)에게 홈 알림 카드 묶음 맨 위에 둘 카드. 누르면 '/store-fill'. 다 채우면 null.
+ *   - alert: 다 채우기 전 사장님에게 홈 알림 카드 묶음 맨 위에 둘 카드. 누르면 '/store-fill'. 다 채우면 null.
+ *       점장은 채울 수 없으므로 받지 않는다(권한 표 2026-12-03 「할 수 없는 일은 알리지 않는다」).
  *   - paydayAlert: 급여 날짜를 정한 매장의 관리자에게, 지급일 3일 전('d3')·당일('today')에만 생긴다. 앱 안 카드만.
  *       쉬는 날은 토·일만 본다(공휴일 자료 없음).
  *   - closeDayAlert: 급여 마감일이 말일인 매장의 관리자에게 마감일 당일에만 생긴다(S22 급여 마감, 앱 안 카드만).
@@ -112,7 +113,7 @@ export function useStoreFillPrompt(storeId: string | null, opts: { active: boole
     setSheetFor(null);
   }, [storeId, today]);
 
-  const alert = useMemo(() => (values && !isComplete ? fillAlertCopy(filledCount) : null), [values, isComplete, filledCount]);
+  const alert = useMemo(() => (canEdit && values && !isComplete ? fillAlertCopy(filledCount) : null), [canEdit, values, isComplete, filledCount]);
   const paydayAlert = useMemo(() => {
     if (!values || values.payroll_close_day == null || values.payday_day == null || values.payday_month_offset == null) return null;
     const found = findPaydayAlert({

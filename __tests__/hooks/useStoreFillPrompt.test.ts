@@ -82,15 +82,25 @@ test('기록을 못 읽으면 띄우되 같은 실행에서는 다시 띄우지 
   expect(second.result.current.shouldShowSheet).toBe(false);
 });
 
-test('점장은 시트 없이 알림 카드만 받는다', async () => {
+test('점장은 채울 수 없으므로 시트도 마저 채우기 알림 카드도 받지 않는다(권한 표 2026-12-03)', async () => {
   mockAuth = { ...mockAuth, user: { id: 'manager' } };
   mockFill = { ...EMPTY, headcount_class: 'unknown' };
   const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
   await waitFor(() => expect(result.current.values).not.toBeNull());
   expect(result.current.canEdit).toBe(false);
+  expect(result.current.filledCount).toBe(1);
   expect(result.current.shouldShowSheet).toBe(false);
-  expect(result.current.alert).toEqual({ title: '매장 정보를 마저 채워 주세요', body: '4개 중 1개 채웠어요' });
+  expect(result.current.alert).toBeNull();
   expect(mockGetItem).not.toHaveBeenCalled();
+});
+
+test('점장도 급여 날짜를 정한 매장이면 월급날 알림은 받는다', async () => {
+  mockAuth = { ...mockAuth, user: { id: 'manager' } };
+  mockFill = FULL;
+  const { result } = renderHook(() => useStoreFillPrompt('store', { active: true }));
+  await waitFor(() => expect(result.current.values).not.toBeNull());
+  expect(result.current.alert).toBeNull();
+  expect(result.current.paydayAlert).toEqual({ kind: 'd3', title: '3일 뒤 월급날이에요', body: '12월 10일(목) · 11월 근무분' });
 });
 
 test('직원·미리보기는 아무것도 읽지 않는다', async () => {

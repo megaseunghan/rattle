@@ -1,4 +1,4 @@
-/* 마저 채우기 홈 유도(useStoreFillPrompt 계약): 사장님에게 하루 한 번 시트, 관리자에게 알림 카드. */
+/* 마저 채우기 홈 유도(useStoreFillPrompt 계약): 사장님에게 하루 한 번 시트와 알림 카드. 점장은 월급날·마감일 카드만. */
 import { useEffect, useMemo } from 'react';
 import { router } from 'expo-router';
 import type { StoreFillPrompt } from '../../hooks/useStoreFillPrompt';
