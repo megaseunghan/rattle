@@ -34,7 +34,8 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
       if (!canWrite() || identity.current !== scope) return;
       const outcome = result.status === 'success' ? 'saved' : result.status === 'unknown' ? 'unknown' : 'failed';
       setState(old => ({ ...old, outcome }));
-      if (outcome === 'saved') await refetch();
+      // 결과를 모르면 실제로 들어갔는지 목록을 다시 받아 하루 시트의 '확인 대기'로 보이게 한다.
+      if (outcome !== 'failed') await refetch();
     } catch { if (identity.current === scope) setState(old => ({ ...old, outcome: 'unknown' })); }
     finally { if (identity.current === scope) busy.current = false; }
   }
@@ -49,5 +50,10 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
     } catch { if (canWrite() && identity.current === scope) setState(old => ({ ...old, outcome: 'unknown' })); }
     finally { if (identity.current === scope) busy.current = false; }
   }
-  return { ...(state.scope === scope ? state : { rows: [], loading: true, error: '', outcome: '' }), refetch, submit, cancel };
+  /** 새 고치기를 열 때 지난 결과를 지운다. 보내는 중에는 지우지 않는다 */
+  const resetOutcome = useCallback(() => {
+    if (busy.current) return;
+    setState(old => old.outcome === 'saving' ? old : { ...old, outcome: '' });
+  }, []);
+  return { ...(state.scope === scope ? state : { rows: [], loading: true, error: '', outcome: '' }), refetch, submit, cancel, resetOutcome };
 }

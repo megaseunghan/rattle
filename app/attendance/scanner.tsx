@@ -56,10 +56,10 @@ export const CameraSurface = memo(function CameraSurface({ onScan, onAvailabilit
     return <View style={s.cameraFallback}>
       <Text style={s.whiteTitle}>{settings ? '카메라 권한이 꺼져 있어요' : '카메라로 QR을 읽어요'}</Text>
       <Text style={s.whiteBody}>{settings ? '설정에서 카메라 권한을 켜주세요' : 'QR을 읽으려면 카메라 접근이 필요해요'}</Text>
-      <Pressable accessibilityRole="button" style={s.action} onPress={() => {
+      <Pressable accessibilityRole="button" style={s.permission} onPress={() => {
         if (settings) void Linking.openSettings();
         else void readPermission(true);
-      }}><Text style={s.whiteBody}>{settings ? '설정 열기' : '계속'}</Text></Pressable>
+      }}><Text style={s.permissionText}>{settings ? '설정 열기' : '카메라 허용하기'}</Text></Pressable>
     </View>;
   }
   const Camera = camera;
@@ -151,7 +151,7 @@ export default function AttendanceScannerScreen({ onLeft }: { onLeft?: () => voi
       style={[s.noticeZone, { top: cameraReady ? top + size + 20 : height * 0.44, bottom: insets.bottom }]}
       contentContainerStyle={s.noticeContent}>
       {cameraReady && <Text style={s.caption}>{processing ? 'QR을 읽었어요' : result ? nextAction
-        : scanner.ready ? '직원 QR을 스캔해주세요' : '사장님이나 점장님 앱의 등록 QR을 찍어주세요'}</Text>}
+        : scanner.ready ? '직원 QR을 스캔해주세요' : '사장님이나 점장님 앱의 등록 QR을 찍어 주세요'}</Text>}
       {showNotice && <NoticeCard animate={result && !staticFrame} color={frameColor}>
         <View style={s.noticeText} accessible accessibilityLabel={noticeLabel} accessibilityLiveRegion="polite">
           <Text style={s.noticeTitle}>{scanner.title}</Text>
@@ -182,6 +182,8 @@ export default function AttendanceScannerScreen({ onLeft }: { onLeft?: () => voi
 const s = StyleSheet.create({
   noticeText: { gap: 8 },
   cameraAboveNotice: { bottom: '56%' },
+  permission: { marginTop: 20, minHeight: 52, minWidth: 200, paddingHorizontal: 24, borderRadius: Radius.lg, backgroundColor: Colors.action, alignItems: 'center', justifyContent: 'center' },
+  permissionText: { fontFamily: Fonts.wantedSemiBold, fontSize: 16, color: Colors.white },
   confirm: { marginTop: 8, minHeight: 52, borderRadius: Radius.lg, backgroundColor: Colors.action, alignItems: 'center', justifyContent: 'center' },
   noticeTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: 22, lineHeight: 30, color: Colors.white },
   noticeBody: { fontFamily: Fonts.wantedRegular, fontSize: 15, lineHeight: 23, color: Colors.gray300 },

@@ -68,7 +68,7 @@ it('첫 권한 요청과 재요청을 거쳐 영구 거절되면 설정 버튼�
     .mockResolvedValueOnce({ status: 'denied', canAskAgain: false });
   const view = render(<CameraSurface onScan={jest.fn()} onAvailability={jest.fn()} />);
   for (let request = 0; request < 2; request++) {
-    const button = await view.findByText('계속');
+    const button = await view.findByText('카메라 허용하기');
     await act(async () => { fireEvent.press(button); });
   }
   expect(mockRequestPermission).toHaveBeenCalledTimes(2);

@@ -1,11 +1,16 @@
-import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+/**
+ * S50 출퇴근 정정 요청(시안 ATT v1). 평소에는 내 근무 하루 시트 안에서 고치고, 이 화면은 바깥에서 들어올 때 쓴다:
+ * - 퇴근 누락 알림: punchId로 그 기록을 바로 고친다.
+ * - 예전 링크(addAt·addKind): 빠진 기록 추가.
+ * - 내 출퇴근 QR의 '정정 요청하기'(값 없음): 오늘 출근·퇴근 줄에서 고른다. 다른 날은 내 근무 달력에서 고친다.
+ */
+import { useEffect, useMemo, useState } from 'react';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
-import { CardStyle, Radius, Spacing, Type } from '../../constants/designTokens';
+import { Spacing, Type } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useEmployees } from '../../lib/hooks/useEmployees';
 import { useAttendanceToday } from '../../lib/hooks/useAttendanceToday';
@@ -13,73 +18,143 @@ import { useAttendanceCorrections } from '../../lib/hooks/useAttendanceCorrectio
 import { useAttendanceCorrectionTarget } from '../../lib/hooks/useAttendanceCorrectionTarget';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { resolveSelfEmployee } from '../../lib/utils/resolveSelfEmployee';
-import { ChipRow } from '../../lib/components/ui/ChipRow';
 import { AppBar } from '../../lib/components/ui';
-import { GlassBackdrop } from '../../lib/components/GlassBackdrop';
-import { LoadingSpinner } from '../../lib/components/LoadingSpinner';
+import { NumericText } from '../../lib/components/ui/NumericText';
+import { ErrorMessage } from '../../lib/components/ErrorMessage';
+import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
+import { CorrectionForm, type CorrectionOutcome } from '../../lib/components/attendance/CorrectionForm';
+import { correctionTitle, initialDraft, KIND_LABEL, type CorrectionDraft, type CorrectionTarget, type PunchKind } from '../../lib/work/correctionDraft';
+import { kstDate, kstDateOf, kstTime, longDateText } from '../../lib/work/dates';
+
+type TodayPunch = { id: string; punched_at: string; work_date?: string } | undefined;
+
+function todayTarget(kind: PunchKind, start: TodayPunch, end: TodayPunch, today: string): CorrectionTarget {
+  const punch = kind === 'clock_in' ? start : end;
+  const partner = kind === 'clock_in' ? end : start;
+  // 퇴근은 짝 출근의 근무일(익일 퇴근도 전날 근무)을 따른다.
+  const anchor = kind === 'clock_out' && start ? start : punch;
+  const workDate = anchor ? anchor.work_date ?? kstDateOf(anchor.punched_at) : today;
+  return { workDate, kind, punch: punch ? { id: punch.id, punched_at: punch.punched_at } : null, partnerAt: partner?.punched_at ?? null };
+}
 
 export default function AttendanceCorrectionScreen() {
-  const { user, store, devPreviewMode, devPreviewEmployeeId, storeRole } = useAuth();
+  const { user, devPreviewMode, devPreviewEmployeeId, storeRole } = useAuth();
   const params = useLocalSearchParams<{ punchId?: string; addAt?: string; addKind?: string }>();
-  const punchId = typeof params.punchId === 'string' ? params.punchId : undefined;
-  // 내 근무 하루 시트의 '추가 요청': 빠진 출근·퇴근을 새로 넣어 달라고 요청한다(p_action 'add').
+  const punchId = typeof params.punchId === 'string' && params.punchId ? params.punchId : undefined;
   const addAt = !punchId && typeof params.addAt === 'string' && Number.isFinite(Date.parse(params.addAt)) ? params.addAt : undefined;
-  const addKind = params.addKind === 'clock_out' ? 'clock_out' : 'clock_in';
-  const employees = useEmployees(); const employee = resolveSelfEmployee(employees.employees, user?.id, devPreviewEmployeeId);
-  const record = useAttendanceToday(employee?.id); const requests = useAttendanceCorrections(employee?.id);
-  const [targetKind, setTargetKind] = useState<'clock_in' | 'clock_out'>('clock_in');
-  const [kind, setKind] = useState<'clock_in' | 'clock_out'>('clock_in');
-  const [value, setValue] = useState(new Date()); const [reason, setReason] = useState(''); const [error, setError] = useState('');
-  const [picker, setPicker] = useState<'date' | 'time' | null>(null);
+  const addKind: PunchKind = params.addKind === 'clock_out' ? 'clock_out' : 'clock_in';
+  const employees = useEmployees();
+  const employee = resolveSelfEmployee(employees.employees, user?.id, devPreviewEmployeeId);
+  const today = useAttendanceToday(employee?.id, !punchId && !addAt);
+  const requests = useAttendanceCorrections(employee?.id);
   const reminder = useAttendanceCorrectionTarget(employee?.id, punchId);
-  // 추가 요청은 기존 기록을 고치지 않으므로 오늘 기록을 대상으로 잡지 않는다(잡으면 시각·종류를 덮어쓴다).
-  const target = punchId ? reminder.row : addAt ? null : targetKind === 'clock_in' ? record.start : record.end;
-  const locked = ['saving', 'unknown', 'saved'].includes(requests.outcome);
-  useConfirmLeave(!!reason.trim() && requests.outcome !== 'saved' || requests.outcome === 'saving', { blockLeave: requests.outcome === 'saving' });
-  useEffect(() => { setReason(''); setError(''); setTargetKind('clock_in'); setKind(addAt ? addKind : 'clock_in'); setValue(addAt ? new Date(addAt) : new Date()); }, [store?.id, user?.id, employee?.id, devPreviewMode, addAt, addKind]);
-  useEffect(() => { if (target) { setValue(new Date(target.punched_at)); setKind(target.kind); } }, [target?.id]);
-  const dateText = value.toLocaleDateString('ko-KR', { timeZone: 'Asia/Seoul', year: 'numeric', month: 'long', day: 'numeric' });
-  async function submit() {
-    if (locked || (punchId ? reminder.loading || reminder.error : !addAt && (record.loading || record.error))) return;
-    if (!employee || devPreviewMode !== 'self') { setError('사장님에게 직원 등록 상태를 확인해주세요'); return; }
-    if (!addAt && !target) { setError('정정할 기록을 다시 선택해주세요'); return; }
-    if (!reason.trim()) { setError('기록 정정 사유를 적어주세요'); return; }
-    if (reason.trim().length > 500) { setError('사유는 500자 이내로 적어주세요'); return; }
-    if (Date.now() - value.getTime() > 366 * 86400000 || value.getTime() > Date.now() + 300000) { setError('날짜와 시간을 확인해주세요'); return; }
-    if (addAt) {
-      setError(''); await requests.submit({ p_action: 'add', p_target_punch_id: null, p_kind: kind, p_time: value.toISOString(), p_reason: reason.trim() });
-      return;
+  const [picked, setPicked] = useState<PunchKind | null>(null);
+  const [draft, setDraft] = useState<CorrectionDraft | null>(null);
+  const nowMs = Date.now();
+  const todayDate = kstDate(nowMs);
+
+  const target: CorrectionTarget | null = useMemo(() => {
+    if (punchId) {
+      const row = reminder.row;
+      return row ? { workDate: row.work_date, kind: row.kind, punch: { id: row.id, punched_at: row.punched_at }, partnerAt: null } : null;
     }
-    if (!target) return;
-    if (!punchId && kind === target.kind && (kind === 'clock_in' && record.end && value.getTime() > Date.parse(record.end.punched_at) || kind === 'clock_out' && record.start && value.getTime() < Date.parse(record.start.punched_at))) { setError('출근 시간이 퇴근 시간보다 늦어요. 날짜와 시간을 확인해주세요'); return; }
-    setError(''); await requests.submit({ p_action: 'change', p_target_punch_id: target.id, p_kind: kind, p_time: value.toISOString(), p_reason: reason.trim() });
+    if (addAt) return { workDate: kstDateOf(addAt), kind: addKind, punch: null, defaultAt: addAt };
+    return picked ? todayTarget(picked, today.start, today.end, todayDate) : null;
+  }, [punchId, reminder.row, addAt, addKind, picked, today.start, today.end, todayDate]);
+  const targetKey = target ? `${target.workDate}:${target.kind}:${target.punch?.id ?? 'add'}` : '';
+  // 대상이 바뀔 때만 처음 값으로 되돌린다(같은 대상이면 고른 값을 지킨다).
+  useEffect(() => { setDraft(target ? initialDraft(target) : null); }, [targetKey]);
+
+  const outcome = requests.outcome as CorrectionOutcome;
+  const saved = outcome === 'saved';
+  useConfirmLeave(!!draft?.reason.trim() && !saved || outcome === 'saving', { blockLeave: outcome === 'saving' });
+  const previewing = devPreviewMode !== 'self';
+  const picking = !punchId && !addAt;
+  const title = saved ? '정정 요청' : target && draft ? correctionTitle(target, draft.mode) : '출퇴근 기록 고치기';
+  function goBack() {
+    if (outcome === 'saving') return;
+    if (picking && picked && !saved) { setPicked(null); requests.resetOutcome(); return; }
+    router.back();
   }
-  return <SafeAreaView style={s.root}><GlassBackdrop /><AppBar transparent title={addAt ? '기록 추가 요청' : '기록 정정 요청'} onBack={() => router.back()} />
+
+  function body() {
+    if (employees.loading) return <Loading />;
+    if (!employee) return <ErrorMessage message="직원 등록 상태를 확인하지 못했어요. 사장님에게 확인해 주세요" />;
+    if (previewing) return <View style={s.card}><Text style={s.note}>미리보기에서는 정정 요청을 보낼 수 없어요</Text></View>;
+    if (saved) return <View style={s.card}>
+      <Text style={s.doneTitle} accessibilityLiveRegion="polite">정정을 요청했어요</Text>
+      <Text style={s.note}>{storeRole === 'manager' ? '사장님이 확인하면 기록이 바뀌어요' : '사장님이나 점장님이 확인하면 기록이 바뀌어요'}</Text>
+      <Pressable accessibilityRole="button" style={[s.button, s.buttonGray]} onPress={() => router.replace('/attendance/corrections')}>
+        <Text style={[s.buttonText, s.buttonGrayText]}>요청 기록 보기</Text>
+      </Pressable>
+    </View>;
+    if (punchId && reminder.loading) return <Loading />;
+    if (punchId && (reminder.error || !reminder.row)) return <ErrorMessage message={reminder.error || '기록을 확인하지 못했어요. 내 근무 달력에서 다시 골라 주세요'} />;
+    if (picking && !picked) return <TodayPick loading={today.loading} error={!!today.error} start={today.start} end={today.end} today={todayDate}
+      onRetry={() => { void today.refetch(); }} onPick={kind => { requests.resetOutcome(); setPicked(kind); }} />;
+    if (!target || !draft) return <Loading />;
+    return <View style={s.card}>
+      <CorrectionForm target={target} draft={draft} onChange={setDraft} nowMs={nowMs} isManager={storeRole === 'manager'} outcome={outcome}
+        onSubmit={args => { void requests.submit(args); }} onShowRequests={() => router.replace('/attendance/corrections')} />
+    </View>;
+  }
+
+  return <SafeAreaView style={s.root} edges={['top', 'left', 'right']}>
+    <AppBar title={title} onBack={goBack} />
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
-        <Text style={s.note}>{storeRole === 'manager' ? '사장님이 확인하면 기록이 바뀌어요' : '사장님이나 점장님이 확인하면 기록이 바뀌어요'}</Text>
-        {!addAt && <Text style={s.label}>기존 기록</Text>}
-        {!punchId && !addAt && <View style={s.choices}>{(['clock_in', 'clock_out'] as const).map(item => <Pressable key={item} accessibilityRole="radio" accessibilityLabel={`기존 ${item === 'clock_in' ? '출근' : '퇴근'} 기록`} accessibilityState={{ selected: targetKind === item, disabled: locked }} disabled={locked} style={[s.choice, targetKind === item && s.selected]} onPress={() => setTargetKind(item)}><Text style={s.label}>{item === 'clock_in' ? '출근' : '퇴근'}</Text></Pressable>)}</View>}
-        {!!reminder.error && <Text accessibilityRole="alert" style={s.error}>{reminder.error}</Text>}
-        {!addAt && <Text style={s.note}>{target ? `${target.kind === 'clock_in' ? '출근' : '퇴근'} · ${new Date(target.punched_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}` : '선택한 기록이 없어요'}</Text>}
-        <Text style={s.label}>{addAt ? '추가할 기록' : '바꿀 종류'}</Text>
-        <View pointerEvents={locked ? 'none' : 'auto'} accessibilityElementsHidden={locked}><ChipRow options={[{ key: 'clock_in', label: '출근' }, { key: 'clock_out', label: '퇴근' }]} selectedKey={kind} onSelect={item => { if (!locked && (item === 'clock_in' || item === 'clock_out')) setKind(item); }} /></View>
-        <Text style={s.label}>{addAt ? '시각' : '바꿀 시각'}</Text>
-        <Pressable accessibilityRole="button" disabled={locked} onPress={() => setPicker('date')} style={s.field}><Text style={s.label}>{dateText}</Text></Pressable>
-        <Pressable accessibilityRole="button" disabled={locked} onPress={() => setPicker('time')} style={s.field}><Text style={s.number}>{value.toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' })}</Text></Pressable>
-        {picker && !locked && <DateTimePicker value={value} mode={picker} display="spinner" locale="ko-KR" timeZoneName="Asia/Seoul" onChange={(_, next) => { if (next) setValue(next); if (Platform.OS !== 'ios') setPicker(null); }} />}
-        {picker && <Pressable accessibilityRole="button" style={s.choice} onPress={() => setPicker(null)}><Text style={s.link}>닫기</Text></Pressable>}
-        <Text style={s.label}>정정 사유</Text><TextInput accessibilityLabel="정정 사유" editable={!locked} value={reason} onChangeText={setReason} multiline maxLength={500} style={[s.field, s.reason]} placeholder="실제 기록과 다른 이유를 적어주세요" placeholderTextColor={Colors.gray500} />
-        {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-        {requests.outcome === 'saving' && <LoadingSpinner fullScreen={false} />}
-        {!!requests.outcome && requests.outcome !== 'saving' && <Text accessibilityLiveRegion="polite" style={s.note}>{requests.outcome === 'saved' ? '정정을 요청했어요' : requests.outcome === 'unknown' ? '저장됐는지 확인하고 있어요. 요청한 기록을 확인해주세요' : '요청하지 못했어요. 잠시 후 다시 시도해주세요'}</Text>}
-        {requests.outcome === 'unknown' || requests.outcome === 'saved' ? <Pressable style={s.button} accessibilityRole="button" onPress={() => router.push('/attendance/corrections')}><Text style={s.buttonText}>기록 보기</Text></Pressable> : <Pressable style={s.button} disabled={locked} accessibilityRole="button" accessibilityState={{ disabled: locked }} onPress={() => { void submit(); }}><Text style={s.buttonText}>{addAt ? '추가 요청하기' : '정정 요청하기'}</Text></Pressable>}
-      </ScrollView>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>{body()}</ScrollView>
     </KeyboardAvoidingView>
   </SafeAreaView>;
 }
-const s = StyleSheet.create({ root: { flex: 1, backgroundColor: Colors.homeCanvas }, flex: { flex: 1 }, content: { padding: Spacing.screenX, gap: 14, paddingBottom: 40 },
-  note: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, lineHeight: 22, color: Colors.gray600 }, label: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, color: Colors.black },
-  choices: { flexDirection: 'row', gap: 10 }, choice: { minHeight: 44, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.field }, selected: { backgroundColor: Colors.tinted },
-  field: { ...CardStyle, borderRadius: Radius.field, padding: 14, minHeight: 52, justifyContent: 'center' }, number: { fontFamily: Fonts.geistMedium, fontSize: Type.lg, color: Colors.black }, reason: { minHeight: 100, textAlignVertical: 'top', fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.black },
-  error: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.danger }, link: { color: Colors.action, fontSize: Type.base }, button: { backgroundColor: Colors.action, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: Radius.field }, buttonText: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, color: Colors.white }, });
+
+function Loading() {
+  return <SkeletonGroup label="출퇴근 기록 불러오는 중" style={s.card}>
+    <Skeleton width="50%" height={16} /><Skeleton width="100%" height={56} radius={12} /><Skeleton width="100%" height={56} radius={12} />
+  </SkeletonGroup>;
+}
+
+function TodayPick({ loading, error, start, end, today, onRetry, onPick }: {
+  loading: boolean; error: boolean; start: TodayPunch; end: TodayPunch; today: string; onRetry: () => void; onPick: (kind: PunchKind) => void;
+}) {
+  if (loading) return <Loading />;
+  if (error) return <ErrorMessage message="오늘 출퇴근 기록을 불러오지 못했어요" onRetry={onRetry} />;
+  const working = !!start && !end;
+  const line = (kind: PunchKind) => {
+    const punch = kind === 'clock_in' ? start : end;
+    const busy = kind === 'clock_out' && working;
+    return <View key={kind} style={s.row}>
+      <Text style={s.rowLabel}>{KIND_LABEL[kind]}</Text>
+      {punch ? <NumericText style={s.rowValue}>{kstTime(punch.punched_at)}</NumericText>
+        : <Text style={[s.rowValue, s.rowMuted, busy && s.rowWorking]}>{busy ? '근무 중' : '기록 없음'}</Text>}
+      {!busy && <Pressable accessibilityRole="button" accessibilityLabel={`${KIND_LABEL[kind]} ${punch ? '수정 요청' : '추가 요청'}`} style={s.action} onPress={() => onPick(kind)}>
+        <Text style={s.link}>{punch ? '수정 요청' : '추가 요청'}</Text>
+      </Pressable>}
+    </View>;
+  };
+  return <View style={s.card}>
+    <Text style={s.cardTitle}>오늘 · {longDateText(today)}</Text>
+    {line('clock_in')}{line('clock_out')}
+    <Text style={s.note}>다른 날 기록은 내 근무 달력에서 날짜를 눌러 고쳐요</Text>
+  </View>;
+}
+
+const s = StyleSheet.create({
+  root: { flex: 1, backgroundColor: Colors.homeCanvas },
+  flex: { flex: 1 },
+  content: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 40, gap: 12 },
+  card: { backgroundColor: Colors.white, borderRadius: 20, paddingHorizontal: Spacing.screenX, paddingVertical: 18, gap: 8 },
+  cardTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.black, marginBottom: 4 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: Colors.homeBorder },
+  rowLabel: { width: 46, fontFamily: Fonts.wantedRegular, fontSize: Type.md, color: Colors.gray600 },
+  rowValue: { flex: 1, fontSize: Type.lg, fontWeight: '600', color: Colors.black },
+  rowMuted: { fontFamily: Fonts.wantedMedium, fontSize: Type.md, fontWeight: '500', color: Colors.gray400 },
+  rowWorking: { color: Colors.positive },
+  action: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' },
+  link: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.base, color: Colors.action },
+  note: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, lineHeight: 20, color: Colors.gray500, marginTop: 6 },
+  doneTitle: { fontFamily: Fonts.wantedBold, fontSize: Type.lg, color: Colors.black },
+  button: { minHeight: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
+  buttonGray: { backgroundColor: Colors.gray100 },
+  buttonText: { fontFamily: Fonts.wantedSemiBold, fontSize: 16 },
+  buttonGrayText: { color: Colors.gray700 },
+});

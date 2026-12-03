@@ -65,7 +65,7 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
         setupState.current = 'unregistered';
         registration.current = null;
         if (holdingResult.current) return;
-        setState({ state: pairingUnknown.current ? 'unknownSetup' : 'unregistered', title: pairingUnknown.current ? '등록됐는지 확인하고 있어요' : '매장폰 등록이 필요해요', body: pairingUnknown.current ? '사장님이나 점장님 앱에서 매장폰 목록을 확인해주세요. 없으면 새 QR을 받아주세요' : '사장님이나 점장님 앱에서 매장폰 등록 QR을 열어주세요', time: '' });
+        setState({ state: pairingUnknown.current ? 'unknownSetup' : 'unregistered', title: pairingUnknown.current ? '등록됐는지 확인하고 있어요' : '매장폰 등록이 필요해요', body: pairingUnknown.current ? '사장님이나 점장님 앱 › 더보기 › 매장폰 목록을 확인해 주세요. 없으면 새 등록 QR을 받아 주세요' : '사장님이나 점장님 앱 › 더보기 › 매장폰에서 등록 QR을 열고, 이 휴대폰 카메라로 찍어 주세요', time: '' });
         return;
       }
       const status = await service.scannerStatus();
@@ -129,7 +129,7 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
     busy.current = true;
     try {
       if (!isPunch && qr.startsWith('rattle-punch:v1.')) {
-        present({ state: 'wrongQr', title: '먼저 매장폰을 등록해주세요', body: '사장님이나 점장님 앱에서 매장폰 등록 QR을 열어주세요', time: '' });
+        present({ state: 'wrongQr', title: '먼저 매장폰을 등록해주세요', body: '사장님이나 점장님 앱 › 더보기 › 매장폰에서 등록 QR을 열고, 이 휴대폰 카메라로 찍어 주세요', time: '' });
         return;
       }
       if (!isPunch) {
@@ -144,7 +144,7 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
         else {
           pairingUnknown.current = result.status === 'unknown';
           if (pairingUnknown.current) uncertainPairings.current.add(qr);
-          present({ state: pairingUnknown.current ? 'unknownSetup' : 'scanFailed', title: pairingUnknown.current ? '등록됐는지 확인하고 있어요' : '등록 QR을 확인하지 못했어요', body: pairingUnknown.current ? '사장님이나 점장님 앱에서 매장폰 목록을 확인해주세요. 없으면 새 QR을 받아주세요' : '사장님이나 점장님 앱에서 등록 QR을 새로 열어주세요', time: '' });
+          present({ state: pairingUnknown.current ? 'unknownSetup' : 'scanFailed', title: pairingUnknown.current ? '등록됐는지 확인하고 있어요' : '등록 QR을 확인하지 못했어요', body: pairingUnknown.current ? '사장님이나 점장님 앱 › 더보기 › 매장폰 목록을 확인해 주세요. 없으면 새 등록 QR을 받아 주세요' : '사장님이나 점장님 앱에서 등록 QR을 새로 열어주세요', time: '' });
         }
         return;
       }
@@ -167,7 +167,7 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
       if (isPunch) { remember(qr); showUnknown(); }
       else {
         uncertainPairings.current.add(qr); pairingUnknown.current = true;
-        present({ state: 'unknownSetup', title: '등록됐는지 확인하고 있어요', body: '사장님이나 점장님 앱에서 매장폰 목록을 확인해주세요. 없으면 새 QR을 받아주세요', time: '' });
+        present({ state: 'unknownSetup', title: '등록됐는지 확인하고 있어요', body: '사장님이나 점장님 앱 › 더보기 › 매장폰 목록을 확인해 주세요. 없으면 새 등록 QR을 받아 주세요', time: '' });
       }
     } finally {
       if (unresolved.current.has(qr) || pairingUnknown.current) processed.current.delete(key);

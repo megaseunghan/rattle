@@ -11,6 +11,14 @@ jest.mock('../../lib/components/work/WorkSheet', () => ({ WorkSheet: ({ visible,
   const { Text, View } = require('react-native');
   return visible ? <View><Text>{title}</Text>{children}</View> : null;
 } }));
+jest.mock('../../lib/components/work/staff/BackableSheet', () => ({ BackableSheet: ({ visible, title, onBack, children }: any) => {
+  const { Pressable, Text, View } = require('react-native');
+  return visible ? <View>{onBack && <Pressable accessibilityLabel="뒤로" onPress={onBack}><Text>‹</Text></Pressable>}<Text>{title}</Text>{children}</View> : null;
+} }));
+jest.mock('../../lib/components/ClosingTimeWheel', () => ({ ClosingTimeWheel: ({ testID, onChange }: any) => {
+  const { Pressable, Text } = require('react-native');
+  return <Pressable testID={testID} onPress={() => onChange(testID.endsWith('hour') ? 11 : 5)}><Text>wheel</Text></Pressable>;
+} }));
 
 const kst = (date: string, time: string) => new Date(`${date}T${time}:00+09:00`).toISOString();
 const NOW = Date.parse(kst('2026-11-26', '12:00'));
@@ -61,7 +69,8 @@ describe('직원 하루 시트', () => {
   const records = groupRecords(punches, NOW);
   const schedules = [{ day_of_week: 3, is_working: true, start_time: '11:00:00', end_time: '17:00:00', updated_at: '2026-10-01T00:00:00Z' }];
   const base = { employeeId: 'e1', records, schedules, context: { today: '2026-11-26' }, pending: new Set<string>() };
-  const props = { today: '2026-11-26', nowMs: NOW, isPartTime: true, dailyWorkError: false, corrections: [], requestDate: (row: any) => row.original_snapshot?.work_date ?? row.requested_time?.slice(0, 10) ?? null, correctionsState: 'ready' as const, onRetryCorrections: jest.fn(), isManager: false, previewing: false, cancelBusy: false, onCancel: jest.fn(), onClose: jest.fn() };
+  const props = { today: '2026-11-26', nowMs: NOW, isPartTime: true, dailyWorkError: false, corrections: [], requestDate: (row: any) => row.original_snapshot?.work_date ?? row.requested_time?.slice(0, 10) ?? null, correctionsState: 'ready' as const, onRetryCorrections: jest.fn(), isManager: false, previewing: false, cancelBusy: false, onCancel: jest.fn(), onClose: jest.fn(),
+    onSubmitCorrection: jest.fn(), correctionOutcome: '' as const, onResetCorrection: jest.fn(), onShowRequests: jest.fn() };
 
   it('근무표 줄, 있는 기록은 수정 요청, 빠진 퇴근은 추가 요청(근무표 끝 시각)', () => {
     const cell = monthCell('2026-11-25', base);
@@ -70,10 +79,42 @@ describe('직원 하루 시트', () => {
     expect(screen.getByText('11:00–17:00')).toBeTruthy();
     expect(screen.getByText('75,833원')).toBeTruthy();
     expect(screen.getByText('6시간 4분 · 세전 예상')).toBeTruthy();
+  });
+
+  it('수정 요청은 같은 시트에서 고치기로 바뀌고, 뒤로 가도 고른 값이 남는다', () => {
+    const onSubmitCorrection = jest.fn();
+    const cell = monthCell('2026-11-25', base);
+    render(<DaySheet {...props} onSubmitCorrection={onSubmitCorrection} cell={cell} record={records.get(recordKey('e1', '2026-11-25'))!} dailyWork={null} />);
     fireEvent.press(screen.getByText('수정 요청'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/attendance/correction', params: { punchId: 'in1' } });
+    expect(props.onResetCorrection).toHaveBeenCalled();
+    expect(screen.getByText('출근 시각 고치기')).toBeTruthy();
+    expect(screen.getByText('11월 25일 수요일 · 지금 기록 출근 10:58')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('사유'), '늦게 찍었어요');
+    fireEvent.press(screen.getByLabelText('뒤로'));
+    expect(screen.getByText('11월 25일 수요일')).toBeTruthy();
+    fireEvent.press(screen.getByText('수정 요청'));
+    expect(screen.getByLabelText('사유').props.value).toBe('늦게 찍었어요');
+    fireEvent.press(screen.getByTestId('correction-wheel-hour'));
+    fireEvent.press(screen.getByTestId('correction-submit'));
+    expect(onSubmitCorrection).toHaveBeenCalledWith({ p_action: 'change', p_target_punch_id: 'in1', p_kind: 'clock_in',
+      p_time: kst('2026-11-25', '11:58'), p_reason: '늦게 찍었어요' });
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  it('빠진 퇴근은 근무표 끝 시각으로 추가 요청을 시작하고, 보내면 하루 시트로 돌아온다', () => {
+    const onSubmitCorrection = jest.fn();
+    const cell = monthCell('2026-11-25', base);
+    const record = records.get(recordKey('e1', '2026-11-25'))!;
+    const view = render(<DaySheet {...props} onSubmitCorrection={onSubmitCorrection} cell={cell} record={record} dailyWork={null} />);
     fireEvent.press(screen.getByText('추가 요청'));
-    expect(mockPush).toHaveBeenLastCalledWith({ pathname: '/attendance/correction', params: { addAt: kst('2026-11-25', '17:00'), addKind: 'clock_out' } });
+    expect(screen.getByText('퇴근 기록 추가 요청')).toBeTruthy();
+    fireEvent.changeText(screen.getByLabelText('사유'), '매장폰이 꺼져 있었어요');
+    fireEvent.press(screen.getByText('추가 요청하기'));
+    expect(onSubmitCorrection).toHaveBeenCalledWith({ p_action: 'add', p_target_punch_id: null, p_kind: 'clock_out',
+      p_time: kst('2026-11-25', '17:00'), p_reason: '매장폰이 꺼져 있었어요' });
+    view.rerender(<DaySheet {...props} onSubmitCorrection={onSubmitCorrection} cell={cell} record={record} dailyWork={null} correctionOutcome="saved" />);
+    expect(screen.getByText('정정을 요청했어요')).toBeTruthy();
+    expect(screen.getByText('11월 25일 수요일')).toBeTruthy();
   });
 
   it('앞으로 올 날은 근무표만 보인다', () => {
