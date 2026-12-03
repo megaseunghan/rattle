@@ -114,6 +114,9 @@ await rejects(as(users.manager, "UPDATE public.employees SET account_number='enc
 const ownToken = (await db.query('SELECT account_number FROM public.employees WHERE id=$1', [emp.manager])).rows[0].account_number;
 check(ownToken, 'enc:v1:9999:qa-cipher', 'plain account number encrypted after guard');
 await ok(as(users.manager, "UPDATE public.employees SET phone='010-9999-0000', account_number=$1 WHERE id=$2", [ownToken, emp.manager]), 'unchanged token with contact');
+// 계좌를 비우는 것(NULL·빈 문자열)도 연락처 수정으로 통과한다. 다시 평문 번호를 넣으면 암호화된다.
+await ok(as(users.manager, 'UPDATE public.employees SET account_number=NULL WHERE id=$1', [emp.manager]), 'manager clears own account (NULL)');
+await ok(as(users.manager, "UPDATE public.employees SET account_number='9999999' WHERE id=$1", [emp.manager]), 'manager re-enters own account');
 await rejects(as(users.manager, 'DELETE FROM public.employees WHERE id=$1', [emp.manager]), 'manager self delete');
 await rejects(as(users.manager, 'UPDATE public.employees SET user_id=$1 WHERE id=$2', [users.manager, emp.unlinked]), 'manager links another row to self');
 await rejects(as(users.manager, "INSERT INTO public.employees(id, store_id, user_id, name) VALUES ($1, $2, $3, '새 본인')", [id(39), store, users.manager]), 'manager inserts own row');
@@ -209,7 +212,7 @@ await db.exec(`CREATE FUNCTION public.qa_noop() RETURNS trigger LANGUAGE plpgsql
 await assert.rejects(db.exec(sql), e => /MANAGER_SELF_PAY_GUARD_ORDER/.test(String(e.message)), 'earlier BEFORE trigger stops the migration'); checks++;
 await db.exec('ROLLBACK').catch(() => {});
 await db.exec('DROP TRIGGER "A_early" ON public.payroll');
-// payroll을 쓰는 문(UPDATE·INSERT)이 있는 마이그레이션 목록을 고정한다. 새 함수가 payroll을 고치면(특히 정산만 푸는 SECURITY DEFINER 함수)
+// payroll을 쓰는 문(UPDATE·INSERT·MERGE, 흔한 형태)이 있는 마이그레이션 목록을 고정한다. 새 함수가 payroll을 고치면(특히 정산만 푸는 SECURITY DEFINER 함수)
 // 점장 직접 되돌리기 우회로가 될 수 있으므로, 목록이 바뀌면 이 가드를 다시 검토하고 여기를 고친다.
 const PAYROLL_WRITERS = {'20261016_manual_work_minutes.sql':2,'20261019_payroll_submissions.sql':1,'20261027011000_daily_work_snapshots.sql':3,
   '20261117170000_manager_rpc_policy.sql':3,'20261118120000_qr_attendance_daily_work.sql':1,'20261118140000_attendance_auto_apply.sql':1,
@@ -217,7 +220,8 @@ const PAYROLL_WRITERS = {'20261016_manual_work_minutes.sql':2,'20261019_payroll_
 const writers = {};
 for (const name of (await readdir(dir)).filter(name => name.endsWith('.sql')).sort()) {
   const text = await migration(name);
-  const count = (text.match(/UPDATE\s+(public\.)?payroll\s+(?:[a-z]+\s+)?SET\b/gi) ?? []).length + (text.match(/INSERT\s+INTO\s+(public\.)?payroll\s*\(/gi) ?? []).length;
+  // 흔한 형태만 센다(UPDATE [ONLY]·INSERT INTO·MERGE INTO, 따옴표·스키마 유무). EXECUTE 안 동적 SQL은 세지 못한다.
+  const count = (text.match(/(UPDATE\s+(ONLY\s+)?|MERGE\s+INTO\s+|INSERT\s+INTO\s+)("?public"?\.)?"?payroll"?(?![a-z_])/gi) ?? []).length;
   if (count) writers[name] = count;
 }
 check(writers, PAYROLL_WRITERS, 'payroll writer migrations unchanged (review manager self pay guard when this changes)');

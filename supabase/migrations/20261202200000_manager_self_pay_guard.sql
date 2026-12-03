@@ -15,9 +15,10 @@
 --       rattle.payroll_writer에 적어 두고 가드가 읽는다(가드는 SECURITY DEFINER라 스스로는 호출한 역할을 알 수 없음).
 --       앱·PostgREST는 이 설정을 가드보다 늦게 바꿀 수 없다. 새 SECURITY DEFINER 함수가 호출자가 고른 행의 정산만 푸는 일을 하면
 --       그 함수는 점장 직접 되돌리기 우회로가 되므로, payroll을 고치는 함수를 추가할 때 이 가드를 다시 검토한다
---       (scripts/validate-manager-self-pay-guard-sql.mjs가 payroll UPDATE 문 목록이 바뀌면 실패한다).
+--       (scripts/validate-manager-self-pay-guard-sql.mjs가 payroll 쓰기 문의 흔한 형태를 세어 목록이 바뀌면 실패한다. 동적 SQL은 못 셈).
 --       참고: 파트타이머 점장이 출퇴근 기록 '다시 시도'(retry_attendance_work_record)를 누르면 서버 재계산이 정산 완료를 풀 수 있다.
 --       모든 파트타이머에게 원래 있던 서버 자동 해제이며 권한 표의 '서버 자동 해제'로 본다.
+--       월 근무시간 재제출(submit_work_minutes)도 정산을 풀지만 20261118120000에서 앱 실행 권한이 회수돼 지금은 누를 수 없다.
 -- 적용 순서(중요): 앱 PR #181(인건비·직원 정보 화면 본인 줄)·#182(급여 마감 화면 본인 행 제외)가 production에 발행된 뒤 적용한다.
 --       그 전 설치본의 '전체 정산 확정'은 점장 본인 행을 함께 보내 문장 전체가 거절되고, 직원 정보 화면은 본인 급여 조건 칸을 열어 둔다.
 --       발행 뒤에도 앱을 다시 열지 않은 기기는 예전 화면을 쓰므로, 적용 전 점장이 지정된 매장 수를 읽기 전용으로 확인하고 해당 점장에게 앱을 다시 열도록 안내한다.
@@ -72,7 +73,7 @@ BEGIN
    -- 바뀌지 않은 칸을 함께 보내도 통과하며, 그 뒤 값 보정 트리거(수습 비율 채우기 등)는 그대로 돈다.
    IF TG_TABLE_NAME='employees' AND TG_OP='UPDATE'
     AND (to_jsonb(NEW) - contact_keys) = (to_jsonb(OLD) - contact_keys)
-    AND NOT ((to_jsonb(NEW)->>'account_number') LIKE 'enc:v1:%'
+    AND NOT (coalesce((to_jsonb(NEW)->>'account_number') LIKE 'enc:v1:%', false)
      AND (to_jsonb(NEW)->'account_number') IS DISTINCT FROM (to_jsonb(OLD)->'account_number')) THEN
     CONTINUE;
    END IF;
