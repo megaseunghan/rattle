@@ -142,8 +142,9 @@ function PurchaseDetailContent({ id }: { id: string }) {
       dirty && '고친 내용이 저장되지 않아요.',
       upload.pending > 0 && '아직 올리지 못한 사진은 다시 골라야 해요.',
     ].filter(Boolean).join(' ');
-    Alert.alert('이대로 나갈까요?', details, [
-      { text: '계속하기', style: 'cancel' },
+    // S28 문구(2026-12-03 RQ-42): 다른 등록 화면의 나가기 확인과 같은 말.
+    Alert.alert(dirty ? '저장하지 않고 나갈까요?' : '사진을 다 올리지 않고 나갈까요?', details, [
+      { text: '계속 적기', style: 'cancel' },
       { text: '나가기', style: 'destructive', onPress: () => navigation.dispatch(data.action) },
     ]);
   });
@@ -219,8 +220,8 @@ function PurchaseDetailContent({ id }: { id: string }) {
   function confirmDelete() {
     setMenu(false);
     Alert.alert('이 매입을 삭제할까요?', '증빙 사진도 함께 지워지고 되돌릴 수 없어요. 재고에 반영한 수량도 빠져요.', [
-      { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: () => { void removePurchase(); } },
+      { text: '닫기', style: 'cancel' },
+      { text: '삭제하기', style: 'destructive', onPress: () => { void removePurchase(); } },
     ]);
   }
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -268,7 +269,7 @@ function PurchaseDetailContent({ id }: { id: string }) {
       : <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
         <ScrollView ref={scrollRef} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
           <View style={styles.summary}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`거래처 ${purchase.supplier || '없음'}, 고칠 수 없어요`} onPress={showLocked}>
+            <Pressable accessibilityRole="button" accessibilityLabel={`${dateLabel(parseDate(purchase.date))} 매입, 거래처 ${purchase.supplier || '없음'}${canWriteLedger ? ', 매입일·거래처는 고칠 수 없어요' : ''}`} onPress={showLocked}>
               <Text style={styles.supplier}>{purchase.supplier || '거래처 없음'}</Text>
               <Text style={styles.meta}>{dateLabel(parseDate(purchase.date))} 매입{showType ? ` · ${purchase.type}` : ''}</Text>
             </Pressable>

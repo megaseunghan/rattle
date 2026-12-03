@@ -183,7 +183,7 @@ it('품목 충돌 뒤 고친 수량은 남기고 다른 사람이 바꾼 금액�
 
 it('매입일·거래처를 누르면 고칠 수 없다고 알려준다', async () => {
   render(<PurchaseDetail />);
-  fireEvent.press(await screen.findByLabelText('거래처 QA 거래처, 고칠 수 없어요'));
+  fireEvent.press(await screen.findByLabelText(/ 매입, 거래처 QA 거래처, 매입일·거래처는 고칠 수 없어요$/));
   expect(screen.getByText('매입일·거래처는 고칠 수 없어요. ⋯ 에서 삭제한 뒤 다시 등록해 주세요.')).toBeTruthy();
 });
 
@@ -193,7 +193,7 @@ it('⋯ 에서 확인을 거쳐 매입을 삭제하고 목록으로 돌아간다
   fireEvent.press(screen.getByText('매입 삭제'));
   expect(alertSpy).toHaveBeenCalledWith('이 매입을 삭제할까요?', '증빙 사진도 함께 지워지고 되돌릴 수 없어요. 재고에 반영한 수량도 빠져요.', expect.any(Array));
   expect(mockDelete).not.toHaveBeenCalled();
-  await act(async () => { pressAlert('이 매입을 삭제할까요?', '삭제'); });
+  await act(async () => { pressAlert('이 매입을 삭제할까요?', '삭제하기'); });
   expect(mockDelete).toHaveBeenCalledWith('p');
   expect(screen.getByText('매입을 삭제했어요. 목록으로 돌아가요.')).toBeTruthy();
   await waitFor(() => expect(router.back).toHaveBeenCalledTimes(1), { timeout: 2000 });
@@ -205,4 +205,16 @@ it('미리보기에서는 삭제 메뉴가 없어 매입을 삭제하지 않는�
   await screen.findByLabelText(/^우유 수량 /);
   expect(screen.queryByLabelText('더보기')).toBeNull();
   expect(mockDelete).not.toHaveBeenCalled();
+});
+
+it('고친 채 나가려 하면 다른 등록 화면과 같은 말로 묻는다(S28 RQ-42)', async () => {
+  const { usePreventRemove } = require('expo-router/react-navigation') as { usePreventRemove: jest.Mock };
+  render(<PurchaseDetail />);
+  await editQuantity('2');
+  const [enabled, onRemove] = usePreventRemove.mock.calls.at(-1)!;
+  expect(enabled).toBe(true);
+  act(() => { onRemove({ data: { action: { type: 'GO_BACK' } } }); });
+  expect(alertSpy).toHaveBeenCalledWith('저장하지 않고 나갈까요?', '고친 내용이 저장되지 않아요.', [
+    expect.objectContaining({ text: '계속 적기', style: 'cancel' }), expect.objectContaining({ text: '나가기', style: 'destructive' }),
+  ]);
 });
