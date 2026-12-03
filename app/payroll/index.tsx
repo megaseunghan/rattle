@@ -214,7 +214,7 @@ function AdminPayroll({ active }: { active: boolean }) {
   const showLinks = !listLoading;
 
   return <View style={styles.container}>
-    <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}>
       <View style={styles.monthLine}>
         <Pressable onPress={() => changeMonth(-1)} style={styles.monthBtn} accessibilityRole="button" accessibilityLabel="이전 달">

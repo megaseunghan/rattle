@@ -19,8 +19,16 @@ describe('toTempDraftRows / fromTempDraftRows', () => {
     ]);
   });
 
-  it('되살릴 때 줄마다 새 ID를 주고, 없으면 빈 줄 하나를 둔다', () => {
-    expect(fromTempDraftRows([], 'r')).toEqual([{ id: 'r-0', name: '', amount: '', quantity: '' }]);
+  it('아무것도 안 적은 빈 줄은 남기지 않는다(카테고리만 고른 줄은 남긴다)', () => {
+    expect(toTempDraftRows([
+      { id: 'a', name: '', inputName: '  ', amount: '', quantity: '' },
+      { id: 'b', name: '', amount: '', quantity: '', category: '소모품' },
+    ])).toEqual([{ name: '', amount: '', quantity: '', category: '소모품' }]);
+  });
+
+  it('되살릴 때 줄마다 새 ID를 주고, 빈 줄은 되살리지 않는다(맨 아래 빈 줄은 화면이 붙인다)', () => {
+    expect(fromTempDraftRows([], 'r')).toEqual([]);
+    expect(fromTempDraftRows([{ name: '', amount: '', quantity: '' }], 'r')).toEqual([]);
     const restored = fromTempDraftRows([{ name: '', inputName: '쌀', amount: '1', quantity: '', ingredient: { id: 'rice', name: '쌀', unit: 'kg' } }], 'r');
     expect(restored).toEqual([{ id: 'r-0', name: '', inputName: '쌀', amount: '1', quantity: '', ingredient: { id: 'rice', name: '쌀', unit: 'kg' } }]);
   });

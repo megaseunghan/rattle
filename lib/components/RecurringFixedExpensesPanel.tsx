@@ -172,7 +172,7 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
             {savedRuleId && <Text style={styles.help}>고정비가 저장됐어요. 증빙을 첨부하거나 완료를 눌러주세요.</Text>}
             {store && draft?.sourceId && <><Text style={styles.help}>기존 비용 증빙 자료</Text><EvidencePanel target={{ kind: 'expense', storeId: store.id, id: draft.sourceId }} disabled={busy} /></>}
             {store && draft && (savedRuleId || draft.expectedRevision != null) && <><Text style={styles.help}>{savedRuleId ? savedEvidenceMonth : yearMonth} 증빙 자료</Text><EvidencePanel target={{ kind: 'recurring', storeId: store.id, id: savedRuleId ?? draft.id, month: savedRuleId ? savedEvidenceMonth : yearMonth }} disabled={busy} initiallyExpanded={!!savedRuleId} /></>}
-            <Field label="항목명" accessibilityLabel="고정비 항목명" placeholder="예: 임대료, 장비 할부" value={draft?.name ?? ''} editable={!busy && !savedRuleId} onChangeText={name => patch({ name })} style={styles.name} />
+            <Field label="항목명" accessibilityLabel="고정비 항목명" placeholder="예: 임대료, 장비 할부" autoFocus={!editing} value={draft?.name ?? ''} editable={!busy && !savedRuleId} onChangeText={name => patch({ name })} style={styles.name} />
             <View>
               <Text style={styles.label}>월 발생금액</Text>
               <View style={styles.money}>

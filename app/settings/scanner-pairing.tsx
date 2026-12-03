@@ -16,7 +16,7 @@ import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 export default function ScannerPairingScreen() {
   const { store } = useAuth(); const state = useScannerPairing();
   return <SafeAreaView style={s.root}><GlassBackdrop /><AppBar transparent title="매장폰 등록" onBack={() => router.back()} />
-    {!state.allowed ? <ErrorMessage message="사장님이나 점장님에게 매장폰 등록을 요청해주세요" /> : <ScrollView contentContainerStyle={s.content}>
+    {!state.allowed ? <ErrorMessage message="사장님이나 점장님에게 매장폰 등록을 요청해주세요" /> : <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       <Text style={s.note}>{store?.name}</Text><Text style={s.title}>매장폰으로 등록 QR을 찍어주세요</Text>
       <Text style={s.note}>매장폰에서 스캐너를 열고 이 QR을 찍으면 등록돼요.</Text>
       <View style={s.qrArea}>{state.loading ? <SkeletonGroup label="매장폰 등록 QR 불러오는 중" style={s.qrSkeleton}><Skeleton width={220} height={220} radius={20} /></SkeletonGroup> : state.qr ? <AttendanceQrCode value={state.qr} label="매장폰 등록 QR" /> : null}</View>

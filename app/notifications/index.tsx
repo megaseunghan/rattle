@@ -34,7 +34,7 @@ export default function NotificationsScreen() {
   const dayKeys = notifications.map(n => dayKey(n.created_at));
   return <SafeAreaView style={styles.container}>
     <AppBar title="알림" onBack={() => router.back()} rightSlot={unreadCount > 0 ? <Pressable accessibilityRole="button" accessibilityLabel="모두 읽음" disabled={!!deletingId} accessibilityState={{ disabled: !!deletingId }} onPress={() => { void markAllRead(); }} style={styles.allRead}><Text style={styles.allReadText}>모두 읽음</Text></Pressable> : undefined} />
-    <GestureDetector gesture={scrollGesture}><ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+    <GestureDetector gesture={scrollGesture}><ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
       {error && <ErrorMessage message={error} onRetry={() => { void refetch(); }} />}
       {loading && notifications.length === 0 ? <SkeletonGroup label="알림 불러오는 중" style={styles.loading}>{[0, 1, 2, 3, 4, 5].map(i => <View key={i} style={styles.skeletonRow}><Skeleton width={i % 2 ? '78%' : '92%'} height={13} /><Skeleton width="46%" height={13} style={styles.skeletonLine} /><Skeleton width={64} height={10} radius={6} style={styles.skeletonLine} /></View>)}</SkeletonGroup>
         : notifications.length === 0 ? <EmptyState icon="notifications-outline" title="새로운 알림이 없어요" description="새로운 소식이 오면 이곳에 모여요" />

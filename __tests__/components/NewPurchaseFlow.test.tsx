@@ -146,7 +146,6 @@ it('맨 위 합계 → 매입일·거래처 → 적은 내용 → 증빙 사진 
   setAmount(view, '가상 장갑', '1000');
   setQuantity(view, '가상 장갑', '3');
   expect(view.getByText('단가 333원')).toBeTruthy();
-  fireEvent.press(view.getByText('+ 품목 추가'));
   fireEvent.changeText(view.getByLabelText('2번째 품목 항목명'), '가상 봉투');
   setAmount(view, '가상 봉투', '250');
   expect(view.getByLabelText('합계 1,250원')).toBeTruthy();
@@ -165,7 +164,6 @@ it('거래처·금액이 없으면 저장을 끄고 이유를 알리고, 금액 
   expect(view.getByText('거래처를 고르면 저장할 수 있어요')).toBeTruthy();
   await pickSupplier(view, '가상 거래처');
   expect(view.getByText('금액을 적으면 저장할 수 있어요')).toBeTruthy();
-  fireEvent.press(view.getByText('+ 품목 추가'));
   fireEvent.changeText(view.getByLabelText('2번째 품목 항목명'), '대파');
   setAmount(view, '대파', '1000');
   await save(view);
@@ -402,11 +400,12 @@ it('품목은 왼쪽으로 끝까지 밀면 빠지고, 되돌리기로 다시 �
   fireEvent.changeText(view.getByLabelText('1번째 품목 항목명'), '가상 양파');
   setAmount(view, '가상 양파', '3000');
   expect(view.queryByText('이 품목 빼기')).toBeNull();
-  act(() => fireGestureHandler(getByGestureTestId('purchase-row-swipe-initial'), [
+  act(() => fireGestureHandler(getByGestureTestId('purchase-row-swipe-manual-1'), [
     { state: State.BEGAN, x: 300, y: 20 }, { state: State.ACTIVE, translationX: -300, x: 0, y: 20 }, { state: State.END, translationX: -300, velocityX: 0, x: 0, y: 20 },
   ]));
   expect(view.queryByLabelText('가상 양파 금액')).toBeNull();
   expect(view.getByLabelText('합계 0원')).toBeTruthy();
+  expect(view.getByText("'가상 양파' 품목을 뺐어요")).toBeTruthy();
   fireEvent.press(view.getByText('되돌리기'));
   expect(view.getByLabelText('가상 양파 금액').props.value).toBe('3,000');
   expect(view.getByLabelText('합계 3,000원')).toBeTruthy();
@@ -415,7 +414,7 @@ it('품목은 왼쪽으로 끝까지 밀면 빠지고, 되돌리기로 다시 �
 it('조금만 밀면 빼기 버튼이 열리고, 눌러야 빠진다', async () => {
   const view = render(<NewPurchaseScreen />);
   fireEvent.changeText(view.getByLabelText('1번째 품목 항목명'), '가상 대파');
-  act(() => fireGestureHandler(getByGestureTestId('purchase-row-swipe-initial'), [
+  act(() => fireGestureHandler(getByGestureTestId('purchase-row-swipe-manual-1'), [
     { state: State.BEGAN, x: 300, y: 20 }, { state: State.ACTIVE, translationX: -90, x: 210, y: 20 }, { state: State.END, translationX: -90, velocityX: 0, x: 210, y: 20 },
   ]));
   expect(view.getByLabelText('가상 대파 금액')).toBeTruthy();
@@ -424,10 +423,54 @@ it('조금만 밀면 빼기 버튼이 열리고, 눌러야 빠진다', async () 
   expect(view.getByText("'가상 대파' 품목을 뺐어요")).toBeTruthy();
 });
 
-it('이름 없는 빈 줄을 빼면 빈 품목이라고 알려준다', () => {
+it('적었다가 다 지운 줄을 빼면 빈 품목이라고 알려준다', () => {
   const view = render(<NewPurchaseScreen />);
+  fireEvent.changeText(view.getByLabelText('1번째 품목 항목명'), '가상 무');
+  fireEvent.changeText(view.getByLabelText('2번째 품목 항목명'), '가상 배추');
+  fireEvent.changeText(view.getByLabelText('가상 무 항목명'), '');
   fireEvent.press(view.getByLabelText('1번째 품목 빼기'));
   expect(view.getByText('빈 품목을 뺐어요')).toBeTruthy();
+});
+
+describe('맨 아래 빈 줄(+ 품목 추가 없앰)', () => {
+  it('처음엔 빈 줄 하나만 있고, 적기 시작하면 아래에 빈 줄이 하나 더 생긴다', () => {
+    const view = render(<NewPurchaseScreen />);
+    expect(view.queryByText('+ 품목 추가')).toBeNull();
+    expect(view.getByLabelText('1번째 품목 항목명')).toBeTruthy();
+    expect(view.queryByLabelText('2번째 품목 항목명')).toBeNull();
+    // 빈 줄에는 칩과 빼기가 없다.
+    expect(view.queryByLabelText(/^1번째 품목 카테고리/)).toBeNull();
+    expect(view.queryByLabelText('1번째 품목 빼기')).toBeNull();
+    fireEvent.changeText(view.getByLabelText('1번째 품목 항목명'), '가상 감자');
+    expect(view.getByLabelText('가상 감자 항목명').props.value).toBe('가상 감자');
+    expect(view.getByLabelText('가상 감자 카테고리 식자재')).toBeTruthy();
+    expect(view.getByLabelText('2번째 품목 항목명').props.placeholder).toBe('다음 품목 적기');
+    expect(view.queryByLabelText('3번째 품목 항목명')).toBeNull();
+    expect(view.getByText('품목 1개')).toBeTruthy();
+  });
+
+  it('금액부터 적어도 줄이 이어지고, 빈 줄과 다 지운 줄은 저장·검증에서 빠진다', async () => {
+    const view = render(<NewPurchaseScreen />);
+    await pickSupplier(view, '가상 거래처');
+    setAmount(view, '1번째 품목', '500');
+    expect(view.getByLabelText('2번째 품목 항목명')).toBeTruthy();
+    fireEvent.changeText(view.getByLabelText('1번째 품목 항목명'), '가상 소금');
+    fireEvent.changeText(view.getByLabelText('2번째 품목 항목명'), '지울 줄');
+    fireEvent.changeText(view.getByLabelText('지울 줄 항목명'), '');
+    expect(view.getByText('품목 1개')).toBeTruthy();
+    mockWrite.mockResolvedValue({ purchaseId: 'saved' });
+    await save(view);
+    expect(mockWrite).toHaveBeenCalledWith(expect.objectContaining({ rows: [expect.objectContaining({ name: '가상 소금', amount: 500 })] }));
+  });
+
+  it('적었다가 다 지워 빈 줄만 남은 새 화면은 나갈 때 묻지 않는다', () => {
+    const view = render(<NewPurchaseScreen />);
+    fireEvent.changeText(view.getByLabelText('1번째 품목 항목명'), '가상 김');
+    expect(mockShouldWarn).toBe(true);
+    fireEvent.changeText(view.getByLabelText('가상 김 항목명'), '');
+    expect(mockShouldWarn).toBe(false);
+    expect(view.getByLabelText('합계 0원')).toBeTruthy();
+  });
 });
 
 it('키보드가 올라오면 하단 바는 홈 막대 여백을 두지 않는다', () => {

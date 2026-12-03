@@ -99,7 +99,7 @@ export function ExpensesScreen({ active = true }: { active?: boolean }) {
 
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void onRefresh(); }} tintColor={Colors.primary} />}>
         <LedgerMonthBar monthLabel={formatMonthLabel(month, today)} canNext={canGoNextMonth(month, today)}
           onPrev={() => changeMonth(shiftMonth(month, -1))} onNext={() => changeMonth(shiftMonth(month, 1))} tabs={TABS} activeTab={tab} onTab={setTab} />

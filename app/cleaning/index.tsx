@@ -76,7 +76,7 @@ export default function CleaningScreen() {
         ))}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {!store ? (
           <Text style={styles.rowMeta}>매장을 선택해주세요.</Text>
         ) : error ? (

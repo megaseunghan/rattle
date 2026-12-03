@@ -190,7 +190,7 @@ export function HomeWorkflowEditor({ visible, initialPhase, onClose, onStateChan
           <View style={styles.phases}>
             {HOME_PHASES.map(item => <Pressable key={item.id} accessibilityRole="tab" accessibilityLabel={`${phaseNames[item.id]} 구성`} accessibilityState={{ selected: phase === item.id, disabled: locked }} disabled={locked} onPress={() => { if (!dragSnapshot.current && !inFlight.current) setPhase(item.id); }} style={[styles.phase, phase === item.id && styles.phaseSelected]}><Text style={[styles.phaseText, phase === item.id && styles.selectedText]}>{phaseNames[item.id]}</Text></Pressable>)}
           </View>
-          <DraggableFlatList<HomeActionId>
+          <DraggableFlatList<HomeActionId> keyboardShouldPersistTaps="handled"
             key={`${scope}:${visible}:${phase}:${listVersion}`}
             testID="바로가기 순서 목록" style={styles.list} containerStyle={styles.list}
             contentContainerStyle={styles.content} data={current?.[phase] ?? []} keyExtractor={id => id}

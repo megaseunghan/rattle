@@ -100,7 +100,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
           <AppIcon name="chevron-back" size={24} color={Colors.black} />
         </Pressable>
       </View>
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <Text style={styles.title} accessibilityRole="header">{current.name}</Text>
         <Text style={styles.sub}>{current.user_id ? '합류한 계정이 연결돼 있어요.' : '연결된 계정이 없어요.'}</Text>
         {contactOnly && <GrayNotice message="본인 급여 조건·세금·수습은 사장님이 바꿔요. 이름·휴대폰·계좌는 직접 고칠 수 있어요." />}

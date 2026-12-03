@@ -107,7 +107,7 @@ export default function PayslipScreen() {
   return (
     <SafeAreaView style={styles.container}>
       <AppBar title="급여 명세서" onBack={() => router.back()} />
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {isPreviewing && myEmployee && (
           <View style={styles.previewBanner}>
             <AppIcon name="eye-outline" size={16} color={Colors.warningStroke} />

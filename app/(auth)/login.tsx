@@ -64,7 +64,7 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView contentContainerStyle={styles.inner} showsVerticalScrollIndicator={false}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.inner} showsVerticalScrollIndicator={false}>
         {/* 로고 영역 */}
         <View style={styles.logoArea}>
           <Text style={styles.logoR}>R</Text>
