@@ -80,7 +80,7 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE POLICY recipes_select ON public.recipes FOR SELECT USING (public.is_store_member(store_id));
   CREATE POLICY recipes_manage ON public.recipes FOR ALL USING (public.can_manage_recipes(store_id)) WITH CHECK (public.can_manage_recipes(store_id));
   ALTER TABLE public.recipe_ingredients ENABLE ROW LEVEL SECURITY;
-  CREATE POLICY recipe_ingredients_select ON public.recipe_ingredients FOR SELECT USING (recipe_id IN (SELECT r.id FROM public.recipes r WHERE public.is_store_member(r.store_id)));
+  -- recipe_ingredients 읽기 정책은 손으로 적지 않는다: 20261202190000 7절이 만든 정책으로 파트 재료 읽기를 검사한다.
   ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
   CREATE POLICY orders_member_all ON public.orders FOR ALL USING (public.is_store_member(store_id));
   ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;

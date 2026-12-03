@@ -133,7 +133,7 @@ export default function RecipeDetailScreen() {
               <Text style={styles.recipeName}>{recipe.name}</Text>
               <Text style={styles.recipeCategory}>{recipe.category}</Text>
             </View>
-            {/* S07 결정 3: 판매가·원가·마진은 사장·점장 화면에서만 */}
+            {/* 판매가·원가·마진은 파트타이머에게만 숨김(권한 표 2026-12-03) */}
             {canSeeCost && <View style={styles.priceBadge}>
               <NumericText style={styles.priceValue}>{recipe.selling_price.toLocaleString()}원</NumericText>
             </View>}

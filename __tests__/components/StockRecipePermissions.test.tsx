@@ -1,6 +1,6 @@
 import React from 'react';
 import { Alert } from 'react-native';
-import { fireEvent, fireEventAsync, render, renderAsync, screen } from '@testing-library/react-native';
+import { act, fireEvent, fireEventAsync, render, renderAsync, screen } from '@testing-library/react-native';
 import StockDetail from '../../app/stock/[id]';
 import StockNew from '../../app/stock/new';
 import RecipeDetail from '../../app/recipes/[id]';
@@ -280,6 +280,14 @@ it.each([['정규직', false], ['사장·점장', true]] as const)('%s 레시피
   expect(screen.getByText('30원')).toBeTruthy();
   expect(screen.getByText(/단가 3원/)).toBeTruthy();
 });
+it('재고 추가에서 단가 칸을 비우면 0원이 아니라 모름(null)으로 저장한다', async () => {
+  mockManage = true;
+  render(<StockNew />);
+  fireEvent.changeText(screen.getByPlaceholderText('예) 원두, 우유, 설탕'), '가상 품목');
+  fireEvent.changeText(screen.getAllByDisplayValue('0').at(-1)!, '');
+  await fireEventAsync.press(screen.getByText('등록'));
+  expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ last_price: null }));
+});
 it('정규직도 빠른 재료 등록에서 단가를 적어 보낸다', async () => {
   mockManage = true; mockParams = {};
   mockCreate.mockResolvedValue({ ...mockIngredient(), id: 'new', last_price: 700 });
@@ -319,7 +327,7 @@ it('정규직은 레시피 상세와 목록 시트에서 삭제 버튼을 보고
   render(<Recipes />);
   fireEvent.press(screen.getByLabelText('라떼 레시피 보기'));
   fireEvent.press(screen.getByText('레시피 지우기'));
-  await alert.mock.calls.at(-1)![2]!.find(button => button.text === '지우기')!.onPress!();
+  await act(async () => { await alert.mock.calls.at(-1)![2]!.find(button => button.text === '지우기')!.onPress!(); });
   expect(mockRemove).toHaveBeenCalled();
   alert.mockRestore();
 });

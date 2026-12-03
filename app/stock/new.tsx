@@ -74,7 +74,8 @@ function NewIngredientScreenForm({ canSeePrice }: { canSeePrice: boolean }) {
         current_stock: parseFloat(currentStock) || 0,
         min_stock: parseFloat(minStock) || 0,
         // 단가를 볼 수 없는 역할이 추가한 품목은 단가 '모름'으로 둔다.
-        last_price: canSeePrice ? parseFloat(lastPrice) || 0 : null,
+        // 빈칸은 '모름'(null), 0원과 구분한다.
+        last_price: canSeePrice && lastPrice.trim() !== '' ? parseFloat(lastPrice) || 0 : null,
       });
       bypassLeaveGuard();
       router.back();

@@ -2,7 +2,7 @@
 --   사장·점장·정규직(can_manage_recipes)은 권한을 확인하는 함수(get_ingredient_prices, get_recipe_costs)로만 받는다.
 -- 정책: 사용자 결정 2026-12-02 「원가를 서버에서도 못 읽게 막기」 → 2026-12-03 권한 표 확정(docs/intent/점장-권한.md
 --   「매출·매입·재고·레시피」: 재료 단가·레시피 원가 보기 사장·점장·직원 ○, 파트 ✕). 판매가(recipes.selling_price)는 모두 보인다.
---   레시피 재료 줄(recipe_ingredients)은 기존 정책대로 매장 멤버 모두 읽는다(파트도 단가·원가 없이 재료는 봄).
+--   레시피 재료 줄(recipe_ingredients)은 매장 멤버 모두 읽는다(파트도 단가·원가 없이 재료는 봄). 원격에만 있던 읽기 정책을 7절에 명시한다.
 -- 선행: 20261120122000_recipe_cost_unknown.sql(recipe_costs 뷰), 20261202171000_stock_check_recipe_details.sql(recipes 새 칸)
 -- 방식: 칸 단위 SELECT 권한. 표 전체 SELECT를 회수하고 원가가 아닌 칸만 다시 준다.
 --   ※ 이 표들은 이제 select('*')로 읽을 수 없다. 앱은 칸 이름을 적어 읽는다.
@@ -25,7 +25,7 @@ REVOKE SELECT ON public.recipes FROM PUBLIC, anon, authenticated;
 GRANT SELECT (id, store_id, name, category, selling_price, created_at, photo_path, serving_note, steps)
   ON public.recipes TO authenticated;
 
--- 3. 예전 발주 품목: 단가·소계
+-- 3. 예전 발주 품목: 단가·소계. (orders.total_amount 합계는 예전 발주 표라 이번 범위 밖, 품목 하나짜리 발주는 합계로 단가를 역산할 수 있음)
 REVOKE SELECT ON public.order_items FROM PUBLIC, anon, authenticated;
 GRANT SELECT (id, order_id, ingredient_id, quantity, unit) ON public.order_items TO authenticated;
 
@@ -58,5 +58,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
 $$;
 REVOKE ALL ON FUNCTION public.get_recipe_costs(uuid[]) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.get_recipe_costs(uuid[]) TO authenticated;
+
+-- 7. 레시피 재료 줄 읽기: 매장 멤버 모두(파트 포함, 권한 표 2026-12-03 「레시피 재료 보기」).
+--    원격(2026-12-02 읽기 조회)에 같은 이름·조건으로 있으나 저장소 마이그레이션에 없어 새로 만드는 DB와 다를 수 있으므로 명시한다.
+DROP POLICY IF EXISTS recipe_ingredients_select ON public.recipe_ingredients;
+CREATE POLICY recipe_ingredients_select ON public.recipe_ingredients FOR SELECT
+  USING (recipe_id IN (SELECT r.id FROM public.recipes r WHERE public.is_store_member(r.store_id)));
 
 COMMIT;
