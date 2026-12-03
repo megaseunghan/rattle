@@ -62,7 +62,7 @@ export function accountMenuRows({ isPreviewing, canChangePassword }: { isPreview
   return [
     ...(isPreviewing ? [] : [{ id: 'account', label: '내 계정', icon: 'person-outline', path: '/settings/account' }]),
     { id: 'notifications', label: '알림 설정', icon: 'notifications-outline', path: '/notifications/settings' },
-    ...(canChangePassword ? [{ id: 'password', label: '비밀번호 변경', icon: 'lock-closed-outline', path: '/settings/password' }] : []),
+    ...(canChangePassword ? [{ id: 'password', label: '비밀번호 바꾸기', icon: 'lock-closed-outline', path: '/settings/password' }] : []),
   ];
 }
 

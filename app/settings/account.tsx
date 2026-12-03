@@ -1,120 +1,115 @@
-import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
-import { useState, useEffect } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Alert,
-  TextInput, ScrollView, ActivityIndicator,
-} from 'react-native';
+/**
+ * S33 내 정보(확정 2026-12-03): 로그인 계정 카드 + '이름'·'휴대폰 번호' 줄. 줄을 누르면 시트에서 그 항목만 저장한다.
+ * 결과는 창 대신 화면 안 안내로 보인다. 역할 미리보기 중에는 저장하지 않는다.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppIcon } from '../../lib/icons/AppIcon';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/colors';
+import { Fonts } from '../../constants/fonts';
+import { Spacing } from '../../constants/designTokens';
+import { AppBar } from '../../lib/components/ui';
+import { AppIcon } from '../../lib/icons/AppIcon';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
 import { updateUserProfile } from '../../lib/services/profile';
 import { getErrorMessage } from '../../lib/utils/error';
+import { formatPhone } from '../../lib/components/join/joinQuestions';
+import { ProfileField, ProfileFieldSheet } from '../../lib/components/account/ProfileFieldSheet';
+
+const PROVIDER_LABELS: Record<string, string> = { kakao: '카카오', google: 'Google', apple: 'Apple', email: '이메일' };
+const SAVED_LABELS: Record<ProfileField, string> = { name: '이름을 저장했어요', phone: '휴대폰 번호를 저장했어요' };
+
+interface Profile { name: string; phone: string }
 
 export default function AccountScreen() {
   const { user } = useAuth();
   const canWrite = useScopedWriteGuard([]);
-  const meta = (user?.user_metadata ?? {}) as { full_name?: string; phone?: string };
-  const [fullName, setFullName] = useState(meta.full_name ?? '');
-  const [phone, setPhone] = useState(meta.phone ?? '');
+  const readProfile = (): Profile => {
+    const meta = (user?.user_metadata ?? {}) as { full_name?: string; phone?: string | null };
+    return { name: meta.full_name ?? '', phone: meta.phone ?? '' };
+  };
+  const [profile, setProfile] = useState<Profile>(readProfile);
+  const [field, setField] = useState<ProfileField | null>(null);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => { setProfile(readProfile()); setField(null); setSaved(null); }, [user?.id]);
 
-  useEffect(() => {
-    const m = (user?.user_metadata ?? {}) as { full_name?: string; phone?: string };
-    setFullName(m.full_name ?? '');
-    setPhone(m.phone ?? '');
-  }, [user?.id]);
+  const provider = (user?.app_metadata?.provider as string | undefined) ?? 'email';
+  const providerName = PROVIDER_LABELS[provider] ?? provider;
 
-  async function handleSave() {
-    if (!fullName.trim()) {
-      Alert.alert('입력 오류', '실명을 입력해주세요.');
-      return;
-    }
-    setSaving(true);
+  function open(next: ProfileField) { setError(null); setSaved(null); setField(next); }
+
+  async function save(value: string) {
+    if (!field || saving) return;
+    const target = field;
+    const next: Profile = { ...profile, [target]: value };
+    setSaving(true); setError(null);
     try {
-      if (!canWrite()) return;
-      await updateUserProfile({ name: fullName.trim(), phone: phone.trim() || null });
-      Alert.alert('성공', '내 정보가 저장되었습니다.');
+      if (!canWrite()) { setError('역할 미리보기 중에는 저장할 수 없어요.'); return; }
+      await updateUserProfile({ name: next.name.trim(), phone: next.phone.trim() || null });
+      if (!mounted.current) return;
+      setProfile(next); setField(null); setSaved(SAVED_LABELS[target]);
     } catch (e: unknown) {
-      Alert.alert('저장 실패', getErrorMessage(e));
+      if (mounted.current) setError(getErrorMessage(e, '저장하지 못했어요. 적은 내용은 그대로 두었어요.'));
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   }
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="뒤로가기">
-          <AppIcon name="chevron-back" size={24} color={Colors.black} />
-        </TouchableOpacity>
-        <Text style={styles.title}>내 정보</Text>
-        <View style={{ width: 44 }} />
-      </View>
-
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+  return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <AppBar title="내 정보" onBack={() => router.back()} />
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <View style={styles.card} accessible accessibilityLabel={`${providerName}로 로그인했어요, ${user?.email ?? ''}`}>
         <View style={styles.accountRow}>
-          <Text style={styles.accountLabel}>로그인 계정</Text>
-          <Text style={styles.accountValue} numberOfLines={1}>{user?.email}</Text>
+          <View style={styles.accountIcon}><AppIcon name="person-outline" size={20} color={Colors.gray600} accessible={false} /></View>
+          <View style={styles.accountText}>
+            <Text style={styles.accountCaption}>{providerName}로 로그인했어요</Text>
+            <Text style={styles.accountEmail} numberOfLines={1}>{user?.email ?? '이메일 정보 없음'}</Text>
+          </View>
         </View>
+      </View>
+      <View style={styles.card}>
+        <FieldRow label="이름" value={profile.name} placeholder="적어 주세요" onPress={() => open('name')} />
+        <View style={styles.divider} />
+        <FieldRow label="휴대폰 번호" value={profile.phone ? formatPhone(profile.phone) : ''} placeholder="적어 주세요" onPress={() => open('phone')} />
+      </View>
+      {saved && <Text accessibilityLiveRegion="polite" style={styles.saved}>{saved}</Text>}
+      <Text style={styles.foot}>급여·계좌 같은 직원 정보는 매장 관리자가 고쳐요.</Text>
+    </ScrollView>
+    <ProfileFieldSheet field={field} initialValue={field ? profile[field] : ''} saving={saving} error={error}
+      onClose={() => { setField(null); setError(null); }} onSave={value => { void save(value); }} />
+  </SafeAreaView>;
+}
 
-        <Text style={styles.label}>실명</Text>
-        <TextInput
-          style={styles.input}
-          value={fullName}
-          onChangeText={setFullName}
-          placeholder="실명 (급여·직원 관리에 사용)"
-          placeholderTextColor={Colors.gray400}
-        />
-        <Text style={styles.label}>연락처</Text>
-        <TextInput
-          style={styles.input}
-          value={phone}
-          onChangeText={setPhone}
-          placeholder="010-0000-0000"
-          placeholderTextColor={Colors.gray400}
-          keyboardType="phone-pad"
-        />
-        <TouchableOpacity
-          style={[styles.saveBtn, saving && styles.disabled]}
-          onPress={handleSave}
-          disabled={saving || !canWrite()}
-        >
-          {saving
-            ? <ActivityIndicator size="small" color={Colors.white} />
-            : <Text style={styles.saveBtnText}>저장</Text>}
-        </TouchableOpacity>
-      </ScrollView>
-    </SafeAreaView>
-  );
+function FieldRow({ label, value, placeholder, onPress }: { label: string; value: string; placeholder: string; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={`${label}, ${value || '비어 있음'}`} accessibilityHint="눌러서 고쳐요" onPress={onPress}
+    style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+    <Text style={styles.rowLabel}>{label}</Text>
+    <Text style={[styles.rowValue, !value && styles.rowEmpty]} numberOfLines={1}>{value || placeholder}</Text>
+    <AppIcon name="chevron-forward" size={18} color={Colors.gray400} accessible={false} />
+  </Pressable>;
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.homeCanvas },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 20, paddingVertical: 12, backgroundColor: Colors.homeCanvas,
-  },
-  backBtn: { width: 44, height: 44, justifyContent: 'center' },
-  title: { flexShrink: 1, fontSize: 22, fontWeight: '700', color: Colors.black },
-  scroll: { padding: 20 },
-  accountRow: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    backgroundColor: Colors.white, borderRadius: 20, borderWidth: 1, borderColor: Colors.homeBorder,
-    paddingHorizontal: 16, paddingVertical: 14, marginBottom: 24,
-  },
-  accountLabel: { fontSize: 13, color: Colors.gray500, fontWeight: '500' },
-  accountValue: { fontSize: 14, color: Colors.black, fontWeight: '600', flexShrink: 1, marginLeft: 12 },
-  label: { fontSize: 13, fontWeight: '600', color: Colors.gray600, marginBottom: 8, marginTop: 6 },
-  input: {
-    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.gray200,
-    minHeight: 48, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 15, color: Colors.black,
-  },
-  saveBtn: {
-    backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 14,
-    alignItems: 'center', marginTop: 20,
-  },
-  saveBtnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
-  disabled: { opacity: 0.6 },
+  scroll: { paddingHorizontal: Spacing.screenX, paddingBottom: 32, gap: 12 },
+  card: { backgroundColor: Colors.white, borderRadius: 20, paddingHorizontal: 16 },
+  accountRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 16 },
+  accountIcon: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.gray100, alignItems: 'center', justifyContent: 'center' },
+  accountText: { flex: 1, minWidth: 0 },
+  accountCaption: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
+  accountEmail: { fontFamily: Fonts.wantedSemiBold, fontSize: 16, color: Colors.black, marginTop: 2 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 56 },
+  rowLabel: { fontFamily: Fonts.wantedMedium, fontSize: 16, color: Colors.black },
+  rowValue: { flex: 1, textAlign: 'right', fontFamily: Fonts.wantedRegular, fontSize: 16, color: Colors.gray700 },
+  rowEmpty: { color: Colors.gray400 },
+  divider: { height: StyleSheet.hairlineWidth, backgroundColor: Colors.homeBorder },
+  saved: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.positive, paddingHorizontal: 4 },
+  foot: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 19, color: Colors.gray500, paddingHorizontal: 4 },
+  pressed: { opacity: 0.7 },
 });

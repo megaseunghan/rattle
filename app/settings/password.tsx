@@ -1,132 +1,140 @@
-import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
-import { useState } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Alert,
-  TextInput, ScrollView, ActivityIndicator,
-} from 'react-native';
+/**
+ * S36 비밀번호 바꾸기(확정 2026-12-03): '새 비밀번호'·'한 번 더' 라벨, 칸 아래 안내·오류(창 없음), 보기 버튼, 첫 칸 커서.
+ * 소셜 로그인 계정은 비밀번호가 없어 회색 안내만 보인다. 역할 미리보기 중에는 저장하지 않는다.
+ */
+import { useEffect, useRef, useState } from 'react';
+import type { RefObject } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppIcon } from '../../lib/icons/AppIcon';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/colors';
+import { Fonts } from '../../constants/fonts';
+import { Spacing } from '../../constants/designTokens';
+import { AppBar } from '../../lib/components/ui';
+import { AppIcon } from '../../lib/icons/AppIcon';
+import { GrayNotice } from '../../lib/components/notifications/GrayNotice';
 import { useAuth } from '../../lib/contexts/AuthContext';
+import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
 import { updateUserPassword } from '../../lib/services/profile';
 import { getErrorMessage } from '../../lib/utils/error';
 
 const MIN_PASSWORD_LENGTH = 6;
+const PROVIDER_NAMES: Record<string, string> = { kakao: '카카오', google: 'Google', apple: 'Apple' };
 
 export default function PasswordScreen() {
   const { user } = useAuth();
-  const canWrite = useScopedWriteGuard([]);
   const provider = (user?.app_metadata?.provider as string | undefined) ?? 'email';
-  const isEmailUser = provider === 'email';
+  return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <AppBar title="비밀번호 바꾸기" onBack={() => router.back()} />
+    {provider === 'email' ? <PasswordForm /> : <View style={styles.socialWrap}>
+      <GrayNotice text={`${PROVIDER_NAMES[provider] ?? '소셜'}로 로그인한 계정은 비밀번호가 없어요. ${PROVIDER_NAMES[provider] ?? '해당'} 계정에서 관리해요.`} />
+    </View>}
+  </SafeAreaView>;
+}
 
+function PasswordForm() {
+  const canWrite = useScopedWriteGuard([]);
+  const confirmInput = useRef<TextInput>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
   const [newPw, setNewPw] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
+  const [shown, setShown] = useState({ next: false, confirm: false });
+  const [touched, setTouched] = useState({ next: false, confirm: false });
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
 
-  async function handleChange() {
-    if (newPw.length < MIN_PASSWORD_LENGTH) {
-      Alert.alert('입력 오류', `비밀번호는 ${MIN_PASSWORD_LENGTH}자 이상이어야 합니다.`);
-      return;
-    }
-    if (newPw !== confirmPw) {
-      Alert.alert('입력 오류', '새 비밀번호가 일치하지 않습니다.');
-      return;
-    }
-    setSaving(true);
+  const longEnough = newPw.length >= MIN_PASSWORD_LENGTH;
+  const tooShort = touched.next && newPw.length > 0 && !longEnough;
+  const mismatch = touched.confirm && confirmPw.length > 0 && confirmPw !== newPw;
+  const canSubmit = longEnough && confirmPw.length > 0 && !saving;
+
+  async function submit() {
+    if (!canSubmit) return;
+    if (confirmPw !== newPw) { setTouched({ next: true, confirm: true }); return; }
+    setSaving(true); setError(null); setDone(false);
     try {
-      if (!canWrite()) return;
+      if (!canWrite()) { setError('역할 미리보기 중에는 비밀번호를 바꿀 수 없어요.'); return; }
       await updateUserPassword(newPw);
-      setNewPw('');
-      setConfirmPw('');
-      Alert.alert('성공', '비밀번호가 변경되었습니다.');
-      router.back();
+      if (!mounted.current) return;
+      setNewPw(''); setConfirmPw(''); setTouched({ next: false, confirm: false }); setDone(true);
     } catch (e: unknown) {
-      Alert.alert('변경 실패', getErrorMessage(e));
+      if (mounted.current) setError(getErrorMessage(e, '비밀번호를 바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요.'));
     } finally {
-      setSaving(false);
+      if (mounted.current) setSaving(false);
     }
   }
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} accessibilityRole="button" accessibilityLabel="뒤로가기">
-          <AppIcon name="chevron-back" size={24} color={Colors.black} />
-        </TouchableOpacity>
-        <Text style={styles.title}>비밀번호 변경</Text>
-        <View style={{ width: 44 }} />
-      </View>
+  return <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <PasswordField label="새 비밀번호" placeholder="새 비밀번호" value={newPw} autoFocus visible={shown.next} invalid={tooShort}
+        onToggle={() => setShown(s => ({ ...s, next: !s.next }))} onBlur={() => setTouched(t => ({ ...t, next: true }))}
+        onChangeText={text => { setNewPw(text); setDone(false); setError(null); }} onSubmitEditing={() => confirmInput.current?.focus()} returnKeyType="next" />
+      {tooShort ? <Text style={[styles.hint, styles.err]}>6자 이상으로 적어 주세요</Text>
+        : <View style={styles.hintRow}>
+          {longEnough && <AppIcon name="checkmark" size={14} color={Colors.positive} accessible={false} />}
+          <Text style={[styles.hintInline, longEnough && styles.ok]}>6자 이상</Text>
+        </View>}
+      <PasswordField inputRef={confirmInput} label="한 번 더" placeholder="같은 비밀번호" value={confirmPw} visible={shown.confirm} invalid={mismatch}
+        onToggle={() => setShown(s => ({ ...s, confirm: !s.confirm }))} onBlur={() => setTouched(t => ({ ...t, confirm: true }))}
+        onChangeText={text => { setConfirmPw(text); setDone(false); setError(null); }} onSubmitEditing={() => { void submit(); }} returnKeyType="done" />
+      {mismatch && <Text style={[styles.hint, styles.err]}>위에 적은 비밀번호와 달라요</Text>}
+      {error && <View style={styles.notice}><GrayNotice text={error} /></View>}
+      {done && <Text accessibilityLiveRegion="polite" style={styles.done}>비밀번호를 바꿨어요</Text>}
+    </ScrollView>
+    <View style={styles.bottom}>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: !canSubmit, busy: saving }} disabled={!canSubmit} onPress={() => { void submit(); }}
+        style={({ pressed }) => [styles.button, !canSubmit && styles.off, pressed && styles.pressed]}>
+        {saving ? <ActivityIndicator color={Colors.white} /> : <Text style={styles.buttonText}>비밀번호 바꾸기</Text>}
+      </Pressable>
+    </View>
+  </KeyboardAvoidingView>;
+}
 
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
-        {isEmailUser ? (
-          <>
-            <Text style={styles.label}>새 비밀번호</Text>
-            <TextInput
-              style={styles.input}
-              value={newPw}
-              onChangeText={setNewPw}
-              placeholder={`${MIN_PASSWORD_LENGTH}자 이상`}
-              placeholderTextColor={Colors.gray400}
-              secureTextEntry
-              autoCapitalize="none"
-            />
-            <Text style={styles.label}>새 비밀번호 확인</Text>
-            <TextInput
-              style={styles.input}
-              value={confirmPw}
-              onChangeText={setConfirmPw}
-              placeholder="새 비밀번호 재입력"
-              placeholderTextColor={Colors.gray400}
-              secureTextEntry
-              autoCapitalize="none"
-            />
-            <TouchableOpacity
-              style={[styles.saveBtn, saving && styles.disabled]}
-              onPress={handleChange}
-              disabled={saving || !canWrite()}
-            >
-              {saving
-                ? <ActivityIndicator size="small" color={Colors.white} />
-                : <Text style={styles.saveBtnText}>비밀번호 변경</Text>}
-            </TouchableOpacity>
-          </>
-        ) : (
-          <View style={styles.socialNotice}>
-            <AppIcon name="information-circle-outline" size={18} color={Colors.gray400} />
-            <Text style={styles.socialNoticeText}>
-              소셜 로그인 계정은 비밀번호가 없어 변경할 수 없어요.
-            </Text>
-          </View>
-        )}
-      </ScrollView>
-    </SafeAreaView>
-  );
+interface PasswordFieldProps {
+  label: string; placeholder: string; value: string; visible: boolean; invalid: boolean; autoFocus?: boolean;
+  inputRef?: RefObject<TextInput | null>; returnKeyType: 'next' | 'done';
+  onToggle: () => void; onBlur: () => void; onChangeText: (text: string) => void; onSubmitEditing: () => void;
+}
+
+function PasswordField({ label, placeholder, value, visible, invalid, autoFocus, inputRef, returnKeyType, onToggle, onBlur, onChangeText, onSubmitEditing }: PasswordFieldProps) {
+  const [focused, setFocused] = useState(false);
+  return <>
+    <Text style={styles.label}>{label}</Text>
+    <View style={[styles.field, focused && styles.fieldFocus, invalid && styles.fieldErr]}>
+      <TextInput ref={inputRef} accessibilityLabel={label} value={value} placeholder={placeholder} placeholderTextColor={Colors.gray300}
+        secureTextEntry={!visible} autoCapitalize="none" autoCorrect={false} textContentType="newPassword" autoComplete="new-password" autoFocus={autoFocus}
+        onFocus={() => setFocused(true)} onBlur={() => { setFocused(false); onBlur(); }} onChangeText={onChangeText}
+        returnKeyType={returnKeyType} submitBehavior={returnKeyType === 'next' ? 'submit' : 'blurAndSubmit'} onSubmitEditing={onSubmitEditing} style={styles.input} />
+      <Pressable accessibilityRole="button" accessibilityLabel={visible ? `${label} 가리기` : `${label} 보기`} onPress={onToggle} style={styles.eye} hitSlop={4}>
+        <AppIcon name={visible ? 'eye-off-outline' : 'eye-outline'} size={20} color={Colors.gray500} accessible={false} />
+      </Pressable>
+    </View>
+  </>;
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: Colors.homeCanvas },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 20, paddingVertical: 12, backgroundColor: Colors.homeCanvas,
-  },
-  backBtn: { width: 44, height: 44, justifyContent: 'center' },
-  title: { flexShrink: 1, fontSize: 22, fontWeight: '700', color: Colors.black },
-  scroll: { padding: 20 },
-  label: { fontSize: 13, fontWeight: '600', color: Colors.gray600, marginBottom: 8, marginTop: 6 },
-  input: {
-    backgroundColor: Colors.white, borderWidth: 1, borderColor: Colors.gray200,
-    minHeight: 48, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 12, fontSize: 15, color: Colors.black,
-  },
-  saveBtn: {
-    backgroundColor: Colors.primary, borderRadius: 12, paddingVertical: 14,
-    alignItems: 'center', marginTop: 20,
-  },
-  saveBtnText: { color: Colors.white, fontSize: 15, fontWeight: '700' },
-  disabled: { opacity: 0.6 },
-  socialNotice: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: Colors.white, borderRadius: 20, borderWidth: 1, borderColor: Colors.homeBorder, padding: 16,
-  },
-  socialNoticeText: { flex: 1, fontSize: 13, color: Colors.gray600, lineHeight: 19 },
+  container: { flex: 1, backgroundColor: Colors.white },
+  flex: { flex: 1 },
+  socialWrap: { paddingHorizontal: Spacing.screenX, paddingTop: 8 },
+  scroll: { paddingHorizontal: 24, paddingBottom: 24 },
+  label: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.gray600, marginTop: 20 },
+  field: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: Colors.gray300 },
+  fieldFocus: { borderBottomWidth: 2, borderBottomColor: Colors.action },
+  fieldErr: { borderBottomWidth: 2, borderBottomColor: Colors.negative },
+  input: { flex: 1, minHeight: 48, paddingVertical: 8, fontFamily: Fonts.wantedMedium, fontSize: 18, color: Colors.black },
+  eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 8 },
+  hint: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500, marginTop: 8 },
+  hintInline: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
+  ok: { color: Colors.positive },
+  err: { color: Colors.negative },
+  notice: { marginTop: 16 },
+  done: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.positive, marginTop: 16 },
+  bottom: { paddingHorizontal: Spacing.screenX, paddingTop: 8, paddingBottom: 16 },
+  button: { minHeight: 52, borderRadius: 14, backgroundColor: Colors.action, alignItems: 'center', justifyContent: 'center' },
+  buttonText: { fontFamily: Fonts.wantedSemiBold, fontSize: 16, color: Colors.white },
+  off: { opacity: 0.45 },
+  pressed: { opacity: 0.8 },
 });

@@ -75,7 +75,7 @@ it('맨 아래 작은 글자로 약관·개인정보처리방침·회원 탈퇴�
   mockCanWrite = false;
   view.rerender(<MoreTab active />);
   expect(screen.queryByText('회원 탈퇴')).toBeNull();
-  expect(screen.queryByText('비밀번호 변경')).toBeNull();
+  expect(screen.queryByText('비밀번호 바꾸기')).toBeNull();
 });
 
 it('로그아웃은 아래 시트에서 확인한 뒤에만 실행한다', async () => {
