@@ -259,10 +259,15 @@ export async function updatePayrollDeductions(
     .maybeSingle();
 
   if (error) throw new Error(error.message);
-  if (!data) throw new UserFacingError('다른 곳에서 급여가 변경됐어요. 새로고침 후 공제액을 다시 확인해주세요.');
+  if (!data) throw new PayrollRevisionConflictError('다른 곳에서 급여가 변경됐어요. 새로고침 후 공제액을 다시 확인해주세요.');
   await invalidateCachedStore();
   return data as Payroll;
 }
+
+/** 공제 저장 시 revision이 달라 다른 곳의 변경과 부딪힌 경우. 화면은 목록을 다시 불러와 복구한다. */
+export class PayrollRevisionConflictError extends UserFacingError {}
+/** 정산은 모두 저장됐고 캐시 갱신만 실패한 경우(정산 실패가 아니다). */
+export class SettledRefreshError extends UserFacingError {}
 
 /** 화면 42: 급여 정산 리포트 — 선택한 급여 건들을 정산 완료 처리 */
 export async function settlePayrolls(ids: string[]): Promise<void> {
@@ -279,7 +284,7 @@ export async function settlePayrolls(ids: string[]): Promise<void> {
   try {
     await invalidateCachedStore();
   } catch {
-    if (complete) throw new UserFacingError('정산은 저장됐어요. 화면 갱신에 실패했으니 다시 불러와 확인해주세요.');
+    if (complete) throw new SettledRefreshError('정산은 저장됐어요. 화면 갱신에 실패했으니 다시 불러와 확인해주세요.');
   }
   if (!complete) throw new UserFacingError('일부 급여가 처리되지 않았어요. 처리된 정산은 유지돼요. 목록을 다시 불러와 남은 항목을 확인해주세요.');
 }

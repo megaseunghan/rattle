@@ -56,7 +56,7 @@
 
 **화면 수정 검증:** 기준은 시뮬레이터에서 실행하는 빌드된 Rattle 앱이다. 수정 전 화면을 확인하고, 앱 코드에 반영한 뒤 재빌드·설치하여 같은 기기·배율에서 전후를 교차 확인한다. 스크롤·키보드·안전영역·터치·뒤로가기·입력 보존을 직접 점검한다. HTML/Simulator Safari 시안은 보조 자료이며 이 절차를 대체하지 않는다. 설치본 버전·대상 화면·확인 못 한 항목과 실제 iPhone/TestFlight 검증 여부를 따로 보고한다. 네이티브 화면을 직접 확인하지 않았다면 검증 완료로 보고하지 않는다.
 
-**앱 반영 후 기본 마무리 (사용자 확정 2026-11-14):** 앱 구현 요청에는 시뮬레이터 최신본 설치·확인과 기존 iOS `preview` 채널 EAS Update 발행을 포함하며 같은 범위의 배포 승인을 다시 묻지 않는다. 기존 TestFlight용 `production` 환경·runtime 호환성을 확인하고 시뮬레이터 확인·EAS 발행·실기기 수신을 구분해 보고한다. Android·production 채널·원격 DB 변경은 이 기본 범위에 포함하지 않는다.
+**앱 반영 후 기본 마무리 (사용자 확정 2026-11-14, 2026-12-02 묶음 단위로 변경):** 화면·기능 브랜치는 타입 검사·테스트·교차검증 1회까지 하고 PR을 연다. 시뮬레이터 확인은 merge 전 해당 화면 캡처로 하되 여러 브랜치를 한 확인 세션이 몰아서 해도 된다. 기존 iOS `preview` 채널 EAS Update 발행은 화면마다 하지 않고 main 묶음 단위로 하며, 같은 범위의 배포 승인을 다시 묻지 않는다. 기존 TestFlight용 `production` 환경·runtime 호환성을 확인하고 시뮬레이터 확인·EAS 발행·실기기 수신을 구분해 보고한다. Android·production 채널·원격 DB 변경은 이 기본 범위에 포함하지 않는다.
 
 ### Common Patterns
 
@@ -148,3 +148,4 @@
 
 - 이 파일은 200줄 이내로 유지한다. 폴더별 `AGENTS.md`를 다시 만들지 않는다. 코드·`package.json`·파일 구조로 알 수 있는 내용(파일 목록, 의존성, 명령 목록)은 적지 않고, 새 배포·검증 이력과 긴 참고표는 관련 문서에 기록한다.
 - **GitHub Flow** — 레포: https://github.com/megaseunghan/rattle · 기본 브랜치 `main` · main 보호: force push 금지, PR 필수, Linear history(squash/rebase만) · 브랜치: `feature/설명`, `fix/설명`, `refactor/설명` · 커밋: `feat:` `fix:` `refactor:` `chore:` `docs:`
+- **개발 루틴 (사용자 확정 2026-12-02, 상세 `docs/intent/개발-루틴과-브랜치-전략.md`)** — 화면·기능마다 짧은 `feature/*` 브랜치 하나. 끝나면 main에 rebase 후 PR만 열고 merge하지 않는다. 매일 10시 아침 결재에서 끝난 PR을 일괄 merge(SQL 개발 DB 적용 승인 함께). 출시 관문은 git이 아니라 EAS `production` 발행: 주 1회 금요일 오전, 발행 커밋에 `prod-YYYY-MM-DD` 태그. 급한 수정은 출시 태그에서 `fix/*`를 따 그것만 발행한 뒤 main에도 합친다. production 발행은 오전에만(퇴근 직전·일요일 금지). 여러 화면이 쓸 공용 부품은 `refactor/*` PR로 먼저 넣는다.

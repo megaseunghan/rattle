@@ -21,7 +21,7 @@ export function useHomeFinancialCard(enabled: boolean) {
     if (!allowed || !canManageStore) return;
     return scheduleIdleTask(() => setReadyScope(timelineScope));
   }, [!!allowed, canManageStore, timelineScope]);
-  const timeline = useQuery({ queryKey: queryKeys.store(scope, store?.id ?? '', 'financial', 'home-daily', period.date, store?.closing_time, canManageStore),
+  const timeline = useQuery({ queryKey: queryKeys.store(scope, store?.id ?? '', 'financial', 'home-daily', period.date, store?.closing_time, canManageStore, 'live'),
     queryFn: () => getHomeFinancialTimeline(store!.id, store!.closing_time ?? '23:00', asOf), enabled: !!allowed && canManageStore && summary.isSuccess && readyScope === timelineScope, staleTime: STALE_TIME.financialCurrent }, queryClient);
   const denied = isAccessDenied(summary.error) || (canManageStore && isAccessDenied(timeline.error));
   const data = useMemo<HomeFinancialCardData | null>(() => allowed && !denied && summary.data ? {

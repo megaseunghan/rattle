@@ -1,5 +1,7 @@
 jest.mock('../../lib/services/attendanceCredentials', () => ({ clearAttendanceDeviceCredentials: jest.fn().mockResolvedValue(true) }));
+jest.mock('../../lib/services/purchaseTempDrafts', () => ({ clearPurchaseTempDraftsForUser: jest.fn().mockResolvedValue(undefined) }));
 import { clearAttendanceDeviceCredentials } from '../../lib/services/attendanceCredentials';
+import { clearPurchaseTempDraftsForUser } from '../../lib/services/purchaseTempDrafts';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../lib/query/client';
 import { ReactNode } from 'react';
@@ -308,6 +310,22 @@ it('로그아웃은 기기 비밀값 정리 실패에도 진행한다', async ()
   expect(clearAttendanceDeviceCredentials).toHaveBeenCalledWith('user');
   expect(supabase.auth.signOut).toHaveBeenCalled();
   expect(result.current.user).toBeNull();
+});
+it('로그아웃은 그 사용자의 매입 임시 저장을 지우고, 지우기에 실패해도 진행한다', async () => {
+  const { result } = await login();
+  (clearPurchaseTempDraftsForUser as jest.Mock).mockRejectedValueOnce(new Error('disk'));
+  await act(async () => { await result.current.signOut(); });
+  expect(clearPurchaseTempDraftsForUser).toHaveBeenCalledWith('user');
+  expect(supabase.auth.signOut).toHaveBeenCalled();
+  expect(result.current.user).toBeNull();
+});
+it('계정이 바뀌면 이전 사용자의 매입 임시 저장만 지운다', async () => {
+  await login();
+  act(() => notify('TOKEN_REFRESHED', { user: { id: 'user' } }));
+  expect(clearPurchaseTempDraftsForUser).not.toHaveBeenCalled();
+  act(() => notify('SIGNED_IN', { user: { id: 'next-user' } }));
+  expect(clearPurchaseTempDraftsForUser).toHaveBeenCalledWith('user');
+  expect(clearPurchaseTempDraftsForUser).not.toHaveBeenCalledWith('next-user');
 });
 it('계정 교체와 SIGNED_OUT은 이전 사용자만 정리하고 토큰 갱신은 유지한다', async () => {
   await login();
