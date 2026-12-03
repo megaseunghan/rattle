@@ -1,31 +1,41 @@
+/* design-system: DESIGN.md — S39 매장 정보 v2(2026-12-03 확정): 줄 + 아래 시트, 그 줄만 바로 저장. S38 일 정산 시간은 '마감 시간' 시트로 합침. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  View, Text, StyleSheet, TouchableOpacity, Alert,
-  ScrollView, TextInput, Image, Modal, KeyboardAvoidingView, Platform, Pressable, Keyboard,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { AppIcon } from '../../lib/icons/AppIcon';
-import { router, useFocusEffect } from 'expo-router';
+import { Alert, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Colors } from '../../constants/colors';
-import { Fonts } from '../../constants/fonts';
-import { Illustration } from '../../lib/icons/Illustration';
 import { Spacing } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { getErrorMessage } from '../../lib/utils/error';
-import { deleteOwnedStore, updateStoreInfo } from '../../lib/services/stores';
+import { deleteOwnedStore, updateStoreClosingTime, updateStoreInfo } from '../../lib/services/stores';
 import { sharePayrollCsv } from '../../lib/services/payrollExport';
 import { formatRestoreDeadline } from '../../lib/utils/storeDeletion';
-import { GlassBackdrop } from '../../lib/components/GlassBackdrop';
-import { AppBar, Button, Field } from '../../lib/components/ui';
+import { countStoreFill, STORE_FILL_GROUPS } from '../../lib/utils/storeFill';
+import { useRoleSettings } from '../../lib/hooks/useRoleSettings';
+import { useEmployees } from '../../lib/hooks/useEmployees';
+import { useStoreFill, useStoreFillRole } from '../../lib/components/store-fill/useStoreFill';
+import { READ_ONLY_TIP } from '../../lib/components/store-fill/storeFillCopy';
+import { InlineToast } from '../../lib/components/purchase/PurchaseUi';
+import { AppBar } from '../../lib/components/ui';
+import { CardTip, InfoNote, SettingRow, SettingsCard, TextAction } from '../../lib/components/store-settings/SettingParts';
+import { ClosingTimeSheet, TextValueSheet } from '../../lib/components/store-settings/StoreInfoSheets';
+import { StoreDeleteDialog } from '../../lib/components/store-settings/StoreDeleteDialog';
+import { closingHourLabel, closingRowLabel, closingTimeValue, parseClosingHour } from '../../lib/components/store-settings/closingTime';
+import { visibilitySummary } from '../../lib/components/store-settings/visibilityCopy';
+import { useFlashToast } from '../../lib/components/store-settings/useFlashToast';
+
+type InfoSheet = 'name' | 'address' | 'close';
+const SAVE_FAILED = '저장하지 못했어요. 다시 시도해 주세요.';
 
 export default function StoreInfoScreen() {
   const { store, user, access, canManageStore, refreshStore } = useAuth();
-  const [name, setName] = useState(store?.name ?? '');
-  const [address, setAddress] = useState(store?.address ?? '');
+  const insets = useSafeAreaInsets();
+  const params = useLocalSearchParams<{ sheet?: string }>();
+  const toast = useFlashToast();
+  const [sheet, setSheet] = useState<InfoSheet | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const savingLock = useRef(false);
-  const reconcile = useRef(false);
-  const [reconcileVersion, setReconcileVersion] = useState(0);
   const scope = useMemo(() => ({}), [store?.id, user?.id]);
   const currentScope = useRef<object | null>(scope);
   currentScope.current = scope;
@@ -33,18 +43,10 @@ export default function StoreInfoScreen() {
   const [savedNeedsRefresh, setSavedNeedsRefresh] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
-  async function exportRecords() {
-    if (!store || exporting) return;
-    setExporting(true);
-    try { await sharePayrollCsv(store.id, store.name); }
-    catch (e) { Alert.alert('내려받지 못했어요', getErrorMessage(e)); }
-    finally { setExporting(false); }
-  }
   const deletionLock = useRef(false);
   const screenActive = useRef(true);
   const currentUserId = useRef(user?.id);
   currentUserId.current = user?.id;
-  useFocusEffect(useCallback(() => { screenActive.current = true; return () => { screenActive.current = false; }; }, []));
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; name: string; userId: string; scope: object } | null>(null);
   const [deletePhrase, setDeletePhrase] = useState('');
   const isAdmin = canManageStore;
@@ -52,53 +54,81 @@ export default function StoreInfoScreen() {
   const validDeleteTarget = !!deleteTarget && isOwner && deleteTarget.scope === scope
     && deleteTarget.id === store?.id && deleteTarget.name === store?.name;
   const expectedPhrase = deleteTarget ? `${deleteTarget.name} 삭제하기` : '';
+
+  // 사장님만 정하는 것(점장·열람 설정)은 사장 화면에서만 받는다. 급여·세금 기준 진행은 사장·점장 모두.
+  const roles = useRoleSettings();
+  const employees = useEmployees(false, isOwner);
+  const fillRole = useStoreFillRole(store?.id ?? null);
+  const fill = useStoreFill(store?.id ?? null, fillRole.isManager);
+  const refetchRoles = roles.refetch;
+  const focusedOnce = useRef(false);
+  useFocusEffect(useCallback(() => {
+    screenActive.current = true;
+    // 점장 지정·열람 설정에서 돌아오면 요약을 다시 받는다(처음 들어올 때는 훅이 이미 받는다).
+    if (focusedOnce.current) void refetchRoles();
+    focusedOnce.current = true;
+    return () => { screenActive.current = false; };
+  }, [refetchRoles]));
+
   useEffect(() => { setDeleteTarget(null); setDeletePhrase(''); }, [scope, store?.name, store?.owner_id, canManageStore]);
-  function closeDelete() { if (!deletionLock.current) { setDeleteTarget(null); setDeletePhrase(''); } }
-
-
+  useEffect(() => { setSavedNeedsRefresh(false); setSheet(null); setSheetError(null); }, [scope]);
+  // 예전 '일 정산 시간' 주소(/settings/sales)로 들어오면 마감 시간 시트를 바로 연다.
+  const openedFromParam = useRef(false);
   useEffect(() => {
-    if (!store) return;
-    setName(store.name ?? '');
-    setAddress(store.address ?? '');
-  }, [scope]);
+    if (openedFromParam.current || params.sheet !== 'close' || !isAdmin || !store) return;
+    openedFromParam.current = true;
+    setSheet('close');
+  }, [params.sheet, isAdmin, store]);
 
-  useEffect(() => {
-    if (!reconcile.current || saving || savedNeedsRefresh || !store) return;
-    setName(store.name ?? ''); setAddress(store.address ?? '');
-    reconcile.current = false;
-  }, [store, saving, savedNeedsRefresh, reconcileVersion]);
+  const rowsLocked = saving || deleting || savedNeedsRefresh;
+  function openSheet(kind: InfoSheet) {
+    if (rowsLocked || !isAdmin) return;
+    setSheetError(null); setSheet(kind);
+  }
+  function closeSheet() { if (!savingLock.current) { setSheet(null); setSheetError(null); } }
 
-  useEffect(() => { setSavedNeedsRefresh(false); reconcile.current = false; }, [scope]);
-
-  async function handleSave() {
+  async function runSave(write: (storeId: string) => Promise<void>) {
     if (!store || savingLock.current || savedNeedsRefresh || deletionLock.current || !isAdmin) return;
-    if (!name.trim()) { Alert.alert('입력 오류', '매장 이름을 입력해주세요.'); return; }
-
+    const requestScope = scope;
     savingLock.current = true;
-    setSaving(true);
+    setSaving(true); setSheetError(null);
     try {
-      await updateStoreInfo(store.id, { name: name.trim(), address: address.trim() || null });
-      if (currentScope.current !== scope) return;
+      await write(store.id);
+      if (currentScope.current !== requestScope) return;
+      setSheet(null);
       setSavedNeedsRefresh(true);
       try {
-        reconcile.current = true;
         await refreshStore();
-        if (currentScope.current !== scope) return;
+        if (currentScope.current !== requestScope) return;
         setSavedNeedsRefresh(false);
-        setReconcileVersion(n => n + 1);
+        toast.show('저장했어요');
       } catch {
-        if (currentScope.current !== scope) return;
-        Alert.alert('저장 완료 · 새로고침 필요', '내용은 저장됐어요. 화면을 다시 불러와 확인해주세요.');
-        return;
+        // 저장은 끝났다. 맨 위 안내에서 다시 불러오기만 하게 하고 다시 저장은 막는다.
       }
-      Alert.alert('저장 완료', '매장 정보가 저장되었습니다.');
     } catch (e: unknown) {
-      if (currentScope.current !== scope) return;
-      Alert.alert('저장 실패', getErrorMessage(e));
+      if (currentScope.current === requestScope) setSheetError(getErrorMessage(e, SAVE_FAILED));
     } finally {
       savingLock.current = false;
       setSaving(false);
     }
+  }
+
+  async function retryRefresh() {
+    if (savingLock.current) return;
+    const requestScope = scope;
+    savingLock.current = true;
+    setSaving(true);
+    try { await refreshStore(); if (currentScope.current === requestScope) setSavedNeedsRefresh(false); }
+    catch { if (currentScope.current === requestScope) toast.show('아직 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요'); }
+    finally { savingLock.current = false; setSaving(false); }
+  }
+
+  async function exportRecords() {
+    if (!store || exporting) return;
+    setExporting(true);
+    try { await sharePayrollCsv(store.id, store.name); }
+    catch (e) { Alert.alert('내려받지 못했어요', getErrorMessage(e)); }
+    finally { setExporting(false); }
   }
 
   function handleDeleteStore() {
@@ -107,6 +137,7 @@ export default function StoreInfoScreen() {
     setDeletePhrase('');
     setDeleteTarget({ id: store.id, name: store.name, userId: user!.id, scope });
   }
+  function closeDelete() { if (!deletionLock.current) { setDeleteTarget(null); setDeletePhrase(''); } }
 
   async function confirmDeleteStore() {
     if (!validDeleteTarget || !deleteTarget || deletePhrase !== expectedPhrase || deletionLock.current || savingLock.current) return;
@@ -121,106 +152,80 @@ export default function StoreInfoScreen() {
       setDeletePhrase('');
       try { await refreshStore(); } catch { /* The list screen can retry refresh after a successful delete. */ }
       if (result.mode === 'scheduled') {
-        Alert.alert('매장을 삭제했어요', `${formatRestoreDeadline(result.purgeAfter)}까지 매장 선택 화면에서 복구할 수 있어요.`);
+        Alert.alert('매장을 삭제했어요', `${formatRestoreDeadline(result.purgeAfter)}까지 매장 선택 화면에서 되살릴 수 있어요.`);
       }
       if (screenActive.current && currentUserId.current === target.userId) router.replace('/(auth)/select-store');
     } catch (e: unknown) {
-      if (currentScope.current === target.scope) Alert.alert('삭제 실패', getErrorMessage(e));
+      if (currentScope.current === target.scope) Alert.alert('삭제하지 못했어요', getErrorMessage(e));
     } finally {
       deletionLock.current = false;
       setDeleting(false);
     }
   }
 
-  async function retryRefresh() {
-    if (savingLock.current) return;
-    savingLock.current = true;
-    setSaving(true);
-    try { reconcile.current = true; await refreshStore(); if (currentScope.current === scope) { setSavedNeedsRefresh(false); setReconcileVersion(n => n + 1); } }
-    catch { if (currentScope.current !== scope) return; Alert.alert('새로고침 실패', '저장된 내용은 유지돼요. 잠시 후 다시 불러와 주세요.'); }
-    finally { savingLock.current = false; setSaving(false); }
-  }
+  const closingHour = parseClosingHour(store?.closing_time);
+  const closingLabel = closingRowLabel(store?.is_open_24h);
+  const fillValues = fill.query.data ?? null;
+  const fillValue = fill.query.isError ? null : fillValues ? `${STORE_FILL_GROUPS.length}개 중 ${countStoreFill(fillValues)}개` : '확인 중';
+  const managerEmployee = employees.employees.find(employee => employee.id === roles.access?.manager_employee_id);
+  const managerValue = roles.loading ? '확인 중' : roles.error || !roles.access ? null
+    : roles.access.manager_member_id ? managerEmployee?.name ?? '정했어요' : null;
+  const visibility = roles.visibility ? visibilitySummary(roles.visibility) : null;
+  const rolesFailed = !!roles.error && !roles.loading;
 
   return (
-    <SafeAreaView style={styles.container}>
-      <GlassBackdrop />
+    <SafeAreaView style={s.container} edges={['top']}>
       <AppBar transparent title="매장 정보" onBack={() => router.back()} />
-      {!isAdmin ? <Text style={styles.help}>매장 정보는 관리자만 수정할 수 있어요.</Text> :
-      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-        <Text style={styles.sectionTitle}>기본 정보</Text>
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>매장명</Text>
-          <TextInput accessibilityLabel="매장명" style={styles.input} editable={!saving && !savedNeedsRefresh && !deleting} value={name} onChangeText={setName} placeholder="매장 이름" placeholderTextColor={Colors.gray400} />
-        </View>
-        <View style={styles.field}>
-          <Text style={styles.fieldLabel}>매장 주소</Text>
-          <TextInput accessibilityLabel="매장 주소" style={styles.input} editable={!saving && !savedNeedsRefresh && !deleting} value={address} onChangeText={setAddress} placeholder="도로명 주소 입력" placeholderTextColor={Colors.gray400} />
-        </View>
-        <Text style={[styles.sectionTitle, styles.operationsTitle]}>운영 설정</Text>
-        <TouchableOpacity style={styles.settingRow} accessibilityRole="button" disabled={saving || deleting} onPress={() => router.push('/settings/sales')} activeOpacity={0.7}>
-          <Illustration name="schedule" size={28} />
-          <Text style={styles.rowLabel}>일 정산 시간</Text>
-          <Text style={styles.rowValue}>매일 {store?.closing_time?.slice(0, 5) ?? '23:00'}</Text>
-          <AppIcon name="chevron-forward" size={16} color={Colors.gray400} />
-        </TouchableOpacity>
-        {isOwner && <TouchableOpacity style={styles.settingRow} accessibilityRole="button" disabled={saving || deleting} onPress={() => router.push('/settings/store-visibility')} activeOpacity={0.7}>
-          <Illustration name="profit-loss" size={28} /><Text style={styles.rowLabel}>열람 설정</Text><Text style={styles.rowValue}>공유 대상 설정</Text><AppIcon name="chevron-forward" size={16} color={Colors.gray400} />
-        </TouchableOpacity>}
-        {isOwner && <TouchableOpacity style={styles.settingRow} accessibilityRole="button" accessibilityLabel="급여·근무 기록 내려받기" disabled={exporting} onPress={() => void exportRecords()} activeOpacity={0.7}>
-          <Illustration name="profit-loss" size={28} /><Text style={styles.rowLabel}>급여·근무 기록 내려받기</Text><Text style={styles.rowValue}>{exporting ? '만드는 중…' : 'CSV · 세무사 전달용'}</Text><AppIcon name="chevron-forward" size={16} color={Colors.gray400} />
-        </TouchableOpacity>}
-        {isOwner && <TouchableOpacity style={styles.settingRow} accessibilityRole="button" accessibilityLabel="매장 삭제" disabled={saving || deleting || savedNeedsRefresh} accessibilityState={{ disabled: saving || deleting || savedNeedsRefresh }} onPress={handleDeleteStore} activeOpacity={0.7}>
-          <Image source={require('../../assets/icons/runtime/business/store-delete.png')} style={styles.deleteIcon} resizeMode="contain" accessible={false} />
-          <Text style={[styles.rowLabel, styles.danger]}>매장 삭제</Text><AppIcon name="chevron-forward" size={16} color={Colors.gray400} />
-        </TouchableOpacity>}
-        {savedNeedsRefresh && <View style={styles.recovery}><Button label="저장된 정보 다시 불러오기" variant="secondary" onPress={() => void retryRefresh()} loading={saving} /></View>}
-        <View style={styles.saveButtonWrap}><Button label={saving ? '저장 중...' : '저장하기'} variant="primary" onPress={handleSave} loading={saving} disabled={deleting || savedNeedsRefresh} /></View>
-      </ScrollView>
-      </KeyboardAvoidingView>}
-      <Modal visible={validDeleteTarget} transparent animationType="fade" onRequestClose={closeDelete}>
-        <KeyboardAvoidingView style={styles.modalOverlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={closeDelete} accessible={false} />
-          <View style={styles.dialog} accessibilityViewIsModal onAccessibilityEscape={closeDelete}>
-            <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.dialogContent}>
-              <Text accessibilityRole="header" style={styles.dialogTitle}>매장 삭제</Text>
-              <Text style={styles.help}>‘{deleteTarget?.name}’ 매장을 삭제할까요? 모든 구성원이 바로 이 매장을 볼 수 없게 돼요. 7일 동안은 매장 선택 화면에서 복구할 수 있고, 그 뒤에는 직원·급여·매출 등 모든 기록이 완전히 삭제돼요. POS가 연결된 매장은 연결을 먼저 해제해야 해요.</Text>
-              <Text style={styles.help}>삭제 전에 급여·근무 기록을 내려받아 두세요. 임금대장은 3년 동안 보관해야 해요.</Text>
-              <Button label={exporting ? '기록 만드는 중…' : '급여·근무 기록 내려받기(CSV)'} variant="secondary" onPress={() => void exportRecords()} loading={exporting} disabled={deleting} />
-              <Field label={`“${expectedPhrase}”를 입력해주세요.`} accessibilityLabel="삭제 확인 문구" value={deletePhrase} onChangeText={setDeletePhrase} editable={!deleting} autoCapitalize="none" autoCorrect={false} />
-              <View style={styles.dialogActions}>
-                <View style={styles.action}><Button label="취소" variant="text" onPress={closeDelete} disabled={deleting} /></View>
-                <View style={styles.action}><Button label="삭제" variant="danger" onPress={() => void confirmDeleteStore()} loading={deleting} disabled={!validDeleteTarget || deletePhrase !== expectedPhrase || saving} /></View>
-              </View>
-            </ScrollView>
+      {!isAdmin ? <View style={s.content}><InfoNote message="매장 정보는 사장님·점장님만 바꿀 수 있어요." /></View> :
+      <ScrollView contentContainerStyle={[s.content, { paddingBottom: insets.bottom + 40 }]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {savedNeedsRefresh && <InfoNote message="저장했어요. 바뀐 내용을 불러오지 못했어요." actionLabel="다시 불러오기" onAction={() => void retryRefresh()} actionDisabled={saving} />}
+        <SettingsCard>
+          <SettingRow first label="매장 이름" icon="storefront-outline" value={store?.name ?? null} disabled={rowsLocked} onPress={() => openSheet('name')} />
+          <SettingRow label="주소" icon="location-outline" tone="green" value={store?.address || null} disabled={rowsLocked} onPress={() => openSheet('address')} />
+          <SettingRow label={closingLabel} icon="time-outline" tone="orange" value={closingHourLabel(closingHour)} disabled={rowsLocked} onPress={() => openSheet('close')} />
+        </SettingsCard>
+        {isOwner ? <>
+          <SettingsCard caption="사장님만 정해요">
+            <SettingRow first label="점장" icon="person-outline" value={managerValue} unset={rolesFailed ? '다시 불러오기' : '아직 없어요'}
+              disabled={deleting} onPress={() => router.push('/settings/store-manager')} />
+            <SettingRow label="열람 설정" icon="eye-outline" tone="green" detail={visibility?.detail ?? null}
+              value={roles.loading ? '확인 중' : visibility?.value ?? null} unset="다시 불러오기"
+              disabled={deleting} onPress={() => router.push('/settings/store-visibility')} />
+            <SettingRow label="급여·세금 기준" icon="cash-outline" tone="orange" detail="급여 날짜·4대보험 등" value={fillValue} unset="다시 불러오기"
+              disabled={deleting} onPress={() => router.push('/store-fill')} />
+          </SettingsCard>
+          <SettingsCard>
+            <SettingRow first label="급여·근무 기록 내려받기" icon="download-outline" tone="gray" value={exporting ? '만드는 중…' : 'CSV'}
+              disabled={exporting || deleting} onPress={() => void exportRecords()} />
+          </SettingsCard>
+          <View style={s.footLinks}>
+            <TextAction label="매장 삭제하기" tone="faint" onPress={handleDeleteStore} disabled={saving || deleting || savedNeedsRefresh} />
           </View>
-        </KeyboardAvoidingView>
-      </Modal>
+        </> : <SettingsCard caption="사장님이 정해요">
+          <SettingRow first label="급여·세금 기준" icon="cash-outline" tone="orange" detail="급여 날짜·4대보험 등" value={fillValue} unset="다시 불러오기"
+            onPress={() => router.push('/store-fill')} />
+          <CardTip>{READ_ONLY_TIP}</CardTip>
+        </SettingsCard>}
+      </ScrollView>}
+      <TextValueSheet visible={sheet === 'name'} title="매장 이름" initial={store?.name ?? ''} placeholder="예: 래틀 연남점" required
+        requiredMessage="매장 이름을 적어 주세요" saving={saving} error={sheetError} onClose={closeSheet}
+        onSave={name => void runSave(id => updateStoreInfo(id, { name }))} />
+      <TextValueSheet visible={sheet === 'address'} title="주소" initial={store?.address ?? ''} placeholder="예: 서울 마포구 동교로 123" required={false}
+        saving={saving} error={sheetError} onClose={closeSheet}
+        onSave={address => void runSave(id => updateStoreInfo(id, { address: address || null }))} />
+      <ClosingTimeSheet visible={sheet === 'close'} title={closingLabel} initialHour={closingHour} saving={saving} error={sheetError} onClose={closeSheet}
+        onSave={hour => void runSave(id => updateStoreClosingTime(id, closingTimeValue(hour)))} />
+      <StoreDeleteDialog visible={validDeleteTarget} storeName={deleteTarget?.name ?? ''} expectedPhrase={expectedPhrase}
+        phrase={deletePhrase} onPhraseChange={setDeletePhrase} deleting={deleting} exporting={exporting}
+        canDelete={validDeleteTarget && deletePhrase === expectedPhrase && !saving}
+        onExport={() => void exportRecords()} onClose={closeDelete} onDelete={() => void confirmDeleteStore()} />
+      <InlineToast message={toast.message} bottom={insets.bottom + 24} />
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
+const s = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.homeCanvas },
-  scroll: { paddingHorizontal: Spacing.screenX, paddingTop: 20, paddingBottom: 40 },
-  sectionTitle: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.gray500, marginBottom: 10 },
-  operationsTitle: { marginTop: 26, marginBottom: 4 },
-  field: { paddingTop: 12, paddingBottom: 18 },
-  fieldLabel: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.gray500, marginBottom: 9 },
-  input: { fontFamily: Fonts.wantedRegular, fontSize: 17, color: Colors.black, minHeight: 44, paddingVertical: 6, paddingHorizontal: 0, borderBottomWidth: 1, borderBottomColor: Colors.homeBorder },
-  settingRow: { flexDirection: 'row', alignItems: 'center', minHeight: 68, gap: 12, paddingVertical: 17, borderBottomWidth: 1, borderBottomColor: Colors.homeBorder },
-  rowLabel: { flex: 1, fontFamily: Fonts.wantedRegular, fontSize: 14, color: Colors.black },
-  rowValue: { flexShrink: 1, fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
-  deleteIcon: { width: 28, height: 28 },
-  danger: { color: Colors.negative },
-  recovery: { marginTop: 16 },
-  saveButtonWrap: { marginTop: 30 },
-  modalOverlay: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, backgroundColor: Colors.overlay },
-  dialog: { width: '100%', maxWidth: 360, maxHeight: '90%', backgroundColor: Colors.homeCanvas, borderRadius: 20, overflow: 'hidden' },
-  dialogContent: { padding: 24, gap: 18 },
-  dialogTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: 18, color: Colors.black },
-  help: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 21, color: Colors.gray500 },
-  dialogActions: { flexDirection: 'row', gap: 12 },
-  action: { flex: 1 },
+  content: { paddingHorizontal: Spacing.screenX, paddingTop: 8, gap: 12 },
+  footLinks: { alignItems: 'center', paddingTop: 8 },
 });
