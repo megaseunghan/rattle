@@ -3,7 +3,6 @@ import { Alert } from 'react-native';
 import { act, fireEvent, fireEventAsync, render, renderAsync, screen } from '@testing-library/react-native';
 import StockDetail from '../../app/stock/[id]';
 import StockNew from '../../app/stock/new';
-import RecipeDetail from '../../app/recipes/[id]';
 import RecipeNew from '../../app/recipes/new';
 import { RecipesScreen as Recipes } from '../../app/recipes';
 import { StockScreen } from '../../app/stock/index';
@@ -123,22 +122,6 @@ it.each([undefined, 'r'])('PT 직접 레시피 신규/수정 경로를 차단한
   expect(screen.queryByText('재료 추가')).toBeNull();
   expect(mockCreate).not.toHaveBeenCalled();
 });
-it('PT는 레시피 상세를 읽지만 수정·삭제 행동은 없다', async () => {
-  mockParams = { id: 'r' };
-  await renderAsync(<RecipeDetail />);
-  expect(screen.getByText('라떼')).toBeTruthy();
-  // S07 결정 3: 판매가·원가·마진은 사장·점장만
-  expect(screen.queryByText('5,000원')).toBeNull();
-  expect(screen.queryByText('마진율')).toBeNull();
-  expect(screen.queryByText('수정')).toBeNull();
-  expect(screen.queryByText('레시피 삭제')).toBeNull();
-});
-it('조회된 원가가 미확인이면 상세는 원가와 마진에 확인 필요를 표시한다', async () => {
-  mockRecipeCost = null; mockAdmin = true; mockManage = true;
-  mockRecipeIngredients = [{ id: 'line', ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
-  await renderAsync(<RecipeDetail />);
-  expect(screen.getAllByText('확인 필요')).toHaveLength(3);
-});
 it('PT 레시피 목록·빈 화면에는 추가·포스 가져오기 입구가 없다', () => {
   render(<Recipes />);
   expect(screen.getByText('아직 등록한 레시피가 없어요')).toBeTruthy();
@@ -206,15 +189,6 @@ it('PT 미확인 상태에서는 재고 수량 저장도 막는다', async () =>
   expect(screen.getByLabelText('현재 재고 수량').props.editable).toBe(false);
   await fireEventAsync.press(screen.getByText('저장'));
   expect(mockUpdate).not.toHaveBeenCalled();
-});
-it('레시피 상세는 첫 조회 실패 뒤 재시도 성공 시 오류를 지운다', async () => {
- const read=require('../../lib/services/recipes').getRecipeById as jest.Mock;
- read.mockRejectedValueOnce(new Error('offline'));
-  await renderAsync(<RecipeDetail />);
-  expect(screen.getByText('다시 시도')).toBeTruthy();
-  await fireEventAsync.press(screen.getByText('다시 시도'));
-  expect(screen.getByText('레시피 상세')).toBeTruthy();
-  expect(screen.queryByText('다시 시도')).toBeNull();
 });
 it('재고 상세는 첫 조회 실패를 읽기 재시도만으로 복구한다', async () => {
  const read=require('../../lib/services/ingredients').getIngredientById as jest.Mock;
@@ -307,19 +281,8 @@ it('사장·점장 화면에서 단가를 못 받았으면 단가 미설정이 �
   expect(screen.getByText('단가를 못 불러왔어요')).toBeTruthy();
   expect(screen.queryByText('단가 미설정')).toBeNull();
 });
-it('레시피 상세는 파트타이머만 원가 없이, 정규직부터는 원가를 함께 요청한다', async () => {
-  mockParams = { id: 'r' };
-  const read = require('../../lib/services/recipes').getRecipeById as jest.Mock;
-  await renderAsync(<RecipeDetail />);
-  expect(read).toHaveBeenLastCalledWith('r', { includeCost: false });
-  mockManage = true;
-  await renderAsync(<RecipeDetail />);
-  expect(read).toHaveBeenLastCalledWith('r', { includeCost: true });
-});
-it('정규직은 레시피 상세와 목록 시트에서 삭제 버튼을 보고 지울 수 있다(권한 표 2026-12-03)', async () => {
+it('정규직은 레시피 목록 시트에서 삭제 버튼을 보고 지울 수 있다(권한 표 2026-12-03)', async () => {
   mockManage = true; mockParams = { id: 'r' };
-  await renderAsync(<RecipeDetail />);
-  expect(screen.getByText('레시피 삭제')).toBeTruthy();
   mockRecipesPopulated = true;
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   render(<Recipes />);

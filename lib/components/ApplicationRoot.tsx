@@ -85,7 +85,6 @@ function RootNavigator() {
       <Stack.Screen name="(auth)" />
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="recipes/new" />
-      <Stack.Screen name="recipes/[id]" options={{ headerShown: false }} />
       <Stack.Screen name="settings/account" options={{ headerShown: false }} />
       <Stack.Screen name="settings/password" options={{ headerShown: false }} />
       <Stack.Screen name="settings/store" options={{ headerShown: false }} />
