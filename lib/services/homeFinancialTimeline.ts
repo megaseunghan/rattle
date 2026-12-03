@@ -10,6 +10,11 @@ import { financialPeriod, type DailyAmount } from '../utils/homeFinancialCard';
  * 거절 오류를 먼저 알린다. `20261124150000_home_daily_sources_admin_check.sql` 적용 전 서버에서는
  * `get_home_daily_sources`에 자체 관리자 검사가 없어 이 확인이 화면 차단을 맡는다.
  */
+function lastDayOfMonth(month: string): string {
+  const [year, m] = month.split('-').map(Number);
+  return `${month}-${String(new Date(Date.UTC(year, m, 0)).getUTCDate()).padStart(2, '0')}`;
+}
+
 export async function getHomeFinancialTimeline(storeId: string, closingTime: string, asOf = new Date()) {
   const access = Promise.resolve(supabase.rpc('assert_store_finance_access', { p_store_id: storeId }))
     .then(({ error }) => { if (error) throw error; });
@@ -18,7 +23,10 @@ export async function getHomeFinancialTimeline(storeId: string, closingTime: str
     const start = `${month}-01`, end = `${month}-${String(through).padStart(2, '0')}`;
     const from = getBusinessDayRange(start, closingTime).from;
     const until = getBusinessDayRange(end, closingTime).to;
-    const to = current ? new Date(Math.min(Date.parse(until), asOf.getTime())).toISOString() : until;
+    // 진행 중인 영업일만 asOf(지금)에서 자른다. asOf가 그 달 말일 23:59:59.999(한국 시각, 지난 달을 고를 때 쓰는 기준)면
+    // 그 달은 끝난 달이라 마지막 영업일을 마감 시각까지 다 읽는다. 자르면 말일 밤~다음 날 마감 전 매출이 빠진다(상세 손익 교차검증 H1).
+    const closedMonth = asOf.getTime() >= Date.parse(`${lastDayOfMonth(month)}T23:59:59.999+09:00`);
+    const to = current && !closedMonth ? new Date(Math.min(Date.parse(until), asOf.getTime())).toISOString() : until;
     const [hour, minute] = closingTime.slice(0, 5).split(':').map(Number);
     async function rawRows(): Promise<DailyAmount[]> {
       const [orders, manual, purchases] = await Promise.all([
