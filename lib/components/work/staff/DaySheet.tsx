@@ -87,7 +87,9 @@ export function DaySheet(props: DaySheetProps) {
   const sentHere = useRef(false);
   useEffect(() => { setConfirming(null); setOpen(false); setSent(false); kept.current = null; }, [cell?.date]);
   useEffect(() => {
-    if (!open || correctionOutcome !== 'saved' || !sentHere.current) return;
+    if (!open || correctionOutcome !== 'saved') return;
+    // 다른 줄에서 결과를 몰랐던 요청이 뒤늦게 확인된 경우: 이 고치기는 열어 두고 결과만 지워 보낼 수 있게 한다.
+    if (!sentHere.current) { props.onResetCorrection(); return; }
     sentHere.current = false; setOpen(false); setSent(true); kept.current = null;
   }, [open, correctionOutcome]);
   const title = cell ? longDateText(cell.date) : '';

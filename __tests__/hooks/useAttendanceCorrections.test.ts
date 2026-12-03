@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
-import { useAttendanceCorrections } from '../../lib/hooks/useAttendanceCorrections';
+import { settleUnknown, UNKNOWN_SETTLE_MS, useAttendanceCorrections } from '../../lib/hooks/useAttendanceCorrections';
 let mockMode = 'self';
 const mockRead = jest.fn(), mockCancel = jest.fn(), mockSubmit = jest.fn();
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'person' }, store: { id: 'store' }, devPreviewMode: mockMode, permissionRevision: '1' }) }));
@@ -48,8 +48,51 @@ it('결과를 몰랐던 요청이 다시 받은 목록에 확인 대기로 있�
   const { result } = renderHook(() => useAttendanceCorrections('employee'));
   await waitFor(() => expect(result.current.loading).toBe(false));
   mockRead.mockResolvedValue({ status: 'success', data: { rows: [
-    { id: 'landed', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: '2026-11-18T18:00:00+09:00' },
+    { id: 'landed', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: '2026-11-18T18:00:00+09:00', created_at: new Date().toISOString() },
   ] } });
   await act(async () => { await result.current.submit(addArgs); });
   expect(result.current.outcome).toBe('saved');
+});
+
+describe('결과를 모르는 쓰기 판정', () => {
+  const at = Date.parse('2026-12-03T08:00:00Z');
+  const row = (overrides: Record<string, unknown>) => ({ id: 'r', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out',
+    requested_time: '2026-11-18T09:00:00.000Z', created_at: '2026-12-03T08:00:01Z', ...overrides }) as any;
+  const write = { kind: 'submit' as const, args: addArgs, at };
+  it('보낸 뒤 만들어진 같은 요청이 있으면 이미 승인됐어도 들어간 것으로 본다', () => {
+    expect(settleUnknown(write, [row({ status: 'approved' })], at + 1000)).toBe('saved');
+  });
+  it('예전에 만든 같은 내용의 요청은 이번 보내기로 보지 않는다', () => {
+    expect(settleUnknown(write, [row({ created_at: '2026-11-30T00:00:00Z' })], at + 1000)).toBe('unknown');
+  });
+  it('기다린 시간이 지나도 목록에 없으면 들어가지 않은 것으로 보고 잠금을 푼다', () => {
+    expect(settleUnknown(write, [], at + UNKNOWN_SETTLE_MS - 1)).toBe('unknown');
+    expect(settleUnknown(write, [], at + UNKNOWN_SETTLE_MS)).toBe('');
+  });
+  it('취소: 확인 대기가 아니면 취소된 것, 시간이 지나도 확인 대기면 취소되지 않은 것', () => {
+    const cancel = { kind: 'cancel' as const, id: 'r', at };
+    expect(settleUnknown(cancel, [row({ status: 'cancelled' })], at + 1000)).toBe('cancelled');
+    expect(settleUnknown(cancel, [row({})], at + 1000)).toBe('unknown');
+    expect(settleUnknown(cancel, [row({})], at + UNKNOWN_SETTLE_MS)).toBe('');
+  });
+});
+
+it('결과를 모른 채 탭을 오가도, 기다린 뒤 새 고치기를 열면 다시 받아 잠금이 풀린다', async () => {
+  mockSubmit.mockResolvedValue({ status: 'unknown' });
+  let active = true;
+  const { result, rerender } = renderHook(() => useAttendanceCorrections('employee', active));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(result.current.outcome).toBe('unknown');
+  active = false; rerender({}); active = true; rerender({});
+  await waitFor(() => expect(mockRead).toHaveBeenCalledTimes(3));
+  expect(result.current.outcome).toBe('unknown');
+  const later = Date.now() + UNKNOWN_SETTLE_MS + 1000;
+  const spy = jest.spyOn(Date, 'now').mockReturnValue(later);
+  await act(async () => { result.current.resetOutcome(); });
+  await waitFor(() => expect(result.current.outcome).toBe(''));
+  mockSubmit.mockResolvedValue({ status: 'success', data: { id: 'second' } });
+  await act(async () => { await result.current.submit(addArgs); });
+  expect(mockSubmit).toHaveBeenCalledTimes(2);
+  spy.mockRestore();
 });

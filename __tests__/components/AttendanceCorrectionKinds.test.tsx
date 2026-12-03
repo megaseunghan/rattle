@@ -7,6 +7,9 @@ let mockParams: Record<string, string | undefined> = {};
 let mockOutcome = '';
 let mockTargetRow: any = null;
 let mockRows: any[] = [];
+let mockRequestsLoading = false;
+let mockRequestsError = '';
+const mockRequestsRefetch = jest.fn();
 const start = { id: 'original-in', kind: 'clock_in', punched_at: '2026-11-18T09:00:00+09:00', work_date: '2026-11-18' };
 const end = { id: 'original-out', kind: 'clock_out', punched_at: '2026-11-18T12:00:00+09:00', work_date: '2026-11-18' };
 jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn(), replace: jest.fn() }, useLocalSearchParams: () => mockParams }));
@@ -14,7 +17,7 @@ jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { 
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: [{ id: 'employee', user_id: 'user', is_active: true }], loading: false }) }));
 jest.mock('../../lib/hooks/useAttendanceToday', () => ({ useAttendanceToday: () => ({ start, end, loading: false, error: '', refetch: jest.fn() }) }));
 jest.mock('../../lib/hooks/useAttendanceCorrectionTarget', () => ({ useAttendanceCorrectionTarget: () => ({ row: mockTargetRow, loading: false, error: '' }) }));
-jest.mock('../../lib/hooks/useAttendanceCorrections', () => ({ useAttendanceCorrections: () => ({ submit: mockSubmit, outcome: mockOutcome, resetOutcome: mockReset, rows: mockRows, loading: false }) }));
+jest.mock('../../lib/hooks/useAttendanceCorrections', () => ({ useAttendanceCorrections: () => ({ submit: mockSubmit, outcome: mockOutcome, resetOutcome: mockReset, rows: mockRows, loading: mockRequestsLoading, error: mockRequestsError, refetch: mockRequestsRefetch }) }));
 jest.mock('../../lib/hooks/useConfirmLeave', () => ({ useConfirmLeave: jest.fn() }));
 jest.mock('../../lib/components/ui', () => ({ AppBar: ({ title, onBack }: { title: string; onBack: () => void }) => {
   const { Pressable, Text, View } = require('react-native');
@@ -25,7 +28,7 @@ jest.mock('../../lib/components/ClosingTimeWheel', () => ({ ClosingTimeWheel: ({
   return <Pressable testID={testID} onPress={() => onChange(testID.endsWith('hour') ? 10 : 30)}><Text>wheel</Text></Pressable>;
 } }));
 
-beforeEach(() => { mockParams = {}; mockOutcome = ''; mockTargetRow = end; mockRows = []; mockSubmit.mockReset(); mockReset.mockReset(); });
+beforeEach(() => { mockParams = {}; mockOutcome = ''; mockTargetRow = end; mockRows = []; mockRequestsLoading = false; mockRequestsError = ''; mockRequestsRefetch.mockReset(); mockSubmit.mockReset(); mockReset.mockReset(); });
 
 it('값 없이 열면 오늘 출근·퇴근 줄에서 고른다', async () => {
   const view = render(<CorrectionScreen />);
@@ -107,4 +110,27 @@ it('결과를 모르면 다시 보내기 대신 요청 기록 보기를 안내�
   expect(view.getByText('앞서 보낸 요청이 처리됐는지 확인하지 못했어요')).toBeTruthy();
   expect(view.getByText('요청 기록 보기')).toBeTruthy();
   expect(view.queryByTestId('correction-submit')).toBeNull();
+});
+
+it('요청 목록을 받기 전이거나 받지 못하면 줄을 고르지 못한다', () => {
+  mockRequestsLoading = true;
+  const view = render(<CorrectionScreen />);
+  expect(view.queryByLabelText('퇴근 수정 요청')).toBeNull();
+  mockRequestsLoading = false; mockRequestsError = '실패';
+  view.rerender(<CorrectionScreen />);
+  expect(view.queryByLabelText('퇴근 수정 요청')).toBeNull();
+  fireEvent.press(view.getByText('다시 시도'));
+  expect(mockRequestsRefetch).toHaveBeenCalled();
+});
+
+it('다음 날 오후의 퇴근 추가 요청은 이 근무일의 빠진 퇴근으로 보지 않는다', () => {
+  mockParams = { punchId: 'original-in' };
+  mockTargetRow = start;
+  mockRows = [{ id: 'n', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: '2026-11-19T18:00:00+09:00' }];
+  const view = render(<CorrectionScreen />);
+  expect(view.queryByText('확인 대기')).toBeNull();
+  expect(view.getByLabelText('퇴근 추가 요청')).toBeTruthy();
+  mockRows = [{ id: 'n', status: 'pending', action: 'add', target_punch_id: null, kind: 'clock_out', requested_time: '2026-11-19T01:30:00+09:00' }];
+  view.rerender(<CorrectionScreen />);
+  expect(view.getByText('확인 대기')).toBeTruthy();
 });

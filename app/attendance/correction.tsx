@@ -55,7 +55,8 @@ export function pendingForLine(rows: readonly AttendanceCorrectionWithHistory[],
     if (punchId) return row.target_punch_id === punchId;
     if (row.action !== 'add' || row.kind !== kind || !row.requested_time) return false;
     const requested = kstDateOf(row.requested_time);
-    return requested === date || kind === 'clock_out' && requested === addDays(date, 1);
+    // 다음 날 퇴근 추가는 새벽(정오 전)만 이 근무일로 본다. 다음 날 근무의 퇴근 추가와 섞지 않는다.
+    return requested === date || kind === 'clock_out' && requested === addDays(date, 1) && Number(kstTime(row.requested_time).slice(0, 2)) < 12;
   });
 }
 
@@ -121,9 +122,12 @@ export default function AttendanceCorrectionScreen() {
     </View>;
     if (punchId && reminder.loading) return <Loading />;
     if (punchId && (reminder.error || !reminder.row)) return <ErrorMessage message={reminder.error || '기록을 확인하지 못했어요. 내 근무 달력에서 다시 골라 주세요'} />;
-    if (picking && !picked) return <DayPick loading={reminderDay ? false : today.loading || requests.loading} error={!reminderDay && !!today.error}
-      start={dayStart} end={dayEnd} date={dayDate} isToday={dayDate === todayDate} rows={requests.rows}
-      onRetry={() => { void today.refetch(); }} onPick={kind => { requests.resetOutcome(); setPicked(kind); }} />;
+    // 확인 대기 요청을 모른 채 고르면 같은 추가 요청을 두 번 보낼 수 있으므로, 요청 목록까지 받아야 고를 수 있다.
+    if (picking && !picked) return <DayPick loading={requests.loading || !reminderDay && today.loading}
+      error={!!requests.error || !reminderDay && !!today.error}
+      start={dayStart} end={dayEnd} date={dayDate} working={!reminderDay && dayDate === todayDate && !!dayStart && !dayEnd}
+      isToday={dayDate === todayDate} rows={requests.rows}
+      onRetry={() => { void requests.refetch(); if (!reminderDay) void today.refetch(); }} onPick={kind => { requests.resetOutcome(); setPicked(kind); }} />;
     if (!target || !draft) return <Loading />;
     return <View style={s.card}>
       <CorrectionForm target={target} draft={draft} onChange={changeDraft} nowMs={nowMs} isManager={storeRole === 'manager'} outcome={outcome}
@@ -145,14 +149,14 @@ function Loading() {
   </SkeletonGroup>;
 }
 
-function DayPick({ loading, error, start, end, date, isToday, rows, onRetry, onPick }: {
-  loading: boolean; error: boolean; start: DayPunch; end: DayPunch; date: string; isToday: boolean;
+function DayPick({ loading, error, start, end, date, working, isToday, rows, onRetry, onPick }: {
+  loading: boolean; error: boolean; start: DayPunch; end: DayPunch; date: string;
+  /** 오늘 출근만 있으면 근무 중이라 퇴근을 고르지 않는다. 퇴근 누락 알림은 같은 날이어도 퇴근을 추가할 수 있다 */
+  working: boolean; isToday: boolean;
   rows: readonly AttendanceCorrectionWithHistory[]; onRetry: () => void; onPick: (kind: PunchKind) => void;
 }) {
   if (loading) return <Loading />;
-  if (error) return <ErrorMessage message="오늘 출퇴근 기록을 불러오지 못했어요" onRetry={onRetry} />;
-  // 오늘 출근만 있으면 근무 중이다. 지난 날(퇴근 누락 알림)은 퇴근을 추가할 수 있다.
-  const working = isToday && !!start && !end;
+  if (error) return <ErrorMessage message="출퇴근 기록을 불러오지 못했어요" onRetry={onRetry} />;
   const line = (kind: PunchKind) => {
     const punch = kind === 'clock_in' ? start : end;
     const busy = kind === 'clock_out' && working;
