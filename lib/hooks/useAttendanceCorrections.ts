@@ -83,7 +83,7 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
       const result = await getAttendanceCorrections({ storeId: store.id, employeeId, fromDate: from, toDate: to, pageSize: 200 });
       if (identity.current !== scope || request.current !== version) return;
       if (result.status !== 'success') {
-        setState(old => ({ scope, rows: [], loading: false, error: '요청한 기록을 불러오지 못했어요. 다시 확인해주세요', outcome: old.scope === scope ? old.outcome : '' }));
+        setState(old => ({ scope, rows: [], loading: false, error: '요청한 기록을 불러오지 못했어요. 다시 확인해주세요', outcome: outcomeRef.current }));
         return;
       }
       const rows = result.data.rows;
@@ -95,7 +95,7 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
       }
       setState({ scope, rows, loading: false, error: '', outcome });
     } catch {
-      if (identity.current === scope) setState(old => ({ scope, rows: [], loading: false, error: '요청한 기록을 불러오지 못했어요', outcome: old.scope === scope ? old.outcome : '' }));
+      if (identity.current === scope) setState(old => ({ scope, rows: [], loading: false, error: '요청한 기록을 불러오지 못했어요', outcome: outcomeRef.current }));
     }
   }, [scope, store?.id, employeeId]);
   useEffect(() => { busy.current = false; if (!active) return; void refetch(); return () => { request.current++; }; }, [refetch, active]);
@@ -161,5 +161,8 @@ export function useAttendanceCorrections(employeeId?: string, active = true) {
     if (outcomeRef.current === 'unknown') { void refetch(); return; }
     setOutcome('');
   }, [refetch, setOutcome]);
-  return { ...(state.scope === scope ? state : { rows: [], loading: true, error: '', outcome: '' }), refetch, submit, cancel, resetOutcome };
+  // 권한 다시 읽기로 범위만 바뀌는 동안에도 '보내는 중'·'결과 모름'을 화면에 유지한다(이탈 막기가 풀리지 않게).
+  // 사람·매장·직원이 바뀐 첫 렌더에는 이전 결과를 보이지 않는다.
+  const switching = { rows: [], loading: true, error: '', outcome: state.scope.startsWith(`${owner}:`) ? outcomeRef.current : '' };
+  return { ...(state.scope === scope ? state : switching), refetch, submit, cancel, resetOutcome };
 }

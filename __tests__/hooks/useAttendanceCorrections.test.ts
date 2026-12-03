@@ -149,3 +149,14 @@ it('보내는 중에 권한을 다시 읽어도 보내는 중에 갇히지 않�
   await waitFor(() => expect(result.current.outcome).toBe(''));
   spy.mockRestore();
 });
+
+it('보내는 중에 권한을 다시 읽어 범위가 바뀌는 동안에도 보내는 중을 유지한다', async () => {
+  mockSubmit.mockReturnValue(new Promise(() => {}));
+  const { result, rerender } = renderHook(() => useAttendanceCorrections('employee'));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  act(() => { void result.current.submit(addArgs); });
+  await waitFor(() => expect(result.current.outcome).toBe('saving'));
+  mockRead.mockReturnValue(new Promise(() => {}));
+  mockRevision = '2'; rerender({});
+  expect(result.current.outcome).toBe('saving');
+});
