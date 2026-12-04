@@ -21,7 +21,7 @@ const won = (amount: number) => Math.round(amount).toLocaleString('ko-KR');
 
 export default function PosDateScreen() {
   const { date, from, to } = useLocalSearchParams<{ date: string; from: string; to: string }>();
-  // 범위의 '+' 시간대는 주소 해석에서 공백으로 바뀌어 올 수 있어 되돌려 읽는다(posItemsRange).
+  // 외부 링크로 온 범위의 '+' 시간대는 공백으로 바뀌어 오므로 되돌려 읽는다(posItemsRange).
   const range = { from: parsePosRangeParam(from), to: parsePosRangeParam(to) };
   // 예전 '/pos/new' 같은 날짜가 아닌 주소나 조회 범위가 없거나 읽을 수 없는 주소는 매출 화면으로 돌려보낸다.
   if (!DATE_PARAM.test(String(date ?? '')) || !range.from || !range.to || range.from >= range.to) return <Redirect href="/pos" />;

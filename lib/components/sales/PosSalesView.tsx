@@ -33,7 +33,7 @@ export interface PosSalesViewProps {
 }
 
 function openItems(summary: DailySummary): void {
-  // 서버 범위의 '+' 시간대는 주소에서 공백으로 바뀌므로 Z 형식으로 넘긴다(posItemsRange).
+  // 서버 범위의 '+' 시간대는 외부 링크 해석에서 공백이 되므로, 앱 안 이동도 방어용으로 Z 형식으로 넘긴다(posItemsRange).
   const href = posItemsHref(summary.date, summary.dateFrom, summary.dateTo);
   if (href) router.push(href);
 }
