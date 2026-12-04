@@ -364,12 +364,13 @@ check(await snapshot(), before, 'dry-run changes nothing');
 const matched = Object.fromEntries(dry.r.results.map(r => [r.target, r.matched]));
 check(dry.r.results.every(r => r.affected === 0 && r.error === null), true, 'dry-run affected 0, no errors');
 // 참조하는 행이 지워진 뒤에야 지울 수 있는 표(제출·일별 근무·일용 지급)는 dry-run에서 0으로 센다(실제 실행에서는 같은 날 함께 지워짐).
+// 직원 행 이름 가림(employees_identity)도 같은 계정 멤버 행 처리가 먼저라 dry-run에서는 최소값이다(실제 실행에서는 같은 날 처리).
 check(matched, {
   attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 0, payroll_daily_work: 0, payroll_daily_work_history: 1,
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
-  employee_wage_history_resigned: 2, employees_identity: 1, daily_laborers_identity: 1, store_members_identity: 2, store_members_unlinked: 1,
+  employee_wage_history_resigned: 2, employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 2, store_members_unlinked: 1,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -488,6 +489,33 @@ await rejects(db.transaction(async tx => {
   const audited = (await tx.query("SELECT count(*)::int AS c FROM public.payroll_work_history WHERE operation = 'DELETE'")).rows[0].c;
   throw new Error(`QA_ROLLBACK audited=${audited}`);
 }), /QA_ROLLBACK audited=1/, 'logged-in session cannot skip payroll delete audit');
+await rejects(db.transaction(async tx => {
+  await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true), set_config('rattle.retention_purge', 'on', true)", [user.owner]);
+  await tx.query('UPDATE public.employees SET user_id = NULL WHERE id = $1', [emp.resigned4y]);
+}), /관리자만/, 'logged-in session cannot use purge exception (account unlink)');
+check(await db.transaction(async tx => {
+  await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true), set_config('rattle.retention_purge', 'on', true)", [user.owner]);
+  await tx.query("UPDATE public.store_members SET left_at = now() - interval '9 years' WHERE id = $1", [id(411)]);
+  return (await tx.query('SELECT left_at = (SELECT legacy_resigned_basis FROM private.retention_settings) AS same FROM public.store_members WHERE id = $1', [id(411)])).rows[0].same;
+}), true, 'logged-in session cannot set left_at');
+
+// 같은 계정의 멤버 행을 처리하지 못한 날(잠금·배치 한도·오류)에는 직원 행의 계정 연결도 끊지 않고 다음 실행에 함께 한다.
+await db.exec("SET qa.is_admin = 'on'");
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상밀림', false)`, [id(39), store, id(40)]);
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name) VALUES ($1, $2, $3, 'approved', '가상밀림')`, [id(415), store, id(40)]);
+await db.exec(`SET qa.is_admin = 'off';
+  ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
+  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(39)}';
+  ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
+  CREATE FUNCTION private.qa_block_member() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QA_MEMBER_LOCKED'; END $$;
+  CREATE TRIGGER qa_block_member BEFORE UPDATE ON public.store_members FOR EACH ROW WHEN (OLD.id = '${id(415)}') EXECUTE FUNCTION private.qa_block_member();`);
+await one('SELECT private.run_retention_purge()');
+check(await one('SELECT user_id IS NOT NULL AS linked, name FROM public.employees WHERE id = $1', [id(39)]), { linked: true, name: '가상밀림' },
+  'member row not processed: account link and name kept for the next run');
+await db.exec('DROP TRIGGER qa_block_member ON public.store_members');
+await one('SELECT private.run_retention_purge()');
+check([await one('SELECT user_id, name FROM public.employees WHERE id = $1', [id(39)]), await one('SELECT applicant_name, left_at IS NOT NULL AS l FROM public.store_members WHERE id = $1', [id(415)])],
+  [{ user_id: null, name: '(퇴사 직원)' }, { applicant_name: null, l: true }], 'next run processes member row then unlinks');
 
 // 경계: 모든 근무 기록은 그 날짜가 속한 달이 끝난 날이 기준 날짜(서울 오늘 - 5년) 전일 때만 지운다(사용자 결정 12-04).
 //   기준 날짜가 든 달의 명세·일별 근무·출퇴근은 남고, 그 달에 적용되던 급여 조건도 남는다. 그 전 달은 지운다.

@@ -42,7 +42,9 @@
 -- 권한: 표·함수 모두 서버 전용. PUBLIC·anon·authenticated·service_role 권한을 회수한다(예약 작업은 postgres로 돈다).
 -- 선행 파일: 20261016_manual_work_minutes.sql(audit_payroll_work 원본), 20261127121000_daily_laborers.sql(guard_daily_labor_entry 원본),
 --   20261027011000_daily_work_snapshots.sql(명세 스냅샷 검사), 20261204160000_join_reject_purge.sql(store_members 거절 트리거),
---   20261204161000_personal_info_access_log.sql(retain_until), 20261020_03_webhook_transaction.sql(토스 대기 행 상태 변경).
+--   20261204161000_personal_info_access_log.sql(retain_until), 20261020_03_webhook_transaction.sql(토스 대기 행 상태 변경),
+--   20261019_payroll_submissions.sql(guard_employee_account_link 원본 — 이 파일이 파기 예외만 더해 다시 정의),
+--   20261204181000_attendance_device_notice_followups.sql(계정 연결이 끊길 때 출퇴근 기기 해제), 20261117150000_role_model_core.sql(점장 해제).
 -- 이어지는 파일: 20261204221000_store_purge_recipe_photos.sql, 20261204222000_retention_purge_schedule.sql(하루 한 번 예약).
 -- 잠금: employees·store_members·toss_pending_installations에 NULL 칸 추가(메타데이터만, 짧은 배타 잠금 — lock_timeout 5초).
 --   파기 함수는 한 번에 대상별 batch_limit 줄만 잠그고(SKIP LOCKED) lock_timeout 3초로 기다린다.
@@ -539,7 +541,7 @@ BEGIN
     -- 계정 연결을 끊을 직원의 승인된 멤버 행에 먼저 빠진 시각(퇴사 시각)을 적는다. 연결이 끊긴 뒤에도 '빠진 멤버' 규칙이 이어진다.
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_unlinked', 'public.store_members',
       'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.left_at IS NULL'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
+      || ' AND t.role IS DISTINCT FROM ''admin'' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
       || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = e.id)'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id))'
@@ -565,7 +567,12 @@ BEGIN
       || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')'
       -- 남은 급여 명세·일별 근무가 있으면 그 기록이 지워질 때까지 이름과 급여 값을 둔다(보관 중인 명세가 '(퇴사 직원)'으로 보이지 않게).
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.id)'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)' || live,
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)'
+      -- 같은 계정의 멤버 행 처리(빠진 시각·신청 이름)가 끝난 뒤에만 한다. 잠금·배치 한도로 멤버 행이 밀리면 다음 실행에 다시 시도한다
+      -- (연결을 먼저 끊으면 멤버 행을 다시 찾을 수 없어 이름이 영구히 남는다).
+      || ' AND NOT EXISTS (SELECT 1 FROM public.store_members m WHERE m.store_id = t.store_id AND m.user_id = t.user_id AND m.status = ''approved'''
+      ||   ' AND (m.applicant_name IS NOT NULL OR (m.left_at IS NULL AND m.role IS DISTINCT FROM ''admin''))'
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.owner_id = m.user_id))' || live,
       'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL, user_id = NULL', v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
       'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
