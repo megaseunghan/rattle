@@ -87,7 +87,8 @@ it('더 보기 응답 전에 첫 쪽을 다시 받았으면 늦은 응답을 붙
   await act(async () => { resolveMore(page([{ id: 'late', category: 'stock', is_read: true }], false, 51)); await more; });
   expect(result.current.notifications.map(n => n.id)).toEqual(['new', 'n1', 'n2']);
 });
-it('읽음은 목록과 배지에 함께 반영되고 다시 조회하지 않는다', async () => {
+it('읽음은 목록과 배지에 바로 반영하고, 배지는 서버에서 한 번 다시 센다(목록은 다시 받지 않음)', async () => {
+  mockCount.mockResolvedValueOnce(2).mockResolvedValue(1);
   const list = renderHook(() => useNotificationList());
   const badge = renderHook(() => useNotifications());
   await waitFor(() => expect(list.result.current.notifications).toHaveLength(2));
@@ -99,7 +100,22 @@ it('읽음은 목록과 배지에 함께 반영되고 다시 조회하지 않는
   expect(badge.result.current.unreadCount).toBe(1);
   await act(async () => { await list.result.current.markAllRead(); });
   await waitFor(() => expect(badge.result.current.unreadCount).toBe(0));
-  expect(mockPage).toHaveBeenCalledTimes(1); expect(mockCount).toHaveBeenCalledTimes(1);
+  expect(mockPage).toHaveBeenCalledTimes(1); expect(mockCount).toHaveBeenCalledTimes(2);
+});
+it('읽음 중에 끝난 배지 조회가 이미 반영했어도 두 번 빼지 않는다', async () => {
+  const list = renderHook(() => useNotificationList());
+  const badge = renderHook(() => useNotifications());
+  await waitFor(() => expect(badge.result.current.unreadCount).toBe(2));
+  // 서버 쓰기 직후 다른 화면의 배지 조회가 먼저 끝나 1이 캐시에 들어간 상황
+  mockRead.mockImplementation(async () => { mockCount.mockResolvedValue(1); await badge.result.current.refetch(); });
+  await act(async () => { await list.result.current.markRead('n1'); });
+  await waitFor(() => expect(badge.result.current.unreadCount).toBe(1));
+});
+it('배지 조회가 실패해도 목록에 안 읽은 알림이 보이면 모두 읽음을 띄울 수 있다', async () => {
+  mockCount.mockRejectedValue(new Error('network'));
+  const { result } = renderHook(() => useNotificationList());
+  await waitFor(() => expect(result.current.notifications).toHaveLength(2));
+  expect(result.current.unreadCount).toBe(2);
 });
 it('직원 미리보기·계정 전환에는 이전 알림을 노출하지 않는다', async () => {
   const { result, rerender } = renderHook(() => useNotificationList());
@@ -127,6 +143,7 @@ it('갱신 권한이 거부되면 이전 캐시를 숨긴다', async () => {
   expect(result.current.error).toBeTruthy();
 });
 it('본인 삭제 성공 후 목록에서 빼고, 안 읽은 알림이면 배지도 줄이고 다음 쪽 위치를 당긴다', async () => {
+  mockCount.mockResolvedValueOnce(2).mockResolvedValue(1);
   mockPage.mockResolvedValueOnce(page(notifications, true, 50)).mockResolvedValueOnce(page([], false, 49));
   const one = renderHook(() => useNotificationList()), two = renderHook(() => useNotificationList());
   await waitFor(() => expect(two.result.current.notifications).toHaveLength(2));

@@ -55,16 +55,24 @@ async function baseDb() {
     CREATE TABLE employees(id uuid PRIMARY KEY, store_id uuid, user_id uuid);
     CREATE UNIQUE INDEX uq_employees_store_user ON employees(store_id, user_id) WHERE user_id IS NOT NULL;
     CREATE TABLE private.store_managers(store_id uuid PRIMARY KEY, user_id uuid);
-    CREATE TABLE payroll_daily_work_history(id uuid PRIMARY KEY, store_id uuid, employee_id uuid, work_date date, changed_at timestamptz);`);
+    CREATE TABLE payroll_daily_work_history(id uuid PRIMARY KEY, store_id uuid, employee_id uuid, work_date date, changed_at timestamptz);
+    CREATE TABLE notifications(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid, is_read boolean NOT NULL DEFAULT false, created_at timestamptz DEFAULT now());
+    CREATE INDEX idx_notifications_store_created ON notifications (store_id, created_at DESC);`);
   const sql = await migration(INDEXES);
   await db.exec(sql);
   await db.exec(sql); // 재실행 안전
   const defs = (await db.query(`SELECT indexname, indexdef FROM pg_indexes WHERE indexname IN
-    ('store_members_user_id','employees_user_id','store_managers_user_id','payroll_daily_work_history_employee_date') ORDER BY 1`)).rows;
-  check(defs.map(r => r.indexname), ['employees_user_id', 'payroll_daily_work_history_employee_date', 'store_managers_user_id', 'store_members_user_id'], 'four indexes created once');
-  assert.match(defs[0].indexdef, /\(user_id\) WHERE \(user_id IS NOT NULL\)/); checks++;
-  assert.match(defs[1].indexdef, /\(employee_id, work_date, changed_at DESC\)/); checks++;
-  assert.match(defs[2].indexdef, /private\.store_managers USING btree \(user_id\)/); checks++;
+    ('store_members_user_id','employees_user_id','store_managers_user_id','payroll_daily_work_history_employee_date','notifications_store_unread') ORDER BY 1`)).rows;
+  check(defs.map(r => r.indexname), ['employees_user_id', 'notifications_store_unread', 'payroll_daily_work_history_employee_date', 'store_managers_user_id', 'store_members_user_id'], 'five indexes created once');
+  const def = name => defs.find(r => r.indexname === name).indexdef;
+  assert.match(def('notifications_store_unread'), /\(store_id\) WHERE \(is_read = false\)/); checks++;
+  // 배지 조회(안 읽은 수)가 대부분 읽은 표에서 부분 인덱스를 쓰는지 본다.
+  await db.exec(`INSERT INTO notifications(store_id, is_read) SELECT '00000000-0000-0000-0000-000000000001', g > 20 FROM generate_series(1, 5000) g; ANALYZE notifications;`);
+  const plan = (await db.query(`EXPLAIN SELECT count(*) FROM notifications WHERE store_id='00000000-0000-0000-0000-000000000001' AND is_read = false`)).rows.map(r => r['QUERY PLAN']).join('\n');
+  assert.match(plan, /notifications_store_unread/, 'unread count uses the partial index'); checks++;
+  assert.match(def('employees_user_id'), /\(user_id\) WHERE \(user_id IS NOT NULL\)/); checks++;
+  assert.match(def('payroll_daily_work_history_employee_date'), /\(employee_id, work_date, changed_at DESC\)/); checks++;
+  assert.match(def('store_managers_user_id'), /private\.store_managers USING btree \(user_id\)/); checks++;
   // 겹침: user_id로 시작하는 인덱스는 표마다 하나뿐이다.
   const leading = (await db.query(`SELECT t.relname, count(*)::int n FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid
     JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[0] WHERE a.attname='user_id' GROUP BY 1 ORDER BY 1`)).rows;

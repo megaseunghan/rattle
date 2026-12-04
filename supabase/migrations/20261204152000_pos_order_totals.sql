@@ -1,6 +1,6 @@
 -- 목적: 상세 손익(S27, 월별·연간)이 POS 주문 원본 행을 500행씩 전부 받아 앱에서 더하던 것을 서버 합계 한 줄로 바꾼다
 --   (검토 묶음 1-12, 아키텍처 보고서 A6 ①, 2026-12-04). 하루 150건 매장이면 한 달 요청 9번 → 1번, 연간 100번 이상 → 12번.
--- 계산(앱 lib/services/posOrderTotals.ts sumPosOrderRows와 같아야 함 — scripts/validate-pos-order-totals-sql.mjs가 같은 가상 자료로 비교):
+-- 계산(앱 lib/services/posOrderTotals.ts sumPosOrderRows와 같아야 함 — scripts/validate-review-requests-db-sql.mjs가 같은 가상 자료로 비교):
 --   card_amount = Σ coalesce(card_amount,0), cash_amount = Σ coalesce(cash_amount,0),
 --   revenue = Σ (card+cash > 0 이면 card+cash, 아니면 coalesce(total_amount,0))  ← 카드·현금 칸이 없던 예전 주문 호환,
 --   order_count = 행 수. 대상은 이 매장의 COMPLETED 주문, p_from <= order_at <= p_to(앱의 기존 조회 경계 .gte/.lte 그대로).

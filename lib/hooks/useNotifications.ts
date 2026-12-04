@@ -141,12 +141,12 @@ export function useNotificationList() {
       if (scopeRef.current !== scopeId) return;
       queryClient.setQueryData<ListData>(keys.list, page => page && { ...page, items: page.items.map(n => !id || n.id === id ? { ...n, is_read: true } : n) });
       if (!id) queryClient.setQueryData<number>(keys.unread, 0);
-      else if (wasUnread) adjustUnread(keys, count => count - 1);
+      else if (wasUnread) { adjustUnread(keys, count => count - 1); void refetchUnread(); }
       setWriteError(null);
     } catch {
       if (scopeRef.current === scopeId) setWriteError({ scope: scopeId, message: '알림을 읽음으로 바꾸지 못했어요. 다시 시도해주세요.' });
     }
-  }, [ready, devPreviewMode, scopeId, keys, storeId, settle]);
+  }, [ready, devPreviewMode, scopeId, keys, storeId, settle, refetchUnread]);
   const dismiss = useCallback(async (id: string) => {
     if (!ready || devPreviewMode !== 'self' || scopeRef.current !== scopeId) return false;
     const notice = queryClient.getQueryData<ListData>(keys.list)?.items.find(n => n.id === id);
@@ -162,7 +162,8 @@ export function useNotificationList() {
       queryClient.setQueryData<ListData>(keys.list, page => page && {
         ...page, items: page.items.filter(n => n.id !== id), nextOffset: Math.max(0, page.nextOffset - (page.items.some(n => n.id === id) ? 1 : 0)),
       });
-      if (!notice.is_read) adjustUnread(keys, count => count - 1);
+      // 바로 1을 빼 보여 주고, 그사이 끝난 배지 조회가 이미 반영했을 수 있으니 서버에서 다시 센다.
+      if (!notice.is_read) { adjustUnread(keys, count => count - 1); void refetchUnread(); }
       setWriteError(null); return true;
     } catch (error) {
       if (scopeRef.current === scopeId) setWriteError({ scope: scopeId, message: getErrorMessage(error, '알림을 삭제하지 못했어요. 목록은 유지했어요.') });
@@ -171,16 +172,18 @@ export function useNotificationList() {
       removing.current.delete(request);
       if (scopeRef.current === scopeId) setDeleting(null);
     }
-  }, [ready, devPreviewMode, scopeId, keys, canManageStore, canReadFinancials, storeId, userId, settle]);
+  }, [ready, devPreviewMode, scopeId, keys, canManageStore, canReadFinancials, storeId, userId, settle, refetchUnread]);
   const markRead = useCallback((id: string) => changeRead(id), [changeRead]);
   const markAllRead = useCallback(() => changeRead(), [changeRead]);
   const visible = !ready || isAccessDenied(query.error) ? null : query.data;
   const notifications = (visible?.items ?? [])
     .filter(n => (n.category !== 'members' || canManageStore) && (canReadFinancials || !['sales', 'profit'].includes(n.category)));
   const moreState = more?.scope === scopeId ? more.status : null;
+  // 배지 조회가 실패해도 목록에 안 읽은 알림이 보이면 '모두 읽음'을 띄운다.
+  const shownUnread = Math.max(unreadCount, notifications.filter(n => !n.is_read).length);
   return { notifications, loading: query.isFetching,
     error: writeError?.scope === scopeId ? writeError.message : query.error ? '알림을 불러오지 못했어요. 다시 시도해주세요.' : null,
     hasMore: !!visible?.hasMore, loadingMore: moreState === 'loading', moreError: moreState === 'failed' ? '알림을 더 불러오지 못했어요.' : null, loadMore,
     dismiss, deletingId: deleting?.scope === scopeId ? deleting.id : null,
-    unreadCount, refetch, markRead, markAllRead };
+    unreadCount: shownUnread, refetch, markRead, markAllRead };
 }
