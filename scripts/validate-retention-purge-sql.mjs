@@ -27,8 +27,8 @@ const count = async (table, where = 'true', params = []) => (await one(`SELECT c
 const exists = async (table, rowId) => (await count(table, 'id = $1', [rowId])) === 1;
 
 const store = id(1), deletedStore = id(2), purgeStore = id(3);
-const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15) };
-const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id(24), deletedStoreEmp: id(25), reapply4y: id(26) };
+const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15), left: id(16), stale: id(17), fresh: id(18) };
+const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id(24), deletedStoreEmp: id(25), reapply4y: id(26), leftEmp: id(27) };
 
 // 날짜는 실행 시점 기준. y(n) = n년 전(서울 날짜), m(n) = n년 전 달의 'YYYY-MM'.
 const y = n => `((now() AT TIME ZONE 'Asia/Seoul')::date - interval '${n} years')::date`;
@@ -127,8 +127,10 @@ await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_act
   ($3, $6, $9, '가상퇴사1년', true, '01000000003', '가상은행', 'enc:v1:3333:c'),
   ($4, $6, NULL, '가상예전퇴사', false, '01000000004', '가상은행', 'enc:v1:4444:d'),
   ($5, $10, NULL, '가상삭제매장', true, '01000000005', '가상은행', 'enc:v1:5555:e'),
-  ($11, $6, $12, '가상재신청', false, NULL, NULL, NULL)`,
-  [emp.active, emp.resigned4y, emp.resigned1y, emp.legacy, emp.deletedStoreEmp, store, user.active, user.e2, user.e3, deletedStore, emp.reapply4y, user.reapply]);
+  ($11, $6, $12, '가상재신청', false, NULL, NULL, NULL),
+  ($13, $6, $14, '가상빠짐', true, NULL, NULL, NULL)`,
+  [emp.active, emp.resigned4y, emp.resigned1y, emp.legacy, emp.deletedStoreEmp, store, user.active, user.e2, user.e3, deletedStore, emp.reapply4y, user.reapply,
+   emp.leftEmp, user.left]);
 
 // 급여: 6년 전 달(기간 밖), 1년 전 달(기간 안). 1년 전 명세는 스냅샷을 가진다.
 await db.exec(`INSERT INTO public.payroll_work_submissions(id, store_id, employee_id, year_month) VALUES
@@ -194,8 +196,9 @@ await db.exec(`INSERT INTO public.daily_laborers(id, store_id, name, phone, bank
 await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name, phone, user_email) VALUES
   ($1, $3, $4, 'approved', '가상퇴사4년', '01000000002', 'qa-e2@example.invalid'), ($2, $3, $5, 'approved', '가상퇴사1년', '01000000003', 'qa-e3@example.invalid'),
   ($6, $3, $8, 'approved', '가상재직', '01000000001', 'qa-active@example.invalid'), ($7, $3, $9, 'approved', NULL, NULL, 'qa-owner@example.invalid'),
-  ($10, $3, $11, 'pending', '가상재신청', '01000000006', 'qa-reapply@example.invalid')`,
-  [id(401), id(402), store, user.e2, user.e3, id(403), id(404), user.active, user.owner, id(405), user.reapply]);
+  ($10, $3, $11, 'pending', '가상재신청', '01000000006', 'qa-reapply@example.invalid'),
+  ($12, $3, $13, 'approved', '가상빠짐', '01000000007', 'qa-left@example.invalid'), ($14, $3, $15, 'pending', '가상오래대기', '01000000008', 'qa-stale@example.invalid')`,
+  [id(401), id(402), store, user.e2, user.e3, id(403), id(404), user.active, user.owner, id(405), user.reapply, id(406), user.left, id(407), user.stale]);
 await db.query(`INSERT INTO public.store_join_profiles(member_id, store_id, applicant_user_id, bank_name, account_number) VALUES
   ($1, $3, $4, '가상은행', 'enc:v1:2222:b'), ($2, $3, $5, '가상은행', 'enc:v1:3333:c')`, [id(401), id(402), store, user.e2, user.e3]);
 
@@ -234,6 +237,33 @@ await db.exec(`ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_a
   UPDATE public.employees SET resigned_at = now() - interval '1 year' WHERE id = '${emp.resigned1y}';
   UPDATE public.employees SET resigned_at = now() - interval '4 years' WHERE id = '${emp.reapply4y}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;`);
+
+// 매장 멤버 기준 시각: 대기 신청은 넣을 때·다시 낼 때 신청 시각을 적고, 클라이언트가 넣은 값은 무시한다.
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name, phone, user_email, requested_at, left_at)
+  VALUES ($1, $2, $3, 'pending', '가상새신청', '01000000009', 'qa-fresh@example.invalid', now() - interval '9 years', now() - interval '9 years')`, [id(408), store, user.fresh]);
+check(await one("SELECT requested_at > now() - interval '1 minute' AS r, left_at IS NULL AS l FROM public.store_members WHERE id = $1", [id(408)]), { r: true, l: true },
+  'new pending request stamps requested_at; client values ignored');
+check((await one('SELECT requested_at FROM public.store_members WHERE id = $1', [id(405)])).requested_at, null, 'pre-existing pending request: requested_at unknown (not guessed)');
+await db.query("UPDATE public.store_members SET requested_at = now() - interval '9 years', left_at = now() - interval '9 years' WHERE id = $1", [id(405)]);
+check(await one('SELECT requested_at IS NULL AS r, left_at IS NULL AS l FROM public.store_members WHERE id = $1', [id(405)]), { r: true, l: true }, 'client cannot set member retention times');
+await db.query("UPDATE public.store_members SET phone = '01000000016' WHERE id = $1", [id(405)]);
+check((await one("SELECT requested_at > now() - interval '1 minute' AS r FROM public.store_members WHERE id = $1", [id(405)])).r, true, 'resubmitted pending request restamps requested_at');
+await db.query("UPDATE public.store_members SET phone = '01000000006' WHERE id = $1", [id(405)]);
+// 직원 행이 지워져 같은 매장·계정의 직원이 없으면 승인된 멤버 행에 빠진 시각을 적는다. 다른 직원 행이 남아 있으면 적지 않는다.
+await db.query('DELETE FROM public.employees WHERE id = $1', [emp.leftEmp]);
+check((await one("SELECT left_at > now() - interval '1 minute' AS l FROM public.store_members WHERE id = $1", [id(406)])).l, true, 'employee delete stamps left_at');
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상직원둘', false), ($4, $2, $3, '가상직원셋', true)`,
+  [id(28), store, user.fresh, id(29)]);
+await db.query("UPDATE public.store_members SET status = 'approved' WHERE id = $1", [id(408)]);
+await db.query('DELETE FROM public.employees WHERE id = $1', [id(28)]);
+check((await one('SELECT left_at FROM public.store_members WHERE id = $1', [id(408)])).left_at, null, 'another employee row remains: left_at not stamped');
+await db.query('DELETE FROM public.store_members WHERE id = $1', [id(408)]);
+await db.query('DELETE FROM public.employees WHERE id = $1', [id(29)]);
+// 시험용: 트리거를 잠시 꺼서 4년 전에 빠진 멤버·4년 전 대기 신청을 만든다(가상 자료).
+await db.exec(`ALTER TABLE public.store_members DISABLE TRIGGER store_members_retention_stamp;
+  UPDATE public.store_members SET left_at = now() - interval '4 years' WHERE id = '${id(406)}';
+  UPDATE public.store_members SET requested_at = now() - interval '4 years' WHERE id = '${id(407)}';
+  ALTER TABLE public.store_members ENABLE TRIGGER store_members_retention_stamp;`);
 
 // 열람 기록 기한: 기존 행은 열람일 + 2년으로 채우고, 새 행도 넣을 때 채운다.
 check(await count('public.personal_info_access_logs', 'retain_until IS NULL'), 0, 'existing access logs get retain_until');
@@ -289,7 +319,7 @@ check(matched, {
   attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 0, payroll_daily_work: 0, payroll_daily_work_history: 1,
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 2, daily_labor_entries: 1, daily_labor_payments: 0,
-  employees: 1, store_members: 1, store_join_profiles: 1, daily_laborers: 3,
+  employees: 1, store_members: 1, store_members_left: 1, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -333,11 +363,14 @@ const contacts = (await db.query(`SELECT name, phone, bank_name, account_number,
 check(contacts.map(r => [r.name, r.phone === null, r.account_number === null, r.account_last4 === null]), [
   ['가상재직', false, false, false], ['가상퇴사4년', true, true, true], ['가상퇴사1년', false, false, false], ['가상예전퇴사', false, false, false],
   ['가상재신청', true, true, true]], 'employee contacts');
-// 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자만 비운다. 이름은 남는다. 대기 중인 재신청·재직자·1년 전 퇴사자·직원 없는 멤버는 그대로.
+// 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자·4년 전 매장에서 빠진 멤버·4년 된 대기 신청만 비운다. 이름은 남는다.
+//   최근 대기 재신청·재직자·1년 전 퇴사자·빠진 시각을 모르는 멤버(적용 시각 기준)는 그대로.
 const members = (await db.query('SELECT id, applicant_name, phone, user_email FROM public.store_members ORDER BY id')).rows;
 check(members.map(r => [r.id, r.applicant_name, r.phone === null, r.user_email === null]), [
   [id(401), '가상퇴사4년', true, true], [id(402), '가상퇴사1년', false, false], [id(403), '가상재직', false, false],
-  [id(404), null, true, false], [id(405), '가상재신청', false, false]], 'store member contacts of resigned staff');
+  [id(404), null, true, false], [id(405), '가상재신청', false, false], [id(406), '가상빠짐', true, true], [id(407), '가상오래대기', true, true]],
+  'store member contacts of resigned staff, left members and stale requests');
+check((await one('SELECT requested_at FROM public.store_members WHERE id = $1', [id(407)])).requested_at !== null, true, 'purge does not restamp requested_at');
 check([await count('public.store_join_profiles', 'member_id = $1', [id(401)]), await count('public.store_join_profiles', 'member_id = $1', [id(402)])], [0, 1], 'join profile copy of account');
 const laborers = (await db.query('SELECT name, phone IS NULL AS gone FROM public.daily_laborers ORDER BY id')).rows;
 check(laborers.map(r => [r.name, r.gone]), [['가상일용옛', true], ['가상일용최근', false], ['가상일용무근무옛', true], ['가상일용무근무새', false], ['가상일용4년', true]],
@@ -384,15 +417,28 @@ await rejects(db.transaction(async tx => {
   throw new Error(`QA_ROLLBACK audited=${audited}`);
 }), /QA_ROLLBACK audited=1/, 'logged-in session cannot skip payroll delete audit');
 
-// 경계: 급여 명세는 대상 월 첫날이 기준 날짜(서울 오늘 - 5년) 전이면 지운다. 기준 날짜가 그 달 1일이면 그 달은 남는다.
+// 경계: 급여 명세는 대상 월 끝날이 기준 날짜(서울 오늘 - 5년) 전일 때만 지운다(사용자 결정 12-04).
+//   기준 날짜가 든 달의 명세는 남고, 그 명세가 다루는 일별 근무와 그 달에 적용되던 급여 조건도 함께 남는다.
+//   같은 달이라도 명세가 없는 직원의 일별 근무는 근무일 기준으로 지운다.
+const CD = `((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years')::date`;
+const CM = `date_trunc('month', ${CD})::date`;
 await db.exec(`DROP TRIGGER qa_block_delete ON public.attendance; UPDATE private.retention_settings SET batch_limit = 5000;
   INSERT INTO public.payroll(id, store_id, employee_id, year_month) VALUES
-  ('${id(114)}', '${store}', '${emp.active}', to_char(((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years')::date, 'YYYY-MM')),
-  ('${id(115)}', '${store}', '${emp.active}', to_char(((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years' + interval '1 month')::date, 'YYYY-MM'));`);
-const cutoffIsFirst = (await one(`SELECT extract(day FROM ((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years')::date) = 1 AS f`)).f;
+  ('${id(114)}', '${store}', '${emp.active}', to_char(${CD}, 'YYYY-MM')),
+  ('${id(116)}', '${store}', '${emp.active}', to_char((${CM} - 1), 'YYYY-MM'));
+  INSERT INTO public.payroll_daily_work(id, store_id, employee_id, work_date) VALUES
+  ('${id(131)}', '${store}', '${emp.active}', ${CM}), ('${id(132)}', '${store}', '${emp.resigned1y}', ${CM});
+  INSERT INTO public.employee_wage_history(id, store_id, employee_id, effective_date) VALUES
+  ('${id(261)}', '${store}', '${id(30)}', (${CM} - interval '2 months')::date), ('${id(262)}', '${store}', '${id(30)}', (${CM} - interval '1 month')::date),
+  ('${id(263)}', '${store}', '${id(30)}', ${CD});`);
+const cutoffIsFirst = (await one(`SELECT extract(day FROM ${CD}) = 1 AS f`)).f;
 await one('SELECT private.run_retention_purge()');
-check([await exists('public.payroll', id(114)), await exists('public.payroll', id(115))], [cutoffIsFirst, true],
-  'payroll of the cutoff month deleted (kept only when cutoff is the 1st); next month kept');
+check([await exists('public.payroll', id(114)), await exists('public.payroll', id(116))], [true, false],
+  'payroll kept through the cutoff month (month end basis); previous month deleted');
+check([await exists('public.payroll_daily_work', id(131)), await exists('public.payroll_daily_work', id(132))], [true, cutoffIsFirst],
+  'daily work kept while its month payroll remains; without payroll deleted by work date');
+check([await exists('public.employee_wage_history', id(261)), await exists('public.employee_wage_history', id(262)), await exists('public.employee_wage_history', id(263))],
+  [false, !cutoffIsFirst, true], 'wage row applying in the kept cutoff month stays');
 
 // ---- 매장 파기: 레시피 사진 ----
 const photoA = `${purgeStore}/${id(601)}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`, photoC = `${purgeStore}/${id(601)}/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg`;
