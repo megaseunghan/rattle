@@ -7,7 +7,8 @@
 --      다시 맞춰 보는 검사(validate_daily_payroll_snapshot)가 깨지지 않는다(DAILY_WORK_REVIEW_REQUIRED).
 --      급여 조건 이력은 그 경계 전에 다음 조건으로 바뀐 줄만 지우고, 재직자의 최초 조건과 현재 조건은 남긴다.
 --      처리 안 된 출퇴근 알림이 가리키는 출퇴근 줄은 남긴다(알림이 외래키 CASCADE로 같이 지워지지 않게 — 처리될 때까지 보관).
---      인건비 반영 실패 기록(attendance_work_sync state='failed')과 그날의 출퇴근 줄·일별 근무도 남긴다(관리자가 다시 반영할 수 있게).
+--      인건비 반영 실패 기록(attendance_work_sync state='failed')과 그날의 출퇴근 줄·일별 근무·그날 적용되던 급여 조건 줄도 남긴다
+--      (관리자가 다시 반영할 수 있게).
 --      그 기록이 남은 직원은 ②-2(조건 이력 삭제·멤버 행·이름 가림·계정 연결 끊기·연결 단서 정리)를 모두 기다린다.
 --      오래된 실패 기록은 운영 점검(health.sql)에 드러난다.
 --   ② 퇴사 직원 연락처·계좌 3년 — 퇴사한 날(employees.resigned_at, 이 파일에서 추가)부터. 일용근로자는 마지막 근무일부터
@@ -28,6 +29,7 @@
 --        해결된 알림과 그 출퇴근 줄은 일반 기간 규칙으로 지워진다. 퇴사 때 '퇴근 기록이 없어요'를 해결하는 경로는 없다
 --        (퇴사 자동 해결은 휴대폰 변경 알림뿐). 그 직원의 출퇴근·정정이 다시 들어오면 알림이 다시 열릴 수 있으나 문구는 가린 채이고
 --        다음 실행이 다시 해결한다. 두 처리는 직원 ID로 찾으므로 계정 연결을 끊은 뒤에도 다음 실행이 이어서 한다.
+--        해결한 알림이 가리키던 출퇴근 줄(작성자 계정 칸)은 같은 실행의 ①이 이미 지나간 뒤라 다음 실행에 지워진다(하루 지연).
 --      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
 --      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성.
 --      남은 급여 명세·일별 근무·일용 지급이 있으면 그 기록이 지워진 뒤에 가린다. 급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다.
@@ -445,7 +447,9 @@ BEGIN
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work', 'public.payroll_daily_work',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work t WHERE t.work_date < $2'
-      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id)'
+      -- 반영 실패 때 실제 함수는 daily_work_id를 비우므로(20261119130000) 실패한 날은 직원·근무일로도 지킨다.
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id'
+      ||   ' OR (w.employee_id = t.employee_id AND w.work_date = t.work_date AND w.state = ''failed''))'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work_history', 'public.payroll_daily_work_history',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work_history t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
@@ -483,6 +487,10 @@ BEGIN
       ||   ' AND n.effective_date > t.effective_date AND n.effective_date <= $2)'
       || ' AND NOT (EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.employee_id AND e.is_active)'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history o WHERE o.employee_id = t.employee_id AND o.effective_date < t.effective_date))'
+      -- 반영 실패한 날에 적용되던 조건 줄은 남긴다(다시 반영할 때 그날 시급이 필요하다).
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.employee_id = t.employee_id AND w.state = ''failed'''
+      ||   ' AND t.effective_date <= w.work_date AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history n2'
+      ||   ' WHERE n2.employee_id = t.employee_id AND n2.effective_date > t.effective_date AND n2.effective_date <= w.work_date))'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'daily_labor_entries', 'public.daily_labor_entries',
       'SELECT t.ctid AS row_ref FROM public.daily_labor_entries t WHERE t.work_date < $2'

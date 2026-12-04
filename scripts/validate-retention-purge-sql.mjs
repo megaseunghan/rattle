@@ -165,7 +165,8 @@ await db.exec(`INSERT INTO public.payroll_work_submissions(id, store_id, employe
   INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, daily_work_id) VALUES
   ('${emp.active}', '${store}', ${y(6)}, '${id(121)}'), ('${emp.active}', '${store}', ${y(1)}, '${id(122)}');
   -- 반영 실패 기록(처리 안 된 '인건비 반영 실패' 알림의 근거)은 기간이 지나도 남고, 가리키는 일별 근무도 남는다.
-  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, daily_work_id, state) VALUES ('${emp.active}', '${store}', ${y(6)} + 2, '${id(124)}', 'failed');`);
+  -- 실제 함수는 반영 실패 때 daily_work_id를 비우므로 일별 근무는 직원·근무일로만 묶인다.
+  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, daily_work_id, state) VALUES ('${emp.active}', '${store}', ${y(6)} + 2, NULL, 'failed');`);
 
 // 출퇴근: 같은 날 정정 묶음(원래 줄 + 정정 줄) / 기간 안 정정 줄이 가리키는 옛 줄 / 남는 정정 요청이 가리키는 옛 줄 / 최근 줄
 await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, supersedes_id) VALUES
@@ -601,6 +602,8 @@ await db.exec(`SET qa.is_admin = 'off';
   UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(47)}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
   INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${id(47)}', '${store}', '2020-03-09', 'failed');
+  INSERT INTO public.employee_wage_history(id, store_id, employee_id, effective_date) VALUES
+  ('${id(264)}', '${store}', '${id(47)}', '2018-01-01'), ('${id(265)}', '${store}', '${id(47)}', '2020-01-01'), ('${id(266)}', '${store}', '${id(47)}', '2021-01-01');
   INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_work_date) VALUES
   ('${id(524)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상반영실패님 · 3월 9일 · 퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요',
    '${id(47)}', '2020-03-09');`);
@@ -608,9 +611,12 @@ const failedState = async () => [await one('SELECT name, user_id IS NOT NULL AS 
   await exists('public.store_members', id(419)), await one('SELECT message LIKE $2 AS masked, resolved_at IS NOT NULL AS resolved FROM public.notifications WHERE id = $1', [id(524), '(퇴사 직원)%'])];
 await one('SELECT private.run_retention_purge()');
 check(await failedState(), [{ name: '가상반영실패', linked: true, wage: true }, true, { masked: false, resolved: false }], 'failed sync left: resigned 5y step waits entirely');
+const wageIds = async () => (await db.query('SELECT id FROM public.employee_wage_history WHERE employee_id = $1 ORDER BY effective_date', [id(47)])).rows.map(r => r.id);
+check(await wageIds(), [id(265), id(266)], 'wage row in effect on the failed date kept (older replaced row deleted)');
 await db.exec(`UPDATE private.attendance_work_sync SET state = 'completed' WHERE employee_id = '${id(47)}'`);
 await one('SELECT private.run_retention_purge()');
 check(await failedState(), [{ name: '(퇴사 직원)', linked: false, wage: false }, false, { masked: true, resolved: true }], 'after failed sync handled: next run masks, deletes member, unlinks, resolves notice');
+check(await wageIds(), [], 'after failed sync handled: remaining wage rows deleted');
 
 // 경계: 모든 근무 기록은 그 날짜가 속한 달이 끝난 날이 기준 날짜(서울 오늘 - 5년) 전일 때만 지운다(사용자 결정 12-04).
 //   기준 날짜가 든 달의 명세·일별 근무·출퇴근은 남고, 그 달에 적용되던 급여 조건도 남는다. 그 전 달은 지운다.
