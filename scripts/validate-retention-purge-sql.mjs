@@ -516,6 +516,23 @@ await db.exec('DROP TRIGGER qa_block_member ON public.store_members');
 await one('SELECT private.run_retention_purge()');
 check([await one('SELECT user_id, name FROM public.employees WHERE id = $1', [id(39)]), await one('SELECT applicant_name, left_at IS NOT NULL AS l FROM public.store_members WHERE id = $1', [id(415)])],
   [{ user_id: null, name: '(퇴사 직원)' }, { applicant_name: null, l: true }], 'next run processes member row then unlinks');
+// 관리자 멤버 행(신청 이름·연락처·신청서 사본 있음, 빠진 시각 없음) + 6년 전 퇴사한 연결 직원: 한 번 실행으로 멤버 행을 비우고(빠진 시각은 그대로)
+// 신청서 사본을 지운 뒤 직원 행 계정 연결을 끊는다(조용히 영원히 미뤄지지 않음).
+await db.exec("SET qa.is_admin = 'on'");
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상관리자퇴사', false)`, [id(41), store, id(42)]);
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, role, applicant_name, phone, user_email) VALUES ($1, $2, $3, 'approved', 'admin', '가상관리자퇴사', '01000000042', 'qa-admin@example.invalid')`,
+  [id(416), store, id(42)]);
+await db.query(`INSERT INTO public.store_join_profiles(member_id, store_id, applicant_user_id, bank_name, account_number) VALUES ($1, $2, $3, '가상은행', 'enc:v1:0416:i')`, [id(416), store, id(42)]);
+await db.exec(`SET qa.is_admin = 'off';
+  ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
+  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(41)}';
+  ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;`);
+await one('SELECT private.run_retention_purge()');
+check([await one('SELECT user_id, name FROM public.employees WHERE id = $1', [id(41)]),
+  await one('SELECT applicant_name, phone, user_email, left_at FROM public.store_members WHERE id = $1', [id(416)]),
+  await count('public.store_join_profiles', 'member_id = $1', [id(416)])],
+  [{ user_id: null, name: '(퇴사 직원)' }, { applicant_name: null, phone: null, user_email: null, left_at: null }, 0],
+  'admin member + resigned staff: member cleared, profile deleted, then unlinked in one run');
 
 // 경계: 모든 근무 기록은 그 날짜가 속한 달이 끝난 날이 기준 날짜(서울 오늘 - 5년) 전일 때만 지운다(사용자 결정 12-04).
 //   기준 날짜가 든 달의 명세·일별 근무·출퇴근은 남고, 그 달에 적용되던 급여 조건도 남는다. 그 전 달은 지운다.

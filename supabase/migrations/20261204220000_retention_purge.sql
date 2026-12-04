@@ -568,10 +568,12 @@ BEGIN
       -- 남은 급여 명세·일별 근무가 있으면 그 기록이 지워질 때까지 이름과 급여 값을 둔다(보관 중인 명세가 '(퇴사 직원)'으로 보이지 않게).
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.id)'
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)'
-      -- 같은 계정의 멤버 행 처리(빠진 시각·신청 이름)가 끝난 뒤에만 한다. 잠금·배치 한도로 멤버 행이 밀리면 다음 실행에 다시 시도한다
-      -- (연결을 먼저 끊으면 멤버 행을 다시 찾을 수 없어 이름이 영구히 남는다).
+      -- 같은 계정의 멤버 행 처리(연락처·신청서 사본·빠진 시각·신청 이름)가 끝난 뒤에만 한다. 잠금·배치 한도·오류로 밀리면
+      -- 다음 실행에 다시 시도한다(연결을 먼저 끊으면 그 행들을 계정으로 다시 찾을 수 없어 영구히 남는다).
       || ' AND NOT EXISTS (SELECT 1 FROM public.store_members m WHERE m.store_id = t.store_id AND m.user_id = t.user_id AND m.status = ''approved'''
-      ||   ' AND (m.applicant_name IS NOT NULL OR (m.left_at IS NULL AND m.role IS DISTINCT FROM ''admin''))'
+      ||   ' AND (m.applicant_name IS NOT NULL OR m.phone IS NOT NULL OR m.user_email IS NOT NULL'
+      ||     ' OR (m.left_at IS NULL AND m.role IS DISTINCT FROM ''admin'')'
+      ||     ' OR EXISTS (SELECT 1 FROM public.store_join_profiles p WHERE p.member_id = m.id))'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.owner_id = m.user_id))' || live,
       'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL, user_id = NULL', v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
