@@ -14,6 +14,7 @@ import { LedgerDayList, type LedgerDayItem, type LedgerSort } from '../ledger/Le
 import { LedgerNote } from '../ledger/LedgerNote';
 import { LedgerSummaryCard, type LedgerSummaryState } from '../ledger/LedgerSummaryCard';
 import { PosDaySheet } from './PosDaySheet';
+import { posItemsHref } from '../../utils/posItemsRange';
 
 export interface PosSalesViewProps {
   month: string;
@@ -32,7 +33,9 @@ export interface PosSalesViewProps {
 }
 
 function openItems(summary: DailySummary): void {
-  router.push(`/pos/${summary.date}?from=${encodeURIComponent(summary.dateFrom)}&to=${encodeURIComponent(summary.dateTo)}`);
+  // 서버 범위의 '+' 시간대는 주소에서 공백으로 바뀌므로 Z 형식으로 넘긴다(posItemsRange).
+  const href = posItemsHref(summary.date, summary.dateFrom, summary.dateTo);
+  if (href) router.push(href);
 }
 
 function syncTimeLabel(iso: string, today: string): string {

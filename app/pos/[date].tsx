@@ -14,15 +14,18 @@ import { PurchaseAppBar } from '../../lib/components/purchase/PurchaseUi';
 import { formatDayLabel } from '../../lib/calendar/monthGrid';
 import { usePosAnalytics } from '../../lib/hooks/usePosAnalytics';
 import { posDayRows, type PosDayRow } from '../../lib/utils/posDayItems';
+import { parsePosRangeParam } from '../../lib/utils/posItemsRange';
 
 const DATE_PARAM = /^\d{4}-\d{2}-\d{2}$/;
 const won = (amount: number) => Math.round(amount).toLocaleString('ko-KR');
 
 export default function PosDateScreen() {
   const { date, from, to } = useLocalSearchParams<{ date: string; from: string; to: string }>();
-  // 예전 '/pos/new' 같은 날짜가 아닌 주소나 조회 범위가 없는 주소는 매출 화면으로 돌려보낸다.
-  if (!DATE_PARAM.test(String(date ?? '')) || !from || !to) return <Redirect href="/pos" />;
-  return <PosDateContent date={String(date)} from={String(from)} to={String(to)} />;
+  // 범위의 '+' 시간대는 주소 해석에서 공백으로 바뀌어 올 수 있어 되돌려 읽는다(posItemsRange).
+  const range = { from: parsePosRangeParam(from), to: parsePosRangeParam(to) };
+  // 예전 '/pos/new' 같은 날짜가 아닌 주소나 조회 범위가 없거나 읽을 수 없는 주소는 매출 화면으로 돌려보낸다.
+  if (!DATE_PARAM.test(String(date ?? '')) || !range.from || !range.to || range.from >= range.to) return <Redirect href="/pos" />;
+  return <PosDateContent date={String(date)} from={range.from} to={range.to} />;
 }
 
 function ItemRow({ row, first }: { row: PosDayRow; first: boolean }) {

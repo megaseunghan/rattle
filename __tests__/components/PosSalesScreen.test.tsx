@@ -141,4 +141,17 @@ describe('POS 매장', () => {
     fireEvent.press(screen.getByRole('button', { name: `${previousLabel} 1일 매출 120,000원, 주문 7건` }));
     expect(screen.getByText('품목별로 보기')).toBeTruthy();
   });
+
+  it("품목별로 보기는 서버 범위의 '+' 시간대를 주소에 넣지 않고 Z 형식으로 넘긴다(2026-12-04 S24 '+' 오류)", async () => {
+    const { router } = require('expo-router');
+    mockSummaries = [{ date: `${previous}-01`, dateFrom: `${previous}-01T00:00:00+09:00`, dateTo: `${previous}-02T00:00:00+09:00`, totalAmount: 120000, orderCount: 7 }];
+    await openPreviousMonth();
+    expect(await screen.findByText('주문 7건')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: `${previousLabel} 1일 매출 120,000원, 주문 7건` }));
+    fireEvent.press(screen.getByText('품목별로 보기'));
+    const from = new Date(`${previous}-01T00:00:00+09:00`).toISOString();
+    const to = new Date(`${previous}-02T00:00:00+09:00`).toISOString();
+    expect(router.push).toHaveBeenCalledWith(`/pos/${previous}-01?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+    expect(String((router.push as jest.Mock).mock.calls.at(-1)?.[0])).not.toContain('%2B');
+  });
 });
