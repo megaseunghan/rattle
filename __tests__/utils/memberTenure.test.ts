@@ -1,4 +1,4 @@
-import { currentMemberRoleLabel, leftMemberCaption, LEFT_MEMBER_FALLBACK_NAME, splitMembersByTenure } from '../../lib/utils/memberTenure';
+import { canReceiveOwnership, currentMemberRoleLabel, leftMemberCaption, LEFT_MEMBER_FALLBACK_NAME, splitMembersByTenure } from '../../lib/utils/memberTenure';
 import type { EmployeeWithResignedAt, StoreMemberWithLeftAt } from '../../lib/types/memberTenure';
 
 const member = (id: string, userId: string, extra: Partial<StoreMemberWithLeftAt> = {}): StoreMemberWithLeftAt => ({
@@ -97,6 +97,15 @@ describe('currentMemberRoleLabel', () => {
     expect(currentMemberRoleLabel(member('m2', 'u2'), [employee('e', 'u2', true)], ctx)).toBe('직원');
     expect(currentMemberRoleLabel(member('m-owner', 'owner'), [], ctx)).toBe('사장');
     expect(currentMemberRoleLabel(member('m-manager', 'u9'), [], ctx)).toBe('점장');
+  });
+});
+
+describe('canReceiveOwnership', () => {
+  test('재직 직원 행이나 관리자 멤버 행이 있어야 받을 수 있다(서버 234000과 같은 기준)', () => {
+    expect(canReceiveOwnership(member('m1', 'u1'), [employee('e1', 'u1', true)])).toBe(true);
+    expect(canReceiveOwnership(member('m1', 'u1'), [employee('e1', 'u1', false)])).toBe(false);
+    expect(canReceiveOwnership(member('m1', 'u1'), [])).toBe(false);
+    expect(canReceiveOwnership(member('m1', 'u1', { role: 'admin' }), [])).toBe(true);
   });
 });
 

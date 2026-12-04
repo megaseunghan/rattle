@@ -38,6 +38,7 @@ try {
       role text NOT NULL DEFAULT 'member', status text NOT NULL, UNIQUE(store_id,user_id));
     CREATE TABLE employees(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL REFERENCES stores(id), user_id uuid,
       is_active boolean NOT NULL DEFAULT true, employment_type text NOT NULL DEFAULT 'regular');
+    CREATE UNIQUE INDEX uq_employees_store_user ON employees(store_id,user_id) WHERE user_id IS NOT NULL; -- 실제 색인: 재입사는 같은 행을 다시 활성화
     CREATE TABLE private.store_managers(store_id uuid PRIMARY KEY, member_id uuid, employee_id uuid, user_id uuid, revision bigint NOT NULL DEFAULT 0);
     CREATE TABLE private.store_owner_transfers(transaction_id bigint, store_id uuid, previous_owner_id uuid, next_owner_id uuid);
     CREATE FUNCTION is_store_member(sid uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$ SELECT false $$;
@@ -73,7 +74,7 @@ try {
     await db.query('INSERT INTO store_members VALUES($1,$2,$3,$4,$5)', [m[key], store, u[key], role, status]);
   }
   await db.query(`INSERT INTO employees(store_id,user_id,is_active,employment_type) VALUES
-    ($1,$2,true,'regular'), ($1,$3,false,'regular'), ($1,$4,false,'regular'), ($1,$4,true,'regular'), ($1,$5,true,'part_time')`,
+    ($1,$2,true,'regular'), ($1,$3,false,'regular'), ($1,$4,false,'regular'), ($1,$5,true,'part_time')`,
     [store, u.staff, u.resigned, u.rehired, u.part]);
 
   // 적용 전: 퇴사자에게도 넘어간다(고치려는 경로).
@@ -82,6 +83,9 @@ try {
   await db.exec(await migration('20261204233000_resigned_member_access.sql'));
   const sql = await migration('20261204234000_transfer_owner_current_member.sql');
   await db.exec(sql); await db.exec(sql); // 재실행 안전
+  check('rehired before reactivation rejected', await transfer(u.owner, m.rehired), { ok: false, code: 'OWNERSHIP_CURRENT_MEMBER_REQUIRED' });
+  // 재입사: 같은 직원 행을 다시 활성화한다.
+  await db.query('UPDATE employees SET is_active=true WHERE user_id=$1', [u.rehired]);
 
   const denied = code => ({ ok: false, code });
   check('resigned target rejected', await transfer(u.owner, m.resigned), denied('OWNERSHIP_CURRENT_MEMBER_REQUIRED'));
@@ -91,7 +95,7 @@ try {
   check('non-owner caller rejected', await transfer(u.staff, m.part), denied('OWNERSHIP_OWNER_REQUIRED'));
   check('active staff accepted', await transfer(u.owner, m.staff), { ok: true, owner: u.staff });
   check('active part-timer accepted', await transfer(u.owner, m.part), { ok: true, owner: u.part });
-  check('rehired (inactive + active rows) accepted', await transfer(u.owner, m.rehired), { ok: true, owner: u.rehired });
+  check('rehired (same row reactivated) accepted', await transfer(u.owner, m.rehired), { ok: true, owner: u.rehired });
   check('admin member row without employee accepted', await transfer(u.owner, m.admin), { ok: true, owner: u.admin });
 
   // 퇴사 처리 뒤 바로 막히고, 다시 활성이면 다시 된다.

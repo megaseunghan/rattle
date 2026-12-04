@@ -7,6 +7,9 @@
 --   대상이 관리자 행이 아니면 재직 직원 행을 FOR SHARE로 잡아, 확인과 이전 사이에 그 직원이 퇴사 처리되지 못하게 한다
 --   (퇴사 처리 UPDATE는 이 거래가 끝날 때까지 기다린다). 잠금 순서: 계정(KEY SHARE) → 멤버 행(SHARE) → 직원 행(SHARE) → 매장(UPDATE).
 --   직원 행을 매장보다 먼저 잡는다. 직원 퇴사 트리거(점장 해제)는 직원 행 → 점장 상태 순으로 잡고 매장 행은 잡지 않는다.
+--   예외(#209 20261204220000과 함께 적용할 때): 직원 행 삭제 뒤 트리거가 같은 계정의 멤버 행을 고쳐(직원 → 멤버 순)
+--   같은 사람에게 이전하는 중에 그 직원 행을 지우면 교착이 날 수 있다. PostgreSQL이 한쪽을 40P01로 끝내고 자료는 그대로다.
+--   기존 set_store_manager(멤버 → 직원 순)도 같은 성질이라 드문 경우로 두고 받아들인다.
 -- 오류: 고정 코드 OWNERSHIP_CURRENT_MEMBER_REQUIRED(기존 OWNERSHIP_* 코드와 같이 기본 SQLSTATE).
 --   앱은 lib/utils/error.ts ACTION_MESSAGES로 안내 문구를 보인다.
 -- 권한: SECURITY DEFINER·search_path 그대로. REVOKE ALL ... FROM PUBLIC, anon, authenticated, service_role 뒤 authenticated에만 EXECUTE.

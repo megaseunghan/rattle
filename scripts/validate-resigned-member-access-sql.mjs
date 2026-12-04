@@ -29,6 +29,7 @@ try {
       role text NOT NULL DEFAULT 'member', status text NOT NULL, UNIQUE(store_id,user_id));
     CREATE TABLE employees(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL REFERENCES stores(id), user_id uuid,
       is_active boolean NOT NULL DEFAULT true, employment_type text NOT NULL DEFAULT 'regular');
+    CREATE UNIQUE INDEX uq_employees_store_user ON employees(store_id,user_id) WHERE user_id IS NOT NULL; -- 실제 색인: 재입사는 같은 행을 다시 활성화
     CREATE TABLE private.store_managers(store_id uuid PRIMARY KEY, member_id uuid, employee_id uuid, user_id uuid, revision bigint NOT NULL DEFAULT 0);
     CREATE FUNCTION is_store_member(sid uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
       SELECT EXISTS (SELECT 1 FROM stores WHERE id = sid AND owner_id = auth.uid() AND deleted_at IS NULL
@@ -77,7 +78,7 @@ try {
   }
   await db.query('INSERT INTO store_members(store_id,user_id,role,status) VALUES($1,$2,$3,$4)', [s.deleted, u.staff, 'member', 'approved']);
   await db.query(`INSERT INTO employees(store_id,user_id,is_active,employment_type) VALUES
-    ($1,$2,true,'regular'), ($1,$3,false,'part_time'), ($1,$4,false,'regular'), ($1,$4,true,'part_time'),
+    ($1,$2,true,'regular'), ($1,$3,false,'part_time'), ($1,$4,false,'part_time'),
     ($1,$5,true,'regular'), ($1,$6,true,'regular'), ($7,$2,true,'regular')`,
     [s.main, u.staff, u.resigned, u.rehired, u.pending, u.manager, s.deleted]);
   await db.query("INSERT INTO employee_schedules(store_id, memo) VALUES ($1,'QA-RESIGNED 근무표')", [s.main]);
@@ -93,6 +94,8 @@ try {
 
   await db.exec(migration);
   await db.exec(migration); // 재실행 안전
+  // 재입사: 같은 직원 행을 다시 활성화한다.
+  await db.query('UPDATE employees SET is_active=true WHERE user_id=$1', [u.rehired]);
 
   const expected = { owner: true, staff: true, resigned: false, rehired: true, admin: true, unlinked: false, pending: false, outside: false, manager: true };
   for (const [key, ok] of Object.entries(expected)) {

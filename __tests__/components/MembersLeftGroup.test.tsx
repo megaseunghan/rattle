@@ -68,7 +68,8 @@ test('퇴사자가 없으면 떠난 사람 묶음을 보이지 않는다', () =>
   mockUseEmployees.mockReturnValue({ employees: mockEmployees.filter(e => e.is_active), loading: false, error: null, refetch: mockReload });
   const view = render(<MembersScreen />);
   expect(view.queryByLabelText(/떠난 사람/)).toBeNull();
-  // 직원 행이 없는 멤버는 기존처럼 현재 멤버에 두고 확인을 안내한다.
+  // 직원 행이 없는 멤버는 기존처럼 현재 멤버에 두고 확인을 안내한다. 서버가 거절하므로 소유권 이전 버튼은 없다.
   expect(view.getByText('가상 퇴사자')).toBeTruthy();
   expect(view.getByText('직원 정보를 확인해주세요')).toBeTruthy();
+  expect(view.getAllByText('소유권 이전')).toHaveLength(1);
 });

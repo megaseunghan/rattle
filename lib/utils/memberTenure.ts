@@ -83,3 +83,15 @@ export function currentMemberRoleLabel(
   if (!active) return '직원 정보를 확인해주세요';
   return active.employment_type === 'part_time' ? '파트타이머' : '직원';
 }
+
+/**
+ * 소유권을 받을 수 있는지. 서버 transfer_store_ownership(20261204234000)과 같은 기준이다:
+ * 관리자 멤버 행이거나 같은 계정의 재직 직원 행이 있어야 한다(직원 정보 미연결 멤버는 서버가 거절).
+ */
+export function canReceiveOwnership(
+  member: StoreMemberWithLeftAt,
+  employees: readonly EmployeeWithResignedAt[],
+): boolean {
+  if (member.role === 'admin') return true;
+  return employees.some(e => e.is_active && !!member.user_id && e.user_id === member.user_id);
+}

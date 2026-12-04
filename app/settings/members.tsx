@@ -20,7 +20,7 @@ import { getErrorMessage } from '../../lib/utils/error';
 import { rejectedLabel } from '../../lib/utils/memberLabels';
 import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
 import { DeviceApprovalSection } from '../../lib/components/members/DeviceApprovalSection';
-import { currentMemberRoleLabel, leftMemberCaption, splitMembersByTenure } from '../../lib/utils/memberTenure';
+import { canReceiveOwnership, currentMemberRoleLabel, leftMemberCaption, splitMembersByTenure } from '../../lib/utils/memberTenure';
 
 export default function MembersScreen() {
   const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
@@ -244,7 +244,7 @@ export default function MembersScreen() {
                       </View>
                     </View>
                   </View>
-                  {employeesReady && access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && (
+                  {employeesReady && access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && canReceiveOwnership(m, employees) && (
                     <TouchableOpacity disabled={busy} onPress={() => handleTransfer(m)} style={styles.rejectBtn}>
                       <Text style={styles.rejectBtnText}>소유권 이전</Text>
                     </TouchableOpacity>
