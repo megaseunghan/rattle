@@ -297,11 +297,11 @@ BEGIN
       'SELECT t.ctid AS row_ref FROM public.payroll_work_history t WHERE ' || format(month_end, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_work_submissions', 'public.payroll_work_submissions',
       'SELECT t.ctid AS row_ref FROM public.payroll_work_submissions t WHERE ' || format(month_end, 't.year_month')
-      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.work_submission_id = t.id AND NOT ' || format(month_end, 'p.year_month') || ')'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.work_submission_id = t.id)'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work', 'public.payroll_daily_work',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work t WHERE t.work_date < $2'
-      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id AND w.work_date >= $2)'
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id)'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work_history', 'public.payroll_daily_work_history',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work_history t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
@@ -339,7 +339,7 @@ BEGIN
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'daily_labor_payments', 'public.daily_labor_payments',
       'SELECT t.ctid AS row_ref FROM public.daily_labor_payments t WHERE t.paid_on < $2'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.payment_id = t.id AND e.work_date >= $2)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.payment_id = t.id)'
       || live, NULL, v_dry, v_lim, ct, cd);
   END IF;
 

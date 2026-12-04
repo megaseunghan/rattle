@@ -45,3 +45,11 @@ describe('레시피 사진 등 매장 파일(20261204221000)', () => {
     expect(removeStoreFiles).not.toHaveBeenCalled();
   });
 });
+it('증빙 임대가 끝난 뒤에 레시피 사진을 임대한다(동시 임대 경합 방지)', async () => {
+  const order: string[] = [];
+  const claimStoreFiles = jest.fn(async () => { order.push('files'); return []; });
+  claim.mockImplementation(async () => { await new Promise(r => setTimeout(r, 5)); order.push('evidence'); return []; });
+  const h = createEvidencePurgeHandler({ token: 'test', claim, remove, claimStoreFiles, removeStoreFiles: jest.fn() });
+  expect((await h(request('test'))).status).toBe(204);
+  expect(order).toEqual(['evidence', 'files']);
+});

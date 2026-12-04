@@ -278,10 +278,11 @@ check(forced.r.dry_run, true, 'cannot force deletion while switch is off');
 check(await snapshot(), before, 'dry-run changes nothing');
 const matched = Object.fromEntries(dry.r.results.map(r => [r.target, r.matched]));
 check(dry.r.results.every(r => r.affected === 0 && r.error === null), true, 'dry-run affected 0, no errors');
+// 참조하는 행이 지워진 뒤에야 지울 수 있는 표(제출·일별 근무·일용 지급)는 dry-run에서 0으로 센다(실제 실행에서는 같은 날 함께 지워짐).
 check(matched, {
-  attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 1, payroll_daily_work: 1, payroll_daily_work_history: 1,
+  attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 0, payroll_daily_work: 0, payroll_daily_work_history: 1,
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
-  employee_wage_history: 2, daily_labor_entries: 1, daily_labor_payments: 1,
+  employee_wage_history: 2, daily_labor_entries: 1, daily_labor_payments: 0,
   employees: 1, store_join_profiles: 1, daily_laborers: 3,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
