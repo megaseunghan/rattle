@@ -102,7 +102,7 @@ const s = StyleSheet.create({
   tabsScroll: { flex: 1 },
   tabs: { flexGrow: 1, justifyContent: 'flex-end', gap: 2 },
   tab: { minHeight: 44, minWidth: 44, paddingHorizontal: 8, alignItems: 'center', justifyContent: 'center' },
-  tabText: { fontFamily: Fonts.wantedMedium, fontSize: 16, color: Colors.gray400 },
+  tabText: { fontFamily: Fonts.wantedMedium, fontSize: 16, color: Colors.gray500 },
   tabTextOn: { fontFamily: Fonts.wantedBold, color: Colors.black },
   list: { backgroundColor: Colors.white, borderRadius: 24, paddingVertical: 4, paddingHorizontal: 20 },
   row: { minHeight: 60, paddingVertical: 10, justifyContent: 'center' },

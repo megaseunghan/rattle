@@ -4,6 +4,7 @@ import { Alert } from 'react-native';
 import { isWeekend } from '../../payroll';
 import { calculateDailyLaborEntry, kindDailyWage, type DailyLaborEntryInput } from '../../services/dailyLaborers';
 import { getErrorMessage } from '../../utils/error';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 import { Button } from '../ui/Button';
 import { DayStrip } from './DayStrip';
 import { LaborSheet } from './LaborSheet';
@@ -86,10 +87,7 @@ function EditableEntrySheet({ mode, visible, today, saving, onClose, onSave, onD
   function close() {
     if (saving) return;
     if (!dirty) { onClose(); return; }
-    Alert.alert('입력한 내용을 버릴까요?', '저장하지 않은 내용은 사라져요.', [
-      { text: '계속 입력', style: 'cancel' },
-      { text: '버리기', style: 'destructive', onPress: onClose },
-    ]);
+    confirmDiscard(onClose);
   }
 
   function chooseDate(date: string) {

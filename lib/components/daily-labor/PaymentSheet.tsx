@@ -1,6 +1,6 @@
 /* design-system: DESIGN.md — S54 'n건 지급 완료로 바꾸기' 시트. 앱은 송금하지 않고 지급일·지급 방법·공제만 기록한다. */
 import { useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Radius, Type } from '../../../constants/designTokens';
 import { Button } from '../ui/Button';
@@ -14,6 +14,7 @@ import {
   draftErrors, earliestPaidOn, hasEdits, resetDeduction, resolvePaidOn, setDeduction, totalNet, type PayDayChoice, type PaymentDraftGroup,
 } from './paymentDraft';
 import type { DailyLaborPaymentMethod } from '../../../types';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 
 export interface PaymentSubmit { paidOn: string; method: DailyLaborPaymentMethod; groups: PaymentDraftGroup[] }
 
@@ -57,10 +58,7 @@ export function PaymentSheet({ visible, initialGroups, nameOf, today, saving, on
   function close() {
     if (saving) return;
     if (!dirty) { onClose(); return; }
-    Alert.alert('입력한 내용을 버릴까요?', '지급 완료로 바꾸지 않고 닫아요.', [
-      { text: '계속 입력', style: 'cancel' },
-      { text: '버리기', style: 'destructive', onPress: onClose },
-    ]);
+    confirmDiscard(onClose, '지급 완료로 바꾸지 않고 닫아요.');
   }
 
   function chooseDay(next: PayDayChoice) {

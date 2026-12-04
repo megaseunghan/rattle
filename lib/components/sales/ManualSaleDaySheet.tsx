@@ -10,6 +10,7 @@ import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View 
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { formatDayLabel, formatWon } from '../../calendar/monthGrid';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 import { useConfirmLeave } from '../../hooks/useConfirmLeave';
 import type { ManualSaleSaveInput, ManualSaleSaveResult } from '../../hooks/useManualSaleSave';
 import { manualSaleTotal, validateManualDraft } from '../../sales/salesMonth';
@@ -76,10 +77,7 @@ export function ManualSaleDaySheet(props: ManualSaleDaySheetProps) {
   const close = () => {
     if (busy) return;
     if (!dirty) { props.onClose(); return; }
-    Alert.alert('작성 내용을 버릴까요?', '저장하지 않은 내용은 사라져요.', [
-      { text: '계속 작성', style: 'cancel' },
-      { text: '버리기', style: 'destructive', onPress: props.onClose },
-    ]);
+    confirmDiscard(props.onClose);
   };
   useEffect(() => { if (!date) setDirty(false); }, [date]);
   return <TitledSheet visible={!!date} title={title} onClose={close}>

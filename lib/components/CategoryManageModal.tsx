@@ -10,6 +10,7 @@ import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
 import { animateListChange } from '../utils/layoutAnimation';
 import { getErrorMessage } from '../utils/error';
+import { confirmDiscard } from '../utils/confirmDiscard';
 import { PrimaryButton } from './store-fill/FillParts';
 import { FALLBACK_CATEGORY } from './categoryCopy';
 
@@ -118,7 +119,13 @@ export function CategoryManageModal({ visible, onClose, onDismiss, title, remove
     ]);
   }
 
-  function close() { if (!inFlight.current) onClose(); }
+  /** 새 이름을 적던 중이거나 이름을 바꾸던 중이면 닫을 때 버릴지 묻는다(UX 검토 2번). */
+  const dirty = !!newName.trim() || (editing !== null && draft.trim() !== editing);
+  function close() {
+    if (inFlight.current) return;
+    if (dirty) { confirmDiscard(onClose); return; }
+    onClose();
+  }
 
   const editBody = editing !== null ? <View>
     <View style={s.header}>
