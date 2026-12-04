@@ -26,7 +26,8 @@
     ],
     "moduleNameMapper": {
       "^@expo/vector-icons$": "<rootDir>/__mocks__/@expo/vector-icons.js",
-      "^@expo/vector-icons/(.*)$": "<rootDir>/__mocks__/@expo/vector-icons.js"
+      "^@expo/vector-icons/(.*)$": "<rootDir>/__mocks__/@expo/vector-icons.js",
+      "^@react-native-kakao/(core|user)$": "<rootDir>/__mocks__/@react-native-kakao/$1.js"
     },
     "modulePathIgnorePatterns": [
       "<rootDir>/.worktrees/"
@@ -40,6 +41,8 @@
     "@noble/hashes": "2.4.0",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-community/datetimepicker": "9.1.0",
+    "@react-native-kakao/core": "3.2.0",
+    "@react-native-kakao/user": "3.2.0",
     "@supabase/supabase-js": "^2.99.3",
     "@tanstack/react-query": "^5.104.5",
     "expo": "^57.0.33",
