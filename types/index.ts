@@ -216,6 +216,8 @@ export interface StoreMember {
   role: 'admin' | 'member';
   status: 'pending' | 'approved' | 'rejected';
   created_at: string;
+  /** 거절 시각. 거절된 신청은 이름·연락처·이메일이 지워지고 이것만 남는다(20261204160000). 적용 전 서버에서는 없을 수 있다. */
+  rejected_at?: string | null;
 }
 
 export interface StoreJoinResult {

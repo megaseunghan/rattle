@@ -5,6 +5,7 @@ import { supabase } from '../supabase';
 import { readAllRows } from './readAllRows';
 import { UserFacingError } from '../utils/error';
 import { koreanDate } from '../utils/regularWages';
+import { logPersonalInfoAccess } from './personalInfoAccessLog';
 
 /** 세무사 전달용 급여·근무 기록 CSV. 계좌번호·주민번호는 넣지 않는다. 금액은 앱이 계산한 예상값이다. */
 export interface PayrollExportSources {
@@ -58,6 +59,11 @@ export function buildPayrollCsv(sources: PayrollExportSources): string {
   return '﻿' + [HEADER, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
+/** CSV에 들어가는 기록 줄 수(머리줄 제외). 접근 기록의 대상 수로 쓴다. */
+export function exportRowCount(sources: PayrollExportSources): number {
+  return sources.payrolls.length + sources.dailyWork.length + sources.laborEntries.length + sources.laborPayments.filter(p => !p.canceled_at).length;
+}
+
 export async function loadPayrollExportSources(storeId: string): Promise<PayrollExportSources> {
   const page = <T>(table: string, columns: string) => readAllRows<T>((from, to) =>
     supabase.from(table).select(columns).eq('store_id', storeId).order('id').range(from, to) as unknown as PromiseLike<{ data: T[] | null; error: unknown }>);
@@ -95,9 +101,15 @@ export async function sharePayrollCsv(storeId: string, storeName: string, yearMo
   let sources: PayrollExportSources;
   try { sources = await loadPayrollExportSources(storeId); }
   catch { throw new UserFacingError('기록을 불러오지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.'); }
-  const csv = buildPayrollCsv(yearMonth ? filterExportSourcesByMonth(sources, yearMonth) : sources);
+  const selected = yearMonth ? filterExportSourcesByMonth(sources, yearMonth) : sources;
+  const csv = buildPayrollCsv(selected);
   // Android 공유 시트는 파일을 붙이지 못한다. 급여 원문이 대화에 남지 않게 본문 공유는 하지 않는다.
   if (Platform.OS !== 'ios') throw new UserFacingError('지금은 iPhone에서만 내려받을 수 있어요.');
+  // 개인정보 접근 기록(묶음 1-9). 기록을 남기지 못하면 파일을 만들지 않는다(fail closed): 누가 언제 내려받았는지
+  // 확인할 수 없는 내보내기를 남기지 않기 위해서다.
+  try {
+    await logPersonalInfoAccess({ storeId, action: 'payroll_csv_export', targetKind: 'payroll', targetCount: exportRowCount(selected), scope: yearMonth ?? 'all' });
+  } catch { throw new UserFacingError('파일을 만들지 못했어요. 연결 상태를 확인하고 다시 시도해 주세요.'); }
   const safeName = storeName.replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 40) || 'store';
   const file = new File(Paths.cache, `rattle-payroll-${safeName}-${yearMonth ?? koreanDate()}.csv`);
   try {

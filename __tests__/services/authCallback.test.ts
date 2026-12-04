@@ -10,9 +10,18 @@ it('extracts a PKCE code and deduplicates browser/deep-link completion', async (
   expect(exchange).toHaveBeenCalledTimes(1);
   expect(exchange).toHaveBeenCalledWith('once');
 });
-it('preserves implicit token callbacks', async () => {
-  await completeAuthCallback('rattle:///#access_token=test-access&refresh_token=test-refresh', 'rattle:///');
-  expect(session).toHaveBeenCalledWith({ access_token: 'test-access', refresh_token: 'test-refresh' });
+it('ignores token links so a shared deep link cannot swap the signed-in account (security #2)', async () => {
+  // 보안 검토 재현 주소: 주소 검사는 통과하지만 세션을 바꾸면 안 된다.
+  await expect(completeAuthCallback('rattle:///#access_token=attacker-access&refresh_token=attacker-refresh', 'rattle:///')).resolves.toBe(false);
+  await expect(completeAuthCallback('rattle:///?access_token=attacker-access&refresh_token=attacker-refresh', 'rattle:///')).resolves.toBe(false);
+  await expect(completeAuthCallback('rattle://#access_token=attacker-access&refresh_token=attacker-refresh', 'rattle://')).resolves.toBe(false);
+  expect(session).not.toHaveBeenCalled();
+  expect(exchange).not.toHaveBeenCalled();
+});
+it('uses only the PKCE code when a link carries both a code and tokens', async () => {
+  await completeAuthCallback('rattle:///?code=mixed#access_token=attacker-access&refresh_token=attacker-refresh', 'rattle:///');
+  expect(exchange).toHaveBeenCalledWith('mixed');
+  expect(session).not.toHaveBeenCalled();
 });
 it('ignores unrelated routes and foreign origins', async () => {
   expect(await completeAuthCallback('https://evil.example/?code=x', 'rattle:///')).toBe(false);

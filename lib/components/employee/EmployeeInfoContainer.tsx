@@ -1,6 +1,7 @@
 /* design-system: DESIGN.md 「직원 정보 수정(S05)」 — 인건비 탭에서 여는 직원 정보. 저장·급여 변경·계좌 보기를 서비스에 잇는다. */
 import type { Employee } from '../../../types';
 import { revealAccountNumber } from '../../services/accountNumbers';
+import { useContactViewLog } from '../../hooks/useContactViewLog';
 import { changeEmployeeWage } from '../../services/employees';
 import { UserFacingError } from '../../utils/error';
 import { EmployeeInfoModal, type EmployeeStoreDefaults } from './EmployeeInfoModal';
@@ -21,6 +22,8 @@ export interface EmployeeInfoContainerProps {
 
 export function EmployeeInfoContainer({ employee, store, canDeactivate, update, deactivate, refresh, onClose, contactOnly = false }: EmployeeInfoContainerProps) {
   const part = employee.employment_type === 'part_time';
+  // 직원 정보(연락처·계좌 끝자리)를 열면 접근 기록을 남긴다(묶음 1-9).
+  useContactViewLog({ storeId: employee.store_id, targetKind: 'employee', targetId: employee.id, enabled: true });
   return <EmployeeInfoModal employee={employee} store={store} onClose={onClose} contactOnly={contactOnly}
     onSave={patch => update(employee.id, patch)}
     onChangeWage={async ({ amount, effectiveDate }) => {

@@ -17,6 +17,8 @@ import { useStoreMembers } from '../../lib/hooks/useStoreMembers';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
 import { JoinOnboardingReview, MemberApprovalChoice, MemberApprovalResult, StoreMember } from '../../types';
 import { getErrorMessage } from '../../lib/utils/error';
+import { rejectedLabel } from '../../lib/utils/memberLabels';
+import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
 
 export default function MembersScreen() {
   const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
@@ -81,7 +83,7 @@ export default function MembersScreen() {
   }
 
   function handleReject(member: StoreMember) {
-    Alert.alert('참여 거절', `${member.applicant_name ?? member.user_email ?? '신청자'} 님의 참여를 거절할까요?`, [
+    Alert.alert('참여 거절', `${member.applicant_name ?? member.user_email ?? '신청자'} 님의 참여를 거절할까요?\n거절하면 신청한 연락처·계좌·급여 정보는 지워져요.`, [
       { text: '취소', style: 'cancel' },
       { text: '거절', style: 'destructive', onPress: () => {
         if (scopeRef.current !== scope) return;
@@ -126,6 +128,9 @@ export default function MembersScreen() {
   const pending = useMemo(() => members.filter(m => m.status === 'pending'), [members]);
   const approved = useMemo(() => members.filter(m => m.status === 'approved'), [members]);
   const rejected = useMemo(() => members.filter(m => m.status === 'rejected'), [members]);
+  // 승인 대기 목록에 신청자 연락처가 보이면 접근 기록을 남긴다(묶음 1-9).
+  const pendingWithPhone = pending.filter(m => !!m.phone).length;
+  useContactViewLog({ storeId: store?.id, targetKind: 'store_members', targetCount: pendingWithPhone, enabled: canManageStore && !loading && pendingWithPhone > 0 });
 
   function handleInvite() {
     if (!store) return;
@@ -249,11 +254,11 @@ export default function MembersScreen() {
                       <AppIcon name="person-circle-outline" size={36} color={Colors.gray200} />
                       <View style={styles.rowInfo}>
                         <Text style={[styles.email, { color: Colors.gray400 }]}>
-                          {m.user_email ?? '알 수 없는 사용자'}
+                          {rejectedLabel(m)}
                         </Text>
                       </View>
                     </View>
-                    <TouchableOpacity disabled={busy} onPress={() => handleRemove(m)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${m.user_email ?? '거절된 멤버'} 제거`}>
+                    <TouchableOpacity disabled={busy} onPress={() => handleRemove(m)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${rejectedLabel(m)} 제거`}>
                       <AppIcon name="close-circle-outline" size={20} color={Colors.gray400} />
                     </TouchableOpacity>
                   </View>

@@ -25,6 +25,7 @@ import { RosterList } from '../../lib/components/daily-labor/RosterList';
 import { createPaymentDraft, type PaymentDraftGroup } from '../../lib/components/daily-labor/paymentDraft';
 import { shiftMonth } from '../../lib/components/daily-labor/format';
 import { useLedgerActions } from '../../lib/components/daily-labor/useLedgerActions';
+import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
 import type { DailyLaborEntry, DailyLaborer } from '../../types';
 
 const MONTH_PARAM = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -62,6 +63,8 @@ export default function DailyLaborersScreen() {
   const validSelected = useMemo(() => new Set([...selected].filter(id => pendingIds.has(id))), [selected, pendingIds]);
   const insuranceIds = useMemo(() => laborersAtInsuranceDays(entries), [entries]);
   const person = personId ? laborerById.get(personId) ?? null : null;
+  // 사람 화면에 연락처가 보이면 접근 기록을 남긴다(묶음 1-9).
+  useContactViewLog({ storeId: store?.id, targetKind: 'daily_laborer', targetId: person?.id ?? null, enabled: !!person?.phone });
   const detail = detailId ? payments.find(p => p.id === detailId) ?? null : null;
   const daysOf = useCallback((paymentId: string) => entries.filter(e => e.payment_id === paymentId).length, [entries]);
 
