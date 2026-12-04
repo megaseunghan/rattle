@@ -8,6 +8,7 @@ import { DeductionSheet, type DeductionEditTarget } from '../../lib/components/p
 import { QuickIngredientSheet } from '../../lib/components/purchase/QuickIngredientSheet';
 import { CategoryManageModal } from '../../lib/components/CategoryManageModal';
 import { RecipeCategorySheet } from '../../lib/components/recipe/RecipeManageSheets';
+import { BulkCategoryModal } from '../../lib/components/BulkCategoryModal';
 
 jest.mock('react-native-safe-area-context', () => {
   const { View } = jest.requireActual('react-native');
@@ -144,6 +145,52 @@ describe('레시피 카테고리 정리 시트', () => {
     fireEvent.press(screen.getByLabelText('음료 이름 바꾸기'));
     fireEvent.changeText(screen.getByLabelText('음료 새 이름'), '커피');
     fireEvent.press(screen.getAllByRole('button', { name: '닫기' })[1]);
+    expect(lastAlert()[0]).toBe('적은 내용을 버릴까요?');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('바깥에서 닫혔다가 다시 열면(매장 전환 등) 고치던 이름이 남지 않고 묻지도 않는다', () => {
+    const onClose = jest.fn();
+    const view = render(<RecipeCategorySheet {...base} onClose={onClose} />);
+    fireEvent.press(screen.getByLabelText('음료 이름 바꾸기'));
+    fireEvent.changeText(screen.getByLabelText('음료 새 이름'), '커피');
+    view.rerender(<RecipeCategorySheet {...base} visible={false} onClose={onClose} />);
+    view.rerender(<RecipeCategorySheet {...base} onClose={onClose} />);
+    expect(screen.queryByLabelText('음료 새 이름')).toBeNull();
+    fireEvent.press(screen.getAllByRole('button', { name: '닫기' })[1]);
+    expect(alert).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('이름을 바꾸던 중에 미분류로 넘어가면 먼저 묻는다', () => {
+    const onOpenUnclassified = jest.fn();
+    render(<RecipeCategorySheet {...base} unclassifiedCount={2} onOpenUnclassified={onOpenUnclassified} onClose={jest.fn()} />);
+    fireEvent.press(screen.getByLabelText('음료 이름 바꾸기'));
+    fireEvent.changeText(screen.getByLabelText('음료 새 이름'), '커피');
+    fireEvent.press(screen.getByText('미분류 2개'));
+    expect(lastAlert()[0]).toBe('적은 내용을 버릴까요?');
+    expect(onOpenUnclassified).not.toHaveBeenCalled();
+    act(() => { lastAlert()[2][1].onPress?.(); });
+    expect(onOpenUnclassified).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('미분류 일괄 수정 시트', () => {
+  const base = { visible: true, items: [{ id: 'a', name: '라떼' }], categories: ['음료'], onConfirm: jest.fn() };
+
+  it('아무것도 안 바꿨으면 닫기에 묻지 않는다', () => {
+    const onClose = jest.fn();
+    render(<BulkCategoryModal {...base} onClose={onClose} />);
+    fireEvent.press(screen.getByLabelText('일괄 분류 수정 닫기'));
+    expect(alert).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('카테고리를 골랐으면 닫기에 먼저 묻는다', () => {
+    const onClose = jest.fn();
+    render(<BulkCategoryModal {...base} onClose={onClose} />);
+    fireEvent.press(screen.getByText('음료'));
+    fireEvent.press(screen.getByLabelText('일괄 분류 수정 닫기'));
     expect(lastAlert()[0]).toBe('적은 내용을 버릴까요?');
     expect(onClose).not.toHaveBeenCalled();
   });

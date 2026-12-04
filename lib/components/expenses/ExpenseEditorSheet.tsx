@@ -140,8 +140,8 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   function pickCategory(next: ExpenseCategory) {
     if (next === '고정비') {
       if (!canWrite) return;
-      setVisible(false);
-      fixedEditor.current?.openNew();
+      const toFixed = () => { setVisible(false); fixedEditor.current?.openNew(); };
+      if (dirty) confirmDiscard(toFixed); else toFixed();
       return;
     }
     setCategory(next); setError('');

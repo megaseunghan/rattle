@@ -127,7 +127,7 @@ function NewRecipeScreenForm() {
   const detailsDirty = recipeDetailsChanged(details, savedDetails);
   const [loading, setLoading] = useState(isEdit);
   /** 고칠 레시피를 불러오지 못했을 때 안내. 화면을 닫지 않고 다시 불러오게 한다(UX 검토 6번). */
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // 새 재료를 등록하는 동안에는 레시피 저장을 막는다(새 재료가 빠진 채 저장되지 않게).
   const [savingIngredient, setSavingIngredient] = useState(false);
@@ -206,7 +206,11 @@ function NewRecipeScreenForm() {
         sellingPrice: String(data.selling_price), itemsKey: itemsKey(loadedItems),
       });
     } catch (e: unknown) {
-      setLoadError(getErrorMessage(e, '레시피를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'));
+      // 다른 매장의 레시피(UserFacingError)는 다시 불러와도 같으니 다시 시도 버튼을 두지 않는다.
+      setLoadError({
+        message: getErrorMessage(e, '레시피를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'),
+        retryable: !(e instanceof UserFacingError),
+      });
     } finally {
       setLoading(false);
     }
@@ -380,7 +384,7 @@ function NewRecipeScreenForm() {
     return (
       <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
         <PurchaseAppBar title={screenTitle} storeName={store?.name} onBack={() => router.back()} />
-        <ErrorMessage message={loadError} onRetry={() => { void loadOriginalRecipe(); }} />
+        <ErrorMessage message={loadError.message} onRetry={loadError.retryable ? () => { void loadOriginalRecipe(); } : undefined} />
       </SafeAreaView>
     );
   }

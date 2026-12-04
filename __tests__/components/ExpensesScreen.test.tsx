@@ -338,4 +338,22 @@ describe('적던 비용이 있으면 닫기 전에 묻는다(UX 검토 2번)', (
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(screen.queryByTestId('expense-editor')).toBeNull();
   });
+
+  it('고치기로 연 비용은 그대로 닫으면 묻지 않는다', async () => {
+    mockExpenses = { '2026-11': [expense('광고', '마케팅', 150_000, '2026-11-03')] };
+    await renderScreen();
+    fireEvent.press(screen.getByRole('button', { name: /^광고, 11월 3일/ }));
+    fireEvent.press(screen.getByText('취소'));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+  });
+
+  it('적던 중에 고정비 분류로 넘어가면 먼저 묻는다', async () => {
+    await openAdd();
+    fireEvent.changeText(screen.getByPlaceholderText('0'), '20');
+    fireEvent.press(screen.getByRole('radio', { name: '고정비' }));
+    expect((Alert.alert as jest.Mock).mock.calls[0][0]).toBe('적은 내용을 버릴까요?');
+    expect(screen.getByTestId('expense-editor')).toBeTruthy();
+  });
 });
+

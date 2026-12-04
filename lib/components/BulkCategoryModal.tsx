@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import {
   Modal, View, Text, StyleSheet, TouchableOpacity,
-  ScrollView, TextInput, ActivityIndicator,
+  ScrollView, TextInput, ActivityIndicator, Platform,
 } from 'react-native';
+import { confirmDiscard } from '../utils/confirmDiscard';
 import { AppIcon } from '../icons/AppIcon';
 import { Colors } from '../../constants/colors';
 
@@ -31,6 +32,11 @@ export function BulkCategoryModal({ visible, items, categories, onConfirm, onClo
   const isCustom = targetCategory === '__new__';
   const finalCategory = isCustom ? newCategory.trim() : targetCategory;
   const canConfirm = selectedIds.size > 0 && finalCategory.length > 0 && !saving;
+  // 처음엔 모두 고른 상태라, 카테고리를 골랐거나 고른 항목을 바꿨으면 닫기 전에 묻는다(UX 검토 2번).
+  const dirty = !saving && (targetCategory !== '' || newCategory.trim() !== '' || selectedIds.size !== items.length);
+  function requestClose() {
+    if (dirty) confirmDiscard(onClose); else onClose();
+  }
 
   function toggleItem(id: string) {
     setSelectedIds(prev => {
@@ -57,10 +63,12 @@ export function BulkCategoryModal({ visible, items, categories, onConfirm, onClo
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet"
+      // iOS pageSheet는 아래로 밀면 시트가 먼저 내려간 뒤 이 함수가 불려 되돌릴 수 없으니 그대로 닫는다. 묻는 건 Android 뒤로·닫기 단추.
+      onRequestClose={Platform.OS === 'ios' ? onClose : requestClose}>
       <View style={styles.container}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={onClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="일괄 분류 수정 닫기">
+          <TouchableOpacity onPress={requestClose} style={styles.closeBtn} accessibilityRole="button" accessibilityLabel="일괄 분류 수정 닫기">
             <AppIcon name="close" size={20} color={Colors.gray600} />
           </TouchableOpacity>
           <View style={styles.headerCenter}>

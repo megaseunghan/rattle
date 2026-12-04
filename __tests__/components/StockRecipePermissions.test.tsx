@@ -564,6 +564,8 @@ describe('S32 레시피 등록 실패 안내(UX 검토 6번)', () => {
     await renderAsync(<RecipeNew />);
     expect(screen.getByText('지금 매장의 레시피가 아니에요. 레시피 목록에서 다시 골라 주세요.')).toBeTruthy();
     expect(router.back).not.toHaveBeenCalled();
+    // 다시 불러와도 같으니 다시 시도 버튼을 두지 않는다
+    expect(screen.queryByText('다시 시도')).toBeNull();
   });
 
   it('저장에 실패하면 화면을 닫지 않고 적은 내용을 지키며 다음 행동을 알린다', async () => {

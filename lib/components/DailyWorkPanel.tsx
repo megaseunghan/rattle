@@ -15,6 +15,7 @@ import { useDailyWork } from '../hooks/useDailyWork';
 import { applyDailyPayroll, dailyWorkTotals, getDailyWorkHistory, parseDailyMinutes, reviewDailyWork, saveDailyWork } from '../services/dailyWork';
 import { getMyPayroll } from '../services/payroll';
 import { getErrorMessage } from '../utils/error';
+import { confirmDiscard } from '../utils/confirmDiscard';
 import { AppIcon } from '../icons/AppIcon';
 import { Button } from './ui';
 import { NumericText } from './ui/NumericText';
@@ -122,7 +123,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   function closeSheet() {
     if (busy) return;
     const close = () => { sheetRowId.current = null; setSheet(null); setHistory(null); setSheetMessage(null); };
-    if (dirty) Alert.alert('저장하지 않고 닫을까요?', leaveText, [{ text: '계속 고치기', style: 'cancel' }, { text: '닫기', onPress: close }]);
+    if (dirty) confirmDiscard(close, leaveText);
     else close();
   }
   async function save(dayOff: boolean) {
@@ -183,7 +184,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   }
   function close() {
     if (busy) return;
-    if (dirty) Alert.alert('저장하지 않고 닫을까요?', leaveText, [{ text: '계속 고치기', style: 'cancel' }, { text: '닫기', onPress: () => { bypass(); onClose?.(); } }]);
+    if (dirty) confirmDiscard(() => { bypass(); onClose?.(); }, leaveText);
     else onClose?.();
   }
   useEffect(() => { if (closeRequested) close(); }, [closeRequested]);
