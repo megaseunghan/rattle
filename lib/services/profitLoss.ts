@@ -339,9 +339,11 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
   const marketingExpense = expenses.filter(e => e.category === '마케팅').reduce((s, e) => s + e.amount, 0);
   const maintenanceExpense = expenses.filter(e => e.category === '시설보수').reduce((s, e) => s + e.amount, 0);
   const utilitiesExpense = expenses.filter(e => e.category === '공과금').reduce((s, e) => s + e.amount, 0);
+  // 기타(2026-12-04): 네 분류에 맞지 않는 그날 비용. 서버 get_financial_summaries_v2 변동비와 같은 범위.
+  const otherExpense = expenses.filter(e => e.category === '기타').reduce((s, e) => s + e.amount, 0);
   // 카드 수수료: 카드 매출 × 1.25% (자동 계산, 별도 입력 불필요)
   const cardFeeExpense = Math.round(cardRevenue * CARD_FEE_RATE);
-  const variableExpense = marketingExpense + maintenanceExpense + utilitiesExpense + cardFeeExpense;
+  const variableExpense = marketingExpense + maintenanceExpense + utilitiesExpense + otherExpense + cardFeeExpense;
 
   // 5. 이익
   // 2026-v2: 사업주 부담 4대보험(예상)도 영업이익에서 뺀다(서버 get_financial_summaries_v2와 같은 식). 확인 못 하면 비운다.
@@ -379,6 +381,7 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     marketingExpense,
     maintenanceExpense,
     utilitiesExpense,
+    otherExpense,
     cardFeeExpense,
     variableExpense,
     operatingProfit,

@@ -496,7 +496,8 @@ export interface PurchaseItemInput {
 }
 
 // 비용
-export type ExpenseCategory = '마케팅' | '고정비' | '시설보수' | '공과금';
+/** '기타'(2026-12-04): 네 분류에 맞지 않는 그날 비용. 무엇인지는 name에 적는다. */
+export type ExpenseCategory = '마케팅' | '고정비' | '시설보수' | '공과금' | '기타';
 
 export interface Expense {
   id: string;
@@ -538,8 +539,9 @@ export interface ProfitLoss {
   marketingExpense: number;
   maintenanceExpense: number;
   utilitiesExpense: number;
+  otherExpense: number;       // 기타(그날 비용)
   cardFeeExpense: number;     // 카드 수수료 (카드매출 × 1.25%, 자동 계산)
-  variableExpense: number;    // 마케팅+시설보수+공과금+카드수수료 합계
+  variableExpense: number;    // 마케팅+시설보수+공과금+기타+카드수수료 합계
   // 5. 이익
   operatingProfit: number | null;
   taxReserve: number;

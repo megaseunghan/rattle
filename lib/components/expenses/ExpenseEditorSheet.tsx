@@ -1,6 +1,6 @@
 /**
  * 비용 적기·고치기 시트(S06 v2). 예전 비용 패널(ExpensesPanel)의 저장 규칙을 그대로 옮겼다.
- * - 적기: 분류 네 버튼(사장·점장·정규직, 파트타이머는 이 시트를 열지 않음) + 이름 + 금액 + '쓴 날'(달력에서 누른 날, 이 달 안·오늘까지만 바꿀 수 있음).
+ * - 적기: 분류 다섯 버튼(고정비·공과금·마케팅·시설보수·기타, 사장·점장·정규직, 파트타이머는 이 시트를 열지 않음) + 이름 + 금액 + '쓴 날'(달력에서 누른 날, 이 달 안·오늘까지만 바꿀 수 있음).
  * - 고정비는 매달 반복 일정 편집기(RecurringFixedExpensesPanel)로 넘긴다.
  * - 저장 후 시트를 닫지 않고 증빙 첨부를 보인다('완료'로 닫기). 고치기에서 '항목 삭제'.
  * - 예전 월 단위 고정비 이월은 날짜를 모두 골라야 이번 달로 전체 복사한다(일부만 저장하지 않음).
@@ -60,6 +60,9 @@ type Mode = 'add' | 'edit' | 'copy';
 /** 'YYYY-MM-DD' ↔ 기기 Date(그날 정오, 시간대 경계 피하기) */
 const toDate = (value: string) => new Date(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)), 12);
 /** 연 시점 입력값과 비교해 '적던 내용'이 있는지 본다(닫을 때 버릴지 묻기, UX 검토 2번). */
+/** '기타'(2026-12-04)는 무엇에 쓴 돈인지 이름에 적는다(새 칸 없음). */
+const ETC_NAME_PLACEHOLDER = '예: 명절 수당';
+const ETC_NAME_HELP = '무엇에 쓴 돈인지 적어 주세요. 예: 명절 수당, 퇴직금 나눠 넣기, 직원 식대';
 const entrySnapshot = (category: ExpenseCategory | null, name: string, amount: string, date: string) => JSON.stringify([category, name, amount, date]);
 const copySnapshot = (dates: Record<string, string>) => JSON.stringify(dates);
 const fromDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -264,7 +267,9 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
                   </Pressable>;
                 })}
               </View>}
-              <Field editable={!locked} label="이름" value={name} onChangeText={setName} placeholder="예: 인스타그램 광고, 전기 요금" />
+              <Field editable={!locked} label="이름" value={name} onChangeText={setName}
+                placeholder={category === '기타' ? ETC_NAME_PLACEHOLDER : '예: 인스타그램 광고, 전기 요금'}
+                helpText={category === '기타' ? ETC_NAME_HELP : undefined} />
               <Field editable={!locked} label="금액" value={amount} onChangeText={setAmount} placeholder="0" keyboardType="numeric" />
               <Pressable onPress={() => setPicker(open => (open === 'entry' ? null : 'entry'))} disabled={locked} accessibilityRole="button"
                 accessibilityLabel={`쓴 날 ${date ? formatDayLabel(date) : '날짜 모름'}, 바꾸기`} style={s.dateRow}>

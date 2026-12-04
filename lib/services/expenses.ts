@@ -83,7 +83,7 @@ export async function createExpense(data: {
   validateExpenseDate(data.occurred_on);
   validateExpenseAmount(data.name, data.amount);
   if (data.year_month !== data.occurred_on.slice(0, 7)) throw new UserFacingError('발생일과 등록 월이 다릅니다.');
-  if (!['마케팅', '고정비', '시설보수', '공과금'].includes(data.category)) throw new UserFacingError('비용 분류를 확인해주세요.');
+  if (!['마케팅', '고정비', '시설보수', '공과금', '기타'].includes(data.category)) throw new UserFacingError('비용 분류를 확인해주세요.');
   const { data: row, error } = await supabase
     .from('expenses')
     .insert(data)
@@ -131,7 +131,7 @@ export async function getExpensesTotalByMonth(
   yearMonth: string,
 ): Promise<{ fixedExpense: number; variableExpense: number }> {
   const items = await getExpensesByMonth(storeId, yearMonth);
-  const VARIABLE_CATEGORIES: ExpenseCategory[] = ['마케팅', '시설보수', '공과금'];
+  const VARIABLE_CATEGORIES: ExpenseCategory[] = ['마케팅', '시설보수', '공과금', '기타'];
   const fixedExpense = items
     .filter(e => e.category === '고정비')
     .reduce((s, e) => s + e.amount, 0);

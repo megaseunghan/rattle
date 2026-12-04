@@ -11,7 +11,7 @@ import { diffLine, shareChip, sumAmounts, sumUpToDay } from '../ledger/spendMont
 import type { ShareChip } from '../sales/salesMonth';
 import type { LedgerTone } from '../components/ledger/LedgerRow';
 
-export const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = ['고정비', '공과금', '마케팅', '시설보수'];
+export const EXPENSE_CATEGORIES: readonly ExpenseCategory[] = ['고정비', '공과금', '마케팅', '시설보수', '기타'];
 
 export interface ExpenseSchedule {
   occurrences: readonly RecurringFixedExpenseOccurrence[];
@@ -104,7 +104,7 @@ export interface ExpenseGroup {
   entries: ExpenseEntry[];
 }
 
-/** '분류별' 카드 네 장. previous는 지난달 항목(null이면 비교 줄 없음). */
+/** '분류별' 카드 다섯 장(기타는 맨 아래). previous는 지난달 항목(null이면 비교 줄 없음). */
 export function expenseGroups(entries: readonly ExpenseEntry[], previous: readonly ExpenseEntry[] | null, day: number | null,
   month: string, today: string): ExpenseGroup[] {
   const total = spentUpToDay(entries, null);
@@ -134,6 +134,7 @@ export function expenseIconOf(category: ExpenseCategory): { name: string; tone: 
     case '고정비': return { name: 'home-outline', tone: 'blue' };
     case '공과금': return { name: 'flash-outline', tone: 'orange' };
     case '마케팅': return { name: 'megaphone-outline', tone: 'green' };
+    case '기타': return { name: 'grid-outline', tone: 'gray' };
     default: return { name: 'construct-outline', tone: 'gray' };
   }
 }

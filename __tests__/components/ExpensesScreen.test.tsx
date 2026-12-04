@@ -162,6 +162,24 @@ it('날짜를 눌러 적으면 분류를 골라야 저장되고, 그 날짜로 �
   expect(screen.getByText('완료')).toBeTruthy();
 });
 
+it('기타를 고르면 무엇에 쓴 돈인지 이름 칸에 적게 안내하고, 이름 없이는 저장하지 않는다', async () => {
+  mockAdd.mockResolvedValue(expense('created', '기타', 300000, '2026-11-05'));
+  await renderScreen();
+  fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+  fireEvent.press(screen.getByText('비용 추가하기'));
+  expect(['고정비', '공과금', '마케팅', '시설보수', '기타'].every(name => screen.getByRole('radio', { name }))).toBe(true);
+  expect(screen.queryByText(/무엇에 쓴 돈인지/)).toBeNull();
+  fireEvent.press(screen.getByRole('radio', { name: '기타' }));
+  expect(screen.getByText('무엇에 쓴 돈인지 적어 주세요. 예: 명절 수당, 퇴직금 나눠 넣기, 직원 식대')).toBeTruthy();
+  fireEvent.changeText(screen.getByPlaceholderText('0'), '300000');
+  fireEvent.press(screen.getByLabelText('비용 저장'));
+  expect(screen.getByText('이름을 적어 주세요.')).toBeTruthy();
+  expect(mockAdd).not.toHaveBeenCalled();
+  fireEvent.changeText(screen.getByPlaceholderText('예: 명절 수당'), '명절 수당');
+  await act(async () => { fireEvent.press(screen.getByLabelText('비용 저장')); });
+  expect(mockAdd).toHaveBeenCalledWith({ category: '기타', name: '명절 수당', amount: 300000, occurred_on: '2026-11-05' });
+});
+
 it('예전에 날짜 없이 적은 비용은 고칠 때도 날짜를 정하지 않으면 날짜 없이 남는다', async () => {
   mockExpenses = { '2026-11': [expense('전기', '공과금', 20, null)] };
   await renderScreen();

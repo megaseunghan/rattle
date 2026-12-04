@@ -39,7 +39,7 @@ const NOW = new Date('2026-01-20T12:00:00+09:00');
 function detail(amount: number, overrides: Record<string, unknown> = {}) {
   return {
     yearMonth: '2026-01', revenue: amount, cardRevenue: amount, cashRevenue: 0, grossProfit: amount, purchaseCost: 0,
-    purchaseByCategory: {}, fixedExpense: 0, variableExpense: 0, utilitiesExpense: 0, maintenanceExpense: 0, marketingExpense: 0,
+    purchaseByCategory: {}, fixedExpense: 0, variableExpense: 0, utilitiesExpense: 0, maintenanceExpense: 0, marketingExpense: 0, otherExpense: 0,
     cardFeeExpense: 0, regularGross: 0, regularWithholding: 0, partTimeGross: 0, partTimeWithholding: 0, dailyLaborGross: 0,
     operatingProfit: amount, laborCost: 0, employerInsurance: 0, taxReserve: 0, netProfit: amount,
     hasRevenueRecords: true, manualRevenue: { cardRevenue: 0, cashRevenue: 0, total: 0 }, purchaseByCategorySupplier: {},
@@ -141,6 +141,15 @@ it('손익계산서 시트를 열고 ?yearMonth로 들어오면 그 달 시트�
   await waitFor(() => expect(screen.queryByText('5. 영업이익')).toBeNull());
   fireEvent.press(screen.getByRole('button', { name: '1월 손익계산서 보기' }));
   expect(screen.getByText('5. 영업이익')).toBeTruthy();
+});
+
+it('손익계산서 4. 비용에 기타가 합계 한 줄로 보인다(이름별로 풀지 않는다)', async () => {
+  mockParams = { yearMonth: '2026-01' };
+  mockLoad.mockResolvedValue(annual(5_000_000, { otherExpense: 634_000, variableExpense: 634_000, operatingProfit: 4_366_000, netProfit: 4_366_000 }));
+  render(<ProfitLossScreen />);
+  await waitFor(() => expect(screen.getByText('5. 영업이익')).toBeTruthy());
+  expect(screen.getByLabelText('기타 634,000원')).toBeTruthy();
+  expect(screen.getByLabelText('비용 634,000원')).toBeTruthy();
 });
 
 it('카드 영역을 왼쪽으로 충분히 밀면 다음 항목 탭으로 바뀌고, 짧게 밀면 그대로다', async () => {

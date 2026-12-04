@@ -47,7 +47,7 @@ export interface SaveRecurringFixedExpense {
 
 export interface EffectiveExpenseRow {
   id: string;
-  category: '고정비' | '마케팅' | '시설보수' | '공과금';
+  category: '고정비' | '마케팅' | '시설보수' | '공과금' | '기타';
   name: string;
   amount: number;
   occurred_on: string | null;

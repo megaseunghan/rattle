@@ -56,6 +56,7 @@ function Statement({ data }: { data: ProfitLossDetail }) {
       {data.utilitiesExpense > 0 && <Sub label="공과금" value={wonText(data.utilitiesExpense)} />}
       {data.maintenanceExpense > 0 && <Sub label="시설보수" value={wonText(data.maintenanceExpense)} />}
       {data.marketingExpense > 0 && <Sub label="마케팅" value={wonText(data.marketingExpense)} />}
+      {data.otherExpense > 0 && <Sub label="기타" value={wonText(data.otherExpense)} />}
       {data.cardFeeExpense > 0 && <Sub label="카드 수수료 (예상)" value={wonText(data.cardFeeExpense)} />}
     </Group>
     <View style={styles.result} accessible accessibilityLabel={`영업이익 ${wonText(monthValue(data, 'profit'))}`}>

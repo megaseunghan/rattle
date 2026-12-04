@@ -1,7 +1,7 @@
 import { buildMonthBars, compareSpend, comparisonDay, dailyTotals, diffLine, formatManWon, sumUpToDay, summaryTitle } from '../../lib/ledger/spendMonth';
 import { categoryRows, filterPurchases, OTHER_LABEL, purchasesUpToDay, suppliersOf } from '../../lib/purchases/purchaseMonth';
 import {
-  buildExpenseEntries, emptyCategoryNote, expenseCalendar, expenseGroups, expenseSubline, legacyCarriedOf, scheduledTotal, spentUpToDay,
+  buildExpenseEntries, emptyCategoryNote, EXPENSE_CATEGORIES, expenseCalendar, expenseGroups, expenseIconOf, expenseSubline, legacyCarriedOf, scheduledTotal, spentUpToDay,
 } from '../../lib/expenses/expenseMonth';
 import type { Purchase } from '../../types';
 import type { DatedExpense } from '../../lib/types/expenses';
@@ -120,7 +120,7 @@ describe('비용 한 달', () => {
     expect(spentUpToDay(entries, 1)).toBe(100);
   });
 
-  it('분류별 카드는 예정을 빼고 네 분류를 늘 보이며, 가장 큰 분류만 파랑 칩이다', () => {
+  it('분류별 카드는 예정을 빼고 다섯 분류(기타는 맨 아래)를 늘 보이며, 가장 큰 분류만 파랑 칩이다', () => {
     const entries = buildExpenseEntries({ month: '2026-11', today: TODAY,
       expenses: [expense('광고', '마케팅', 150_000, '2026-11-03'), expense('전기', '공과금', 450_000, '2026-11-18')], carried: [],
       schedule: { occurrences: [occurrence('정수기', '2026-11-30', 29_900)], adoptedSourceIds: [] } });
@@ -128,11 +128,27 @@ describe('비용 한 달', () => {
       carried: [], schedule: { occurrences: [], adoptedSourceIds: [] } });
     const groups = expenseGroups(entries, previous, 29, '2026-11', TODAY);
     expect(groups.map(group => [group.category, group.amount, group.chip?.highlight ?? null])).toEqual([
-      ['고정비', 0, null], ['공과금', 450_000, true], ['마케팅', 150_000, false], ['시설보수', 0, null],
+      ['고정비', 0, null], ['공과금', 450_000, true], ['마케팅', 150_000, false], ['시설보수', 0, null], ['기타', 0, null],
     ]);
     expect(groups[0].entries).toHaveLength(1);
     expect(groups[2].diff).toBe('지난달 이때와 비슷해요');
     expect(groups[1].diff).toBe('지난달 이때보다 45만원 더');
+  });
+});
+
+describe('기타 분류(2026-12-04)', () => {
+  it('기타는 그날 비용으로 합계·분류 카드·목록 작은 글자에 들어간다', () => {
+    const entries = buildExpenseEntries({ month: '2026-12', today: '2026-12-31',
+      expenses: [expense('명절 수당', '기타', 300_000, '2026-12-24', '2026-12'), expense('직원 식대', '기타', 84_000, '2026-12-03', '2026-12'),
+        expense('광고', '마케팅', 150_000, '2026-12-02', '2026-12')], carried: [], schedule: { occurrences: [], adoptedSourceIds: [] } });
+    expect(spentUpToDay(entries, null)).toBe(534_000);
+    const etc = expenseGroups(entries, null, null, '2026-12', '2026-12-31').at(-1)!;
+    expect([etc.category, etc.amount, etc.chip?.highlight]).toEqual(['기타', 384_000, true]);
+    expect(etc.entries.map(entry => entry.name)).toEqual(['명절 수당', '직원 식대']);
+    expect(expenseSubline(etc.entries[0], false)).toBe('기타');
+    expect(expenseSubline(etc.entries[0], true)).toBe('12월 24일');
+    expect(expenseIconOf('기타')).toEqual({ name: 'grid-outline', tone: 'gray' });
+    expect(EXPENSE_CATEGORIES).toEqual(['고정비', '공과금', '마케팅', '시설보수', '기타']);
   });
 });
 
@@ -148,6 +164,7 @@ describe('조사', () => {
     expect(emptyCategoryNote('2026-12', '마케팅')).toBe('12월에 적은 마케팅이 없어요');
     expect(emptyCategoryNote('2026-12', '고정비')).toBe('12월에 적은 고정비가 없어요');
     expect(emptyCategoryNote('2026-09', '시설보수')).toBe('9월에 적은 시설보수가 없어요');
+    expect(emptyCategoryNote('2026-12', '기타')).toBe('12월에 적은 기타가 없어요');
   });
 });
 
