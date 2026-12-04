@@ -84,15 +84,24 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   const savingRef = useRef(false);
   /** 시트를 연 순간의 입력값. 지금 값과 다르면 닫을 때 버릴지 묻는다. */
   const openedRef = useRef('');
+  /** '고정비'를 골라 이 시트를 닫는 중이면, 다 닫힌 뒤(onDismiss) 반복 편집기를 연다.
+   * iOS는 닫히는 중인 모달 위에 새 모달을 띄우지 못해 바로 열면 편집기가 안 보인다. */
+  const fixedAfterClose = useRef(false);
 
   // 계정·매장·권한·달이 바뀌면 열린 시트를 닫는다(다른 매장에 잘못 저장하지 않게).
   const identity = `${user?.id ?? ''}:${store?.id ?? ''}:${storeRole}:${canManageStore}:${devPreviewMode}:${yearMonth}`;
   const scopeRef = useRef(identity);
   scopeRef.current = identity;
-  useEffect(() => { setVisible(false); }, [identity]);
+  useEffect(() => { fixedAfterClose.current = false; setVisible(false); }, [identity]);
 
   function reset(next: Mode) {
+    fixedAfterClose.current = false;
     setMode(next); setSavedId(undefined); setError(''); setPicker(null);
+  }
+  function onSheetDismiss() {
+    if (!fixedAfterClose.current) return;
+    fixedAfterClose.current = false;
+    fixedEditor.current?.openNew();
   }
 
   useImperativeHandle(ref, () => ({
@@ -140,7 +149,7 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   function pickCategory(next: ExpenseCategory) {
     if (next === '고정비') {
       if (!canWrite) return;
-      const toFixed = () => { setVisible(false); fixedEditor.current?.openNew(); };
+      const toFixed = () => { fixedAfterClose.current = true; setVisible(false); };
       if (dirty) confirmDiscard(toFixed); else toFixed();
       return;
     }
@@ -214,7 +223,7 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
     {canWrite && <RecurringFixedExpensesPanel ref={fixedEditor} rowsVisible={false} recurring={recurring} yearMonth={yearMonth}
       legacyExpenses={[...ledger.expenses, ...ledger.carriedFixedExpenses]} onChanged={onChanged}
       onDeleteSource={(id, onDeleted) => confirmDelete(id, onDeleted)} />}
-    <SheetModal visible={visible} onRequestClose={close}>
+    <SheetModal visible={visible} onRequestClose={close} onDismiss={onSheetDismiss}>
       <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={s.sheet} testID="expense-editor">
           <View style={s.handle} />
