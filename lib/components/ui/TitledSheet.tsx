@@ -51,7 +51,6 @@ export function TitledSheet({ visible, title, onClose, onBack, onDismiss, dirty 
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={s.backdrop} accessibilityRole="button" accessibilityLabel={onBack ? '뒤로' : '닫기'} onPress={dismiss} />
       <View testID="titled-sheet" style={[s.sheet, { maxHeight: height * MAX_SHEET_RATIO, paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <View style={s.handle} />
         <View style={[s.header, onBack && s.headerWithBack]}>
           {onBack && <Pressable onPress={onBack} accessibilityRole="button" accessibilityLabel="뒤로" style={s.back} hitSlop={8}>
             <AppIcon name="chevron-back" size={24} color={Colors.black} />
@@ -71,9 +70,8 @@ export function TitledSheet({ visible, title, onClose, onBack, onDismiss, dirty 
 const s = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: Colors.overlaySheet, justifyContent: 'flex-end' },
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
-  sheet: { flexShrink: 1, backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingHorizontal: Spacing.screenX },
+  sheet: { flexShrink: 1, backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 20, paddingHorizontal: Spacing.screenX },
   body: { flexGrow: 0, flexShrink: 1 },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, alignSelf: 'center', marginBottom: 12 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48, marginBottom: 8 },
   /** 뒤로(‹)와 제목은 붙여 둔다(BackableSheet 사본과 같은 간격) */
   headerWithBack: { gap: 4 },

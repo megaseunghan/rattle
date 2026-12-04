@@ -27,7 +27,8 @@ export interface EmployeeInfoModalProps {
   /** 한 항목 저장. 저장된 직원을 돌려주면 화면 값을 바로 바꾼다. */
   onSave: (patch: EmployeePatch) => Promise<Employee | void>;
   onChangeWage: (value: WageChangeValue) => Promise<void>;
-  onReveal: () => Promise<string | null>;
+  /** 없으면 '계좌 보기'를 보이지 않는다(사장·본인만, 질문함 #49). */
+  onReveal?: () => Promise<string | null>;
   /** 없으면 직원 삭제를 보이지 않는다(권한). */
   onDeactivate?: () => Promise<void>;
   /** 점장 본인 줄: 연락처·계좌(이름·휴대폰·계좌)만 고치고 급여 조건·세금·수습은 보기만 한다(권한 표 2026-12-03). */
@@ -76,6 +77,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
 
   async function reveal() {
     if (revealed) { setRevealed(null); return; }
+    if (!onReveal) return;
     try {
       const number = await onReveal();
       if (!mounted.current) return;
@@ -106,7 +108,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
         {contactOnly && <GrayNotice message="본인 급여 조건·세금·수습은 사장님이 바꿔요. 이름·휴대폰·계좌는 직접 고칠 수 있어요." />}
         <EmployeeRows employee={current} storeRate={store?.default_probation_rate ?? null} disabled={busy}
           onOpen={contactOnly ? (key => { if (CONTACT_SHEETS.includes(key)) setSheet(key); }) : setSheet} canOpen={key => !contactOnly || CONTACT_SHEETS.includes(key)}
-          revealed={revealed} onReveal={() => void reveal()} />
+          revealed={revealed} onReveal={onReveal ? () => void reveal() : undefined} />
         {onDeactivate && <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeactivate} style={({ pressed }) => [styles.delete, pressed && styles.pressed]}>
           <Text style={styles.deleteText}>직원 삭제</Text>
         </Pressable>}
@@ -124,7 +126,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
 function EmployeeRows({ employee, storeRate, disabled, onOpen, canOpen, revealed, onReveal }: {
   employee: Employee; storeRate: number | null; disabled: boolean; onOpen: (sheet: EmployeeSheetKey) => void;
   canOpen: (sheet: EmployeeSheetKey) => boolean;
-  revealed: string | null; onReveal: () => void;
+  revealed: string | null; onReveal?: () => void;
 }) {
   const part = employee.employment_type === 'part_time';
   const minutes = weeklyMinutesOf(employee);
@@ -158,7 +160,7 @@ function EmployeeRows({ employee, storeRate, disabled, onOpen, canOpen, revealed
     </RowGroup>
     <RowGroup title="계좌">
       {row('급여 계좌', revealed ? `${employee.bank_name ?? ''} ${revealed}`.trim() : accountText(employee.bank_name ?? '', '', employee.account_last4), 'account')}
-      {!!employee.account_last4 && <Pressable accessibilityRole="button" onPress={onReveal} disabled={disabled} style={({ pressed }) => [styles.reveal, pressed && styles.pressed]}>
+      {!!employee.account_last4 && onReveal && <Pressable accessibilityRole="button" onPress={onReveal} disabled={disabled} style={({ pressed }) => [styles.reveal, pressed && styles.pressed]}>
         <Text style={styles.revealText}>{revealed ? '계좌 숨기기' : '계좌 보기'}</Text>
       </Pressable>}
     </RowGroup>

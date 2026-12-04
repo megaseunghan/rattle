@@ -4,6 +4,7 @@ import { readAllRows } from './readAllRows';
 import { invalidateCachedStore } from './cacheInvalidation';
 import { supabase } from '../supabase';
 import { Purchase, PurchaseCategory, PurchaseType, PurchaseItem, PurchaseItemInput } from '../../types';
+import type { PurchaseItemLine } from '../types/purchaseItemLine';
 
 export class PurchaseWriteError extends Error {
   constructor(readonly outcome: 'rejected' | 'unknown', readonly original: unknown) {
@@ -92,6 +93,13 @@ export async function getPurchaseItems(purchaseId: string): Promise<PurchaseItem
     .order('created_at', { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []) as PurchaseItem[];
+}
+
+/** 단가·금액 없는 품목 줄(파트타이머 매입 상세용). 서버가 손익을 볼 수 있는 매장 멤버에게만 준다. */
+export async function getPurchaseItemLines(purchaseId: string): Promise<PurchaseItemLine[]> {
+  const { data, error } = await supabase.rpc('get_purchase_item_lines', { p_purchase_id: purchaseId });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as PurchaseItemLine[]).map(line => ({ ...line, quantity: Number(line.quantity) }));
 }
 
 /** 여러 매입 건의 품목을 한 번에 조회 (손익 카테고리별 집계용) */

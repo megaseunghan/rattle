@@ -16,7 +16,8 @@ interface PersonViewProps {
   revealedAccount: string | null;
   showInsuranceNotice: boolean;
   onEdit: () => void;
-  onToggleAccount: () => void;
+  /** 없으면 '계좌 보기'를 보이지 않는다(일용직 계좌는 사장만, 질문함 #49). */
+  onToggleAccount?: () => void;
   onOpenEntry: (entry: DailyLaborEntry) => void;
 }
 
@@ -45,9 +46,9 @@ export function PersonView({ laborer, entries, month, revealedAccount, showInsur
       <Text style={styles.section}>급여 계좌</Text>
       {hasAccount ? <>
         <InfoRow label={laborer.bank_name ?? '은행 미정'} value={revealedAccount ?? maskedAccount(laborer.account_last4) ?? ''} />
-        <Pressable accessibilityRole="button" onPress={onToggleAccount} style={styles.reveal}>
+        {onToggleAccount && <Pressable accessibilityRole="button" onPress={onToggleAccount} style={styles.reveal}>
           <Text style={styles.revealText}>{revealedAccount ? '계좌 숨기기' : '계좌 보기'}</Text>
-        </Pressable>
+        </Pressable>}
       </> : <InfoRow label={laborer.bank_name ?? '계좌'} value="아직 안 정했어요" muted onPress={onEdit} />}
 
       <Text style={styles.section}>{month}월 근무 · {entries.length}일</Text>

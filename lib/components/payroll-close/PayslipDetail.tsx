@@ -27,7 +27,8 @@ interface PayslipDetailProps {
   onResetAll: () => void;
   onRetryExpected: () => void;
   onSetHours?: () => void;
-  onRevealAccount: () => void;
+  /** 없으면 '계좌 보기'를 보이지 않는다(사장·본인만, 질문함 #49). */
+  onRevealAccount?: () => void;
   onToggleSeen: () => void;
 }
 
@@ -78,8 +79,8 @@ export function PayslipDetail(props: PayslipDetailProps) {
       {account && (
         <View style={s.acct}>
           <Text style={s.acctText}>{employee.bank_name ?? '계좌'} {account}</Text>
-          <ActionText label={props.revealing ? '불러오는 중' : '계좌 보기'} small disabled={props.revealing} onPress={props.onRevealAccount}
-            accessibilityLabel={`${employee.name} 님 계좌번호 보기`} />
+          {props.onRevealAccount && <ActionText label={props.revealing ? '불러오는 중' : '계좌 보기'} small disabled={props.revealing} onPress={props.onRevealAccount}
+            accessibilityLabel={`${employee.name} 님 계좌번호 보기`} />}
         </View>
       )}
       {unknown && <GrayNote text="주 근무시간을 정하면 공제를 계산해요" action={props.onSetHours ? '정하기' : undefined} onAction={props.onSetHours} style={s.whiteNote} />}

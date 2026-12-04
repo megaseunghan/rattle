@@ -31,7 +31,6 @@ export function FieldSheet({ visible, title, subtitle, onClose, onConfirm, confi
     <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="시트 닫기" onPress={() => { if (!busy) onClose(); }} />
       <View style={[styles.sheet, tall ? styles.tall : styles.short, { paddingBottom: Math.max(insets.bottom, 12) + 8 }]} accessibilityViewIsModal>
-        <View style={styles.grab} />
         <Text style={styles.title} accessibilityRole="header">{title}</Text>
         {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
         <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} keyboardShouldPersistTaps="handled"
@@ -48,10 +47,9 @@ export function FieldSheet({ visible, title, subtitle, onClose, onConfirm, confi
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: Colors.overlaySheet },
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: Spacing.screenX, paddingTop: 10 },
+  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: Spacing.screenX, paddingTop: 24 },
   short: { maxHeight: '88%' },
   tall: { height: '92%' },
-  grab: { alignSelf: 'center', width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, marginBottom: 18 },
   title: { fontFamily: Fonts.wantedBold, fontSize: Type.xl, lineHeight: 28, color: Colors.black },
   subtitle: { marginTop: 6, fontFamily: Fonts.wantedRegular, fontSize: Type.base, lineHeight: 21, color: Colors.gray600 },
   body: { flexGrow: 0, flexShrink: 1, marginTop: 18 },

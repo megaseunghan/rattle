@@ -19,6 +19,7 @@ import { JoinOnboardingReview, MemberApprovalChoice, MemberApprovalResult, Store
 import { getErrorMessage } from '../../lib/utils/error';
 import { rejectedLabel } from '../../lib/utils/memberLabels';
 import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
+import { DeviceApprovalSection } from '../../lib/components/members/DeviceApprovalSection';
 
 export default function MembersScreen() {
   const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
@@ -97,7 +98,7 @@ export default function MembersScreen() {
 
   function handleRemove(member: StoreMember) {
     Alert.alert('멤버 제거', member.status === 'rejected'
-      ? `${rejectedLabel(member)}을 목록에서 지울까요?`
+      ? `${rejectedLabel(member)}을 목록에서 지울까요?\n지우면 이 계정이 다시 신청할 수 있어요.`
       : `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`, [
       { text: '취소', style: 'cancel' },
       { text: '제거', style: 'destructive', onPress: () => {
@@ -210,6 +211,9 @@ export default function MembersScreen() {
               </View>
             </>
           )}
+
+          {/* 출퇴근 휴대폰 변경 승인(질문함 #48) */}
+          <DeviceApprovalSection />
 
           {/* 현재 멤버 */}
           <Text style={styles.sectionTitle}>현재 멤버</Text>

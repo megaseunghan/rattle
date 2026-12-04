@@ -13,6 +13,7 @@ import { useExpectedDeductions } from '../../lib/hooks/useExpectedDeductions';
 import { PayrollRevisionConflictError, SettledRefreshError, settlePayrolls } from '../../lib/services/payroll';
 import { sharePayrollCsv } from '../../lib/services/payrollExport';
 import { revealAccountNumber } from '../../lib/services/accountNumbers';
+import { canRevealAccount } from '../../lib/utils/accountReveal';
 import { getErrorMessage } from '../../lib/utils/error';
 import { formatMonthDayWeekday, kstToday } from '../../lib/utils/payday';
 import { currentStep, deductionsOf, DEDUCTION_LABELS, failedToSettle, monthNumber, namesOf, needsHours, periodLabel, stepProgress, totalDeductions, uncalculatedRows,
@@ -36,7 +37,7 @@ export default function PayrollCloseScreen() {
   const { yearMonth: param } = useLocalSearchParams<{ yearMonth?: string }>();
   const yearMonth = param && MONTH_PATTERN.test(param) ? param : kstToday().slice(0, 7);
   const month = monthNumber(yearMonth);
-  const { store, user, access } = useAuth();
+  const { store, user, access, storeRole } = useAuth();
   const { canWrite } = usePreviewWriteGuard();
   const data = usePayrollCloseData(yearMonth);
   const { rows, gaps, pay, emp } = data;
@@ -241,7 +242,7 @@ export default function PayrollCloseScreen() {
         renderDetail={row => <PayslipDetail row={row} seen={seen.has(row.payroll.id)} expected={expected.stateOf(row.employee, row.payroll)}
           canEdit={canChange(row.employee)} revealing={revealing === row.employee.id}
           onEditDeduction={key => openEdit(row, key)} onResetAll={() => resetAll(row)} onRetryExpected={() => expected.request(row.employee, row.payroll)}
-          onSetHours={setHoursFor(row.employee)} onRevealAccount={() => void revealAccount(row.employee)}
+          onSetHours={setHoursFor(row.employee)} onRevealAccount={canRevealAccount(storeRole, row.employee.user_id, user?.id) ? () => void revealAccount(row.employee) : undefined}
           onToggleSeen={() => {
             const wasSeen = seen.has(row.payroll.id);
             setSeen(prev => { const next = new Set(prev); if (wasSeen) next.delete(row.payroll.id); else next.add(row.payroll.id); return next; });
