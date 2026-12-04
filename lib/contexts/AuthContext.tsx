@@ -12,9 +12,8 @@ import { UserFacingError } from '../utils/error';
 import { subscribeAccessInvalidation, clearQueryData, isAccessDenied } from '../query/client';
 import { clearPosSyncCoordinator } from '../services/posSyncCoordinator';
 import { clearLegacyPosCache } from '../query/legacyPosCache';
-import { setExpenseCategorySession } from '../utils/expenseCategorySession';
 
-import { clearAttendanceDeviceCredentials } from '../services/attendanceCredentials';
+import { claimAttendanceDeviceCredentials, releaseAttendanceDeviceCredentials } from '../services/attendanceCredentials';
 import { clearPurchaseTempDraftsForUser } from '../services/purchaseTempDrafts';
 
 const LAST_STORE_ID_KEY = 'LAST_STORE_ID';
@@ -196,7 +195,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     storeRequestId.current += 1;
     authRequestId.current += 1;
     if (previousUserId) {
-      await clearAttendanceDeviceCredentials(previousUserId);
+      // 출퇴근 휴대폰 비밀값은 같은 계정이 다시 로그인하면 그대로 쓰도록 남긴다(다른 계정 로그인·탈퇴 때 지움, 2026-12-04).
+      await releaseAttendanceDeviceCredentials(previousUserId);
       // 매입 임시 저장(기기 안)도 그 사용자 것만 지운다. 실패해도 로그아웃은 진행한다(키가 사용자별이라 다른 계정에 보이지 않는다).
       await clearPurchaseTempDraftsForUser(previousUserId).catch(() => {});
     }
@@ -207,7 +207,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await clearLegacyPosCache().catch(() => {});
     await AsyncStorage.removeItem(LAST_STORE_ID_KEY);
     await supabase.auth.signOut();
-    setExpenseCategorySession(null);
     setUser(null);
     setSession(null);
     setStore(null);
@@ -260,17 +259,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const previousUserId = authenticatedUserId.current;
         if (previousUserId && previousUserId !== session?.user?.id) {
-          void clearAttendanceDeviceCredentials(previousUserId);
+          if (!session?.user) void releaseAttendanceDeviceCredentials(previousUserId);
           void clearPurchaseTempDraftsForUser(previousUserId).catch(() => {});
         }
         if (session?.user) {
           const user = session.user;
           if (authenticatedUserId.current !== user.id) {
             authenticatedUserId.current = user.id;
+            // 이 휴대폰에 남은 다른 계정의 출퇴근 비밀값을 지우고 이 계정을 주인으로 기록한다(같은 계정이면 그대로 쓴다).
+            void claimAttendanceDeviceCredentials(user.id);
             setStore(null); setStores([]); setStoresLoaded(false); setMemberRoles({});
             setDevPreviewMode('self'); setDevPreviewEmployeeId(null);
           }
-          setExpenseCategorySession(user.id);
           setSession(session);
           setUser(user);
           // onAuthStateChange 콜백 안에서 Supabase 쿼리를 직접 호출하면
@@ -288,7 +288,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }, 0);
         } else {
           authenticatedUserId.current = null;
-          setExpenseCategorySession(null);
           resetQueryIdentity('signed-out');
           setSession(null);
           setUser(null);

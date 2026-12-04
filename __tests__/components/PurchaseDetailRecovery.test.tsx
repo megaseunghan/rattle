@@ -1,5 +1,8 @@
 jest.mock('expo-router/react-navigation', () => ({ usePreventRemove: jest.fn() }));
-jest.mock('../../lib/components/EvidencePanel', () => ({ EvidencePanel: () => null }));
+jest.mock('../../lib/components/EvidencePanel', () => {
+  const { Text } = jest.requireActual('react-native');
+  return { EvidencePanel: () => <Text>증빙 사진 칸</Text> };
+});
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { Alert, TextInput } from 'react-native';
 import { router } from 'expo-router';
@@ -238,4 +241,20 @@ it('정규직은 지금처럼 단가가 담긴 품목을 본다(#21)', async () 
   render(<PurchaseDetail />);
   expect(await screen.findByLabelText('우유 금액')).toBeTruthy();
   expect(mockLines).not.toHaveBeenCalled();
+});
+
+it('파트타이머에게는 매입 영수증 사진 칸을 보여 주지 않는다(단가가 찍혀 있음, 질문함 #45 후속)', async () => {
+  mockStoreRole = 'part_timer';
+  render(<PurchaseDetail />);
+  expect(await screen.findByText('QA 거래처')).toBeTruthy();
+  expect(screen.queryByText('증빙 사진 칸')).toBeNull();
+});
+
+it('사장·직원에게는 매입 영수증 사진 칸을 그대로 보여 준다', async () => {
+  for (const role of ['owner', 'employee']) {
+    mockStoreRole = role;
+    const view = render(<PurchaseDetail />);
+    expect(await screen.findByText('증빙 사진 칸')).toBeTruthy();
+    view.unmount();
+  }
 });

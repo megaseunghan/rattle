@@ -1,6 +1,8 @@
-jest.mock('../../lib/services/attendanceCredentials', () => ({ clearAttendanceDeviceCredentials: jest.fn().mockResolvedValue(true) }));
+jest.mock('../../lib/services/attendanceCredentials', () => ({
+  claimAttendanceDeviceCredentials: jest.fn().mockResolvedValue(true), releaseAttendanceDeviceCredentials: jest.fn().mockResolvedValue(true),
+}));
 jest.mock('../../lib/services/purchaseTempDrafts', () => ({ clearPurchaseTempDraftsForUser: jest.fn().mockResolvedValue(undefined) }));
-import { clearAttendanceDeviceCredentials } from '../../lib/services/attendanceCredentials';
+import { claimAttendanceDeviceCredentials, releaseAttendanceDeviceCredentials } from '../../lib/services/attendanceCredentials';
 import { clearPurchaseTempDraftsForUser } from '../../lib/services/purchaseTempDrafts';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient } from '../../lib/query/client';
@@ -13,7 +15,6 @@ import { getMyStoreAccess, closedStoreAccess } from '../../lib/services/storeAcc
 import { getMyStoreVisibility } from '../../lib/services/storeVisibility';
 import { invalidateStoreData } from '../../lib/query/client';
 import { supabase } from '../../lib/supabase';
-import { getExpenseCategories, setExpenseCategorySession, toggleExpenseCategory } from '../../lib/utils/expenseCategorySession';
 
 jest.mock('@react-native-async-storage/async-storage', () => ({
   getItem: jest.fn(), setItem: jest.fn(), removeItem: jest.fn(),
@@ -54,7 +55,6 @@ async function login() {
   return hook;
 }
 beforeEach(() => {
-  setExpenseCategorySession(null);
   queryClient.clear();
   jest.clearAllMocks();
   (AsyncStorage.getItem as jest.Mock).mockResolvedValue('a');
@@ -70,19 +70,6 @@ beforeEach(() => {
   queries();
   (getMyStoreAccess as jest.Mock).mockImplementation(async id => ({ status: 'success', data: ownerAccess(id) }));
   (getMyStoreVisibility as jest.Mock).mockImplementation(async id => ({ status: 'success', data: visibility(id) }));
-});
-
-it('비용 분류 펼침은 인증 갱신에 유지되고 로그아웃 후 새 로그인에서 초기화된다', async () => {
-  const { result } = await login();
-  toggleExpenseCategory('user', 'a', '고정비');
-  act(() => notify('TOKEN_REFRESHED', { user: { id: 'user' } }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(getExpenseCategories('user', 'a').고정비).toBe(true);
-  await act(async () => { await result.current.signOut(); });
-  expect(getExpenseCategories('user', 'a')).toEqual({});
-  act(() => notify('SIGNED_IN', { user: { id: 'user' } }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
-  expect(getExpenseCategories('user', 'a')).toEqual({});
 });
 
 it('매장 선택은 새 매장의 권한을 재확인하고 마지막 선택을 저장한다', async () => {
@@ -303,11 +290,12 @@ it('계정 전환 후 늦은 권한 응답을 폐기한다', async () => {
   expect(result.current.canViewOwnerDashboard).toBe(false);
 });
 
-it('로그아웃은 기기 비밀값 정리 실패에도 진행한다', async () => {
+it('로그아웃은 출퇴근 휴대폰 등록을 남겨 두고(비밀값 없는 기록만 정리), 정리 실패에도 진행한다', async () => {
   const { result } = await login();
-  (clearAttendanceDeviceCredentials as jest.Mock).mockResolvedValueOnce(false);
+  expect(claimAttendanceDeviceCredentials).toHaveBeenCalledWith('user');
+  (releaseAttendanceDeviceCredentials as jest.Mock).mockResolvedValueOnce(false);
   await act(async () => { await result.current.signOut(); });
-  expect(clearAttendanceDeviceCredentials).toHaveBeenCalledWith('user');
+  expect(releaseAttendanceDeviceCredentials).toHaveBeenCalledWith('user');
   expect(supabase.auth.signOut).toHaveBeenCalled();
   expect(result.current.user).toBeNull();
 });
@@ -327,14 +315,20 @@ it('계정이 바뀌면 이전 사용자의 매입 임시 저장만 지운다', 
   expect(clearPurchaseTempDraftsForUser).toHaveBeenCalledWith('user');
   expect(clearPurchaseTempDraftsForUser).not.toHaveBeenCalledWith('next-user');
 });
-it('계정 교체와 SIGNED_OUT은 이전 사용자만 정리하고 토큰 갱신은 유지한다', async () => {
+it('다른 계정 로그인은 그 계정을 주인으로 기록하고(이전 계정 비밀값 정리), 로그아웃은 남기며 토큰 갱신은 건드리지 않는다', async () => {
   await login();
+  expect(claimAttendanceDeviceCredentials).toHaveBeenCalledTimes(1);
   act(() => notify('TOKEN_REFRESHED', { user: { id: 'user' } }));
-  expect(clearAttendanceDeviceCredentials).not.toHaveBeenCalled();
+  expect(claimAttendanceDeviceCredentials).toHaveBeenCalledTimes(1);
+  expect(releaseAttendanceDeviceCredentials).not.toHaveBeenCalled();
   act(() => notify('SIGNED_IN', { user: { id: 'next-user' } }));
-  expect(clearAttendanceDeviceCredentials).toHaveBeenCalledWith('user');
+  expect(claimAttendanceDeviceCredentials).toHaveBeenLastCalledWith('next-user');
+  expect(releaseAttendanceDeviceCredentials).not.toHaveBeenCalled();
   act(() => notify('SIGNED_OUT', null));
-  expect(clearAttendanceDeviceCredentials).toHaveBeenCalledWith('next-user');
+  expect(releaseAttendanceDeviceCredentials).toHaveBeenCalledWith('next-user');
+  // 같은 계정이 다시 로그인하면 주인 기록만 확인한다(비밀값을 지우는 판단은 claim 안에서 계정별로 한다).
+  act(() => notify('SIGNED_IN', { user: { id: 'next-user' } }));
+  expect(claimAttendanceDeviceCredentials).toHaveBeenLastCalledWith('next-user');
 });
 
 it('매장 전환은 새 매장의 이전 권한을 사용하지 않고 확정 응답을 기다린다', async () => {

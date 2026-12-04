@@ -4,9 +4,9 @@
  */
 import { supabase } from '../supabase';
 import { executeAttendance, type AttendanceCallOptions, type AttendanceResult } from './attendanceTransport';
-import type { MyAttendanceDeviceStatus, PendingAttendanceDevice } from '../types/attendanceDeviceApproval';
+import type { MyAttendanceDeviceState, PendingAttendanceDevice } from '../types/attendanceDeviceApproval';
 
-const DEVICE_STATUSES = new Set(['pending', 'active', 'revoked']);
+const DEVICE_STATES = new Set(['pending', 'active', 'declined', 'superseded', 'replaced']);
 
 function validPendingRow(row: unknown): row is PendingAttendanceDevice {
   const value = row as Record<string, unknown> | null;
@@ -20,8 +20,8 @@ export function listPendingAttendanceDevices(storeId: string, options?: Attendan
     data => Array.isArray(data) && data.every(validPendingRow));
 }
 
-/** 이 휴대폰에 저장된 내 기기의 서버 상태(승인 대기·사용 중·해제). */
-export function getMyAttendanceDeviceStatus(deviceId: string, options?: AttendanceCallOptions): Promise<AttendanceResult<MyAttendanceDeviceStatus>> {
-  return executeAttendance<MyAttendanceDeviceStatus>(() => supabase.rpc('get_my_attendance_device_status', { p_device_id: deviceId }), options,
-    data => data === null || (typeof data === 'string' && DEVICE_STATUSES.has(data)));
+/** 이 휴대폰에 저장된 내 기기의 서버 상태와 풀린 이유(관리자 거절·다른 휴대폰 요청으로 대체·다른 휴대폰이 켜짐). 20261204181000 */
+export function getMyAttendanceDeviceState(deviceId: string, options?: AttendanceCallOptions): Promise<AttendanceResult<MyAttendanceDeviceState>> {
+  return executeAttendance<MyAttendanceDeviceState>(() => supabase.rpc('get_my_attendance_device_state', { p_device_id: deviceId }), options,
+    data => data === null || (typeof data === 'string' && DEVICE_STATES.has(data)));
 }

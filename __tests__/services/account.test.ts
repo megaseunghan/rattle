@@ -3,10 +3,13 @@ import { deleteAccount } from '../../lib/services/account';
 import { supabase } from '../../lib/supabase';
 import { requestAppleCredential } from '../../lib/services/socialAuth';
 jest.mock('../../lib/services/socialAuth', () => ({ requestAppleCredential: jest.fn() }));
+jest.mock('../../lib/services/attendanceCredentials', () => ({ forgetAttendanceDeviceCredentials: jest.fn() }));
+import { forgetAttendanceDeviceCredentials } from '../../lib/services/attendanceCredentials';
 jest.mock('../../lib/supabase', () => ({ supabase: { auth: { getUser: jest.fn() }, functions: { invoke: jest.fn() } } }));
 beforeEach(() => {
   jest.resetAllMocks();
-  (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { identities: [] } }, error: null });
+  (supabase.auth.getUser as jest.Mock).mockResolvedValue({ data: { user: { id: 'leaving-user', identities: [] } }, error: null });
+  (forgetAttendanceDeviceCredentials as jest.Mock).mockResolvedValue(true);
 });
 it('소유 매장이 남아 있으면 삭제 또는 소유권 이전을 안내한다', async () => {
   (supabase.functions.invoke as jest.Mock).mockResolvedValue({ error: { context: Response.json({ code: 'ACCOUNT_OWNS_STORES' }, { status: 409 }) } });
@@ -35,4 +38,15 @@ it('다른 Apple 계정이나 인증 취소로 탈퇴 요청을 보내지 않는
   (requestAppleCredential as jest.Mock).mockRejectedValue({ code: 'ERR_REQUEST_CANCELED' });
   await expect(deleteAccount()).rejects.toEqual({ code: 'ERR_REQUEST_CANCELED' });
   expect(supabase.functions.invoke).not.toHaveBeenCalled();
+});
+it('탈퇴가 끝나면 이 계정의 출퇴근 휴대폰 비밀값을 지우고, 지우기 실패는 탈퇴 결과를 바꾸지 않는다', async () => {
+  (supabase.functions.invoke as jest.Mock).mockResolvedValue({ data: { success: true }, error: null });
+  (forgetAttendanceDeviceCredentials as jest.Mock).mockRejectedValueOnce(new Error('keychain'));
+  await expect(deleteAccount()).resolves.toBeUndefined();
+  expect(forgetAttendanceDeviceCredentials).toHaveBeenCalledWith('leaving-user');
+});
+it('탈퇴가 실패하면 출퇴근 휴대폰 비밀값을 지우지 않는다', async () => {
+  (supabase.functions.invoke as jest.Mock).mockResolvedValue({ error: { context: Response.json({ code: 'ACCOUNT_OWNS_STORES' }, { status: 409 }) } });
+  await expect(deleteAccount()).rejects.toThrow();
+  expect(forgetAttendanceDeviceCredentials).not.toHaveBeenCalled();
 });
