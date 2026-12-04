@@ -484,7 +484,10 @@ BEGIN
       ||   ' UNION SELECT v2.x FROM private.attendance_work_shifts sh JOIN private.attendance_work_sync w'
       ||     ' ON w.employee_id = sh.employee_id AND w.work_date = sh.work_date AND w.state = ''failed'''
       ||     ' CROSS JOIN LATERAL (VALUES (sh.clock_in_id), (sh.clock_out_id)) v2(x)'
-      ||   ' UNION SELECT p.supersedes_id FROM public.attendance_punches p JOIN keep ON p.id = keep.id WHERE p.supersedes_id IS NOT NULL'
+      -- 남기는 줄의 조상(지우면 CASCADE로 남긴 줄도 사라짐)과 자손(그 줄을 고치거나 무효로 한 줄 — 지우면 고치기 전 줄이 다시
+      -- 유효해짐)을 함께 남긴다. 재귀 참조는 한 번만 쓸 수 있어 한 분기에서 양쪽으로 잇는다.
+      ||   ' UNION SELECT CASE WHEN p.id = keep.id THEN p.supersedes_id ELSE p.id END FROM public.attendance_punches p'
+      ||     ' JOIN keep ON p.id = keep.id OR p.supersedes_id = keep.id'
       || ') SELECT id FROM keep WHERE id IS NOT NULL)'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_legacy', 'public.attendance',
