@@ -4,6 +4,9 @@ import SelectStore from '../../app/(auth)/select-store';
 import { orderStoresForList } from '../../lib/components/store-list/StoreListParts';
 
 const mockRefresh = jest.fn().mockResolvedValue(undefined);
+const mockDismissTo = jest.fn();
+let mockParams: Record<string, string> = {};
+let mockCanWrite = true;
 const mockBack = jest.fn(), mockReplace = jest.fn(), mockPush = jest.fn(), mockSwitch = jest.fn(), mockSignOut = jest.fn();
 let mockCanGoBack = true;
 let mockStore: { id: string; name: string } | null = null;
@@ -12,12 +15,13 @@ let mockDeleted: { id: string; name: string; deletedAt: string; purgeAfter: stri
 let mockStoreRole: string | null = 'manager';
 const mockStoreRoles: Record<string, string | null> = { a: 'manager', b: 'owner', c: 'part_timer' };
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ push: mockPush, replace: mockReplace, back: mockBack, canGoBack: () => mockCanGoBack }),
+  useRouter: () => ({ push: mockPush, replace: mockReplace, back: mockBack, dismissTo: mockDismissTo, canGoBack: () => mockCanGoBack }),
+  useLocalSearchParams: () => mockParams,
   useFocusEffect: (cb: any) => require('react').useEffect(cb, [cb]),
 }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: ({ children }: any) => children }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('../../lib/hooks/useScopedWriteGuard', () => ({ useScopedWriteGuard: () => () => true }));
+jest.mock('../../lib/hooks/useScopedWriteGuard', () => ({ useScopedWriteGuard: () => () => mockCanWrite }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
   user: { id: 'u' }, store: mockStore, stores: mockStores, storesLoaded: true, storeRole: mockStoreRole, storeRoles: mockStoreRoles,
   devPreviewMode: 'self', switchStore: mockSwitch, refreshStore: mockRefresh, signOut: mockSignOut,
@@ -29,7 +33,7 @@ const three = [{ id: 'b', name: '래틀 행궁점' }, { id: 'a', name: '래틀' 
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockCanGoBack = true; mockStore = three[1]; mockStores = three; mockDeleted = []; mockStoreRole = 'manager';
+  mockCanGoBack = true; mockParams = {}; mockCanWrite = true; mockStore = three[1]; mockStores = three; mockDeleted = []; mockStoreRole = 'manager';
   mockSwitch.mockResolvedValue(undefined); mockRefresh.mockResolvedValue(undefined);
 });
 
@@ -58,12 +62,57 @@ it('지금 매장 줄은 미리보기가 반영된 역할을 보인다', async (
   await waitFor(() => expect(screen.getByRole('button', { name: '래틀, 정규직, 지금 매장' })).toBeTruthy());
 });
 
-it('다른 매장을 누르면 그 매장으로 바꾸고 홈으로 간다', async () => {
+it('다른 매장을 누르면 그 매장으로 바꾸고 아래 탭 셸로 돌아가 홈을 연다(셸이 쌓이지 않음)', async () => {
   render(<SelectStore />);
   await waitFor(() => expect(screen.getByTestId('store-row-b')).toBeTruthy());
   await act(async () => { fireEvent.press(screen.getByTestId('store-row-b')); });
   expect(mockSwitch).toHaveBeenCalledWith('b');
+  expect(mockDismissTo).toHaveBeenCalledWith({ pathname: '/(tabs)', params: { targetTab: 'home', homeScope: 'store' } });
+  expect(mockReplace).not.toHaveBeenCalled();
+});
+
+it('돌아갈 화면이 없으면 매장을 고른 뒤 탭으로 바꿔 넣는다', async () => {
+  mockCanGoBack = false;
+  render(<SelectStore />);
+  await waitFor(() => expect(screen.getByTestId('store-row-b')).toBeTruthy());
+  await act(async () => { fireEvent.press(screen.getByTestId('store-row-b')); });
   expect(mockReplace).toHaveBeenCalledWith('/(tabs)');
+  expect(mockDismissTo).not.toHaveBeenCalled();
+});
+
+it('지금 매장을 다시 누르면 전환 없이 홈으로만 간다', async () => {
+  render(<SelectStore />);
+  await waitFor(() => expect(screen.getByTestId('store-row-a')).toBeTruthy());
+  await act(async () => { fireEvent.press(screen.getByTestId('store-row-a')); });
+  expect(mockSwitch).not.toHaveBeenCalled();
+  expect(mockDismissTo).toHaveBeenCalledTimes(1);
+});
+
+it('매장을 지운 뒤 강제로 오면(forced) 매장이 남아 있어도 뒤로 버튼이 없다', async () => {
+  mockParams = { forced: '1' };
+  render(<SelectStore />);
+  await waitFor(() => expect(screen.getByTestId('store-row-a')).toBeTruthy());
+  expect(screen.queryByRole('button', { name: '뒤로가기' })).toBeNull();
+});
+
+it('마지막 매장을 지워 강제로 오면 삭제 목록을 못 불러와도 들어갈 수 있는 매장이 없어요를 보인다', async () => {
+  mockParams = { forced: '1' }; mockStore = null; mockStores = [];
+  render(<SelectStore />);
+  await waitFor(() => expect(screen.getByText('들어갈 수 있는 매장이 없어요')).toBeTruthy());
+});
+
+it('쓰기가 막혀 있으면 새 매장 추가·참여·회원 탈퇴가 열리지 않는다', async () => {
+  mockCanWrite = false;
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  render(<SelectStore />);
+  await waitFor(() => expect(screen.getByRole('button', { name: '새 매장 추가' })).toBeTruthy());
+  fireEvent.press(screen.getByRole('button', { name: '새 매장 추가' }));
+  fireEvent.press(screen.getByRole('button', { name: '기존 매장 참여' }));
+  fireEvent.press(screen.getByRole('button', { name: '회원 탈퇴' }));
+  expect(mockPush).not.toHaveBeenCalled();
+  expect(alert).not.toHaveBeenCalled();
+  expect(screen.getByTestId('store-row-a')).toBeTruthy();
+  alert.mockRestore();
 });
 
 it('지금 매장이 없거나 돌아갈 화면이 없으면 뒤로 버튼이 없다', async () => {

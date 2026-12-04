@@ -7,7 +7,7 @@ const mockSignOut = jest.fn().mockResolvedValue(undefined);
 const mockRefresh = jest.fn().mockResolvedValue(undefined);
 const mockSwitch = jest.fn();
 const mockStores: unknown[] = [];
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), useFocusEffect: (cb: any) => require('react').useEffect(cb, [cb]) }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn() }), useLocalSearchParams: () => ({}), useFocusEffect: (cb: any) => require('react').useEffect(cb, [cb]) }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u' }, store: null, stores: mockStores, storesLoaded: true, devPreviewMode: 'self', switchStore: mockSwitch, refreshStore: mockRefresh, signOut: mockSignOut }) }));
 jest.mock('../../lib/services/stores', () => ({ listMyDeletedStores: async () => [], restoreDeletedStore: jest.fn() }));
 jest.mock('../../lib/services/account', () => ({ deleteAccount: (...a: unknown[]) => mockDeleteAccount(...a) }));

@@ -5,7 +5,7 @@ import { useScopedWriteGuard } from '../../lib/hooks/useScopedWriteGuard';
 import { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, Alert, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { StoreSetupWizard } from '../../lib/components/StoreSetupWizard';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { Colors } from '../../constants/colors';
@@ -30,7 +30,15 @@ export default function SelectStoreScreen() {
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const { user, store, stores, storesLoaded, storeRole, storeRoles = {}, switchStore, refreshStore, signOut } = useAuth();
   const router = useRouter();
+  // 매장을 지운 뒤처럼 다른 화면이 강제로 보낸 경우(forced=1)엔 뒤로가기를 두지 않는다.
+  const { forced } = useLocalSearchParams<{ forced?: string }>();
   const canWrite = useScopedWriteGuard([]);
+
+  /** 홈으로. 아래에 탭 셸이 있으면 그 셸로 돌아가 쌓이지 않게 하고(더보기 '매장 변경' 등), 없으면 바꿔 넣는다. */
+  function goHome() {
+    if (router.canGoBack?.()) router.dismissTo({ pathname: '/(tabs)', params: { targetTab: 'home', homeScope: 'store' } } as never);
+    else router.replace('/(tabs)');
+  }
 
   function handleLogout() {
     Alert.alert('로그아웃', '로그아웃 하시겠습니까?', [
@@ -73,9 +81,11 @@ export default function SelectStoreScreen() {
   useFocusEffect(useCallback(() => { void reload(); }, [reload]));
 
   async function handleSelectStore(storeId: string) {
+    // 지금 매장을 다시 누르면 전환(캐시 비우기·미리보기 해제) 없이 홈으로만 간다.
+    if (storeId === store?.id) { goHome(); return; }
     try {
       await switchStore(storeId);
-      router.replace('/(tabs)');
+      goHome();
     } catch (e) {
       Alert.alert('매장 전환', getErrorMessage(e, '매장을 바꾸지 못했어요. 다시 시도해주세요.'));
     }
@@ -105,7 +115,7 @@ export default function SelectStoreScreen() {
 
   const hasStores = stores.length > 0;
   // 지금 매장이 있고 돌아갈 화면이 있을 때만 뒤로(더보기 '매장 변경'·상단 바 매장 시트). 매장이 없어 강제로 온 경우엔 뒤로 없음.
-  const showBack = hasStores && !!store && !!router.canGoBack?.();
+  const showBack = hasStores && !!store && forced !== '1' && !!router.canGoBack?.();
   const openSetup = () => { if (canWrite()) setShowForm(true); };
   const openJoin = () => { if (canWrite()) router.push('/(auth)/join-store'); };
   const listItems = orderStoresForList(stores, store?.id).map(item => ({
@@ -119,11 +129,13 @@ export default function SelectStoreScreen() {
   if (showForm && user && canWrite()) return <SafeAreaView style={[styles.container, { backgroundColor: Colors.white }]}>
     <StoreSetupWizard knownRequestIds={stores.flatMap(s => s.setup_request_id ? [s.setup_request_id] : [])} userId={user.id} onCancel={() => setShowForm(false)} onCreated={async (id, choice) => {
       await refreshStore(id);
-      router.replace(choice === 'now' ? '/settings/pos-sync?setup=1' : '/(tabs)');
+      if (choice === 'now') router.replace('/settings/pos-sync?setup=1');
+      else goHome();
     }} />
   </SafeAreaView>;
 
-  const lostStores = !hasStores && deletedStores.length > 0;
+  // 매장이 없어져 온 경우: 다른 화면이 강제로 보냈거나(매장 삭제) 되살릴 수 있는 삭제한 매장이 남아 있을 때. 멤버에서 빠진 경우는 구분할 근거가 없어 '환영해요'.
+  const lostStores = !hasStores && (forced === '1' || deletedStores.length > 0);
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       {hasStores && <AppBar title="매장 목록" onBack={showBack ? () => router.back() : undefined} />}

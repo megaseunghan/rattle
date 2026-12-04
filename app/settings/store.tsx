@@ -154,7 +154,7 @@ export default function StoreInfoScreen() {
       if (result.mode === 'scheduled') {
         Alert.alert('매장을 삭제했어요', `${formatRestoreDeadline(result.purgeAfter)}까지 매장 선택 화면에서 되살릴 수 있어요.`);
       }
-      if (screenActive.current && currentUserId.current === target.userId) router.replace('/(auth)/select-store');
+      if (screenActive.current && currentUserId.current === target.userId) router.replace({ pathname: '/(auth)/select-store', params: { forced: '1' } });
     } catch (e: unknown) {
       if (currentScope.current === target.scope) Alert.alert('삭제하지 못했어요', getErrorMessage(e));
     } finally {

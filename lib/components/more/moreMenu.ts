@@ -38,7 +38,7 @@ export function shortcutRows<T>(items: readonly T[]): T[][] {
   return rows;
 }
 
-/** 매장 목록 화면 경로. 더보기 '매장 변경'과 상단 바 매장 시트의 '매장 추가·참여하기'가 함께 쓴다. */
+/** 매장 목록 화면 경로(더보기 '매장 변경'). 상단 바 매장 시트의 '매장 추가·참여하기'(app/(tabs)/_layout.tsx)도 같은 화면을 연다. */
 export const STORE_LIST_PATH = '/(auth)/select-store';
 
 /** '매장 관리'(사장·점장) 또는 '내 매장'(직원) 묶음. 맨 위 '매장 변경'은 모든 역할에게 보인다(2026-12-04). */
