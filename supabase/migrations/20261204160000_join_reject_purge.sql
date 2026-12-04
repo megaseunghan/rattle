@@ -22,14 +22,17 @@
 --   20261022_employee_join_onboarding.sql(store_join_profiles), 20261127125000_account_number_encryption.sql.
 -- 적용 순서: B 세션 파일 중 첫 번째(160000 → 161000 → 162000). 다른 세션 파일과 의존 없음.
 -- 잠금: store_members에 칸 2개 추가(기본값 없음, 메타데이터만 바뀜)와 트리거 생성뿐이라 짧다. 자료 다시 쓰기 없음.
---   다만 칸 추가는 store_members에 ACCESS EXCLUSIVE, 외래키는 auth.users에 SHARE ROW EXCLUSIVE 잠금을 잡는다.
+--   다만 칸 추가는 store_members에 ACCESS EXCLUSIVE 잠금을 잡는다.
 --   긴 트랜잭션 뒤에서 기다리며 다른 요청을 줄 세우지 않도록 lock_timeout 3초를 둔다(넘으면 실패 → 한가할 때 다시 실행).
 -- 재실행: 칸 IF NOT EXISTS, 함수 CREATE OR REPLACE, 트리거 DROP IF EXISTS 후 생성.
 BEGIN;
 
 SET LOCAL lock_timeout = '3s';
 
-ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_by uuid REFERENCES auth.users(id) ON DELETE SET NULL;
+-- rejected_by에는 외래키를 두지 않는다(접근 기록 표와 같은 방식). ON DELETE SET NULL 외래키를 두면 삭제 대기 매장에서
+-- 거절했던 점장이 탈퇴할 때 그 UPDATE가 삭제 대기 쓰기 가드(STORE_DELETED)에 걸려 탈퇴 전체가 실패한다.
+-- 거절자가 탈퇴하면 이 칸에는 더 이상 없는 계정 id가 남는다(이름·연락처가 아니라 거절 사실의 행위자 id뿐이다).
+ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_by uuid;
 ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_at timestamptz;
 COMMENT ON COLUMN public.store_members.rejected_by IS '합류 거절한 사람. 거절된 신청은 이름·연락처·이메일을 비우고 이 기록만 남긴다(20261204160000)';
 COMMENT ON COLUMN public.store_members.rejected_at IS '합류 거절 시각(20261204160000)';
@@ -48,9 +51,8 @@ BEGIN
       NEW.rejected_by := auth.uid();
       NEW.rejected_at := now();
     ELSE
-      -- 거절 기록은 한 번 적으면 바꾸지 않는다. 단 거절한 계정이 탈퇴하면 외래키(ON DELETE SET NULL)가 비우는 것은 허용한다
-      -- (되돌리면 탈퇴가 외래키 위반으로 실패한다).
-      NEW.rejected_by := CASE WHEN NEW.rejected_by IS NULL THEN NULL ELSE OLD.rejected_by END;
+      -- 거절 기록은 한 번 적으면 바꾸지 않는다.
+      NEW.rejected_by := OLD.rejected_by;
       NEW.rejected_at := OLD.rejected_at;
     END IF;
   ELSIF OLD.status = 'rejected' THEN
