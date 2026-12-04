@@ -68,6 +68,12 @@ describe.each([
     expect(decode(web.linkText).replace(/[·\s]/g, '').replace('각서비스의개인정보처리방침:', '')).toBe('');
   });
 
+  it('같은 문장이 두 곳에 반복되지 않는다(일괄 바꾸기로 다른 절을 덮어쓰지 않았는지)', () => {
+    const doc = jest.requireActual(modulePath) as LegalModule;
+    const texts = doc.SECTIONS.flatMap(section => section.items.map(item => item.text));
+    expect(texts.filter((text, index) => texts.indexOf(text) !== index)).toEqual([]);
+  });
+
   it('공지일·시행일 줄이 같다', () => {
     const doc = jest.requireActual(modulePath) as LegalModule;
     expect(webBlocks(htmlFile).dates).toBe(`Rattle 운영자 · ${doc.DATES}`);
