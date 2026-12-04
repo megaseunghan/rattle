@@ -85,7 +85,6 @@ function shiftEnded(planned: PlannedShift | null, nowMinutes: number): boolean {
 
 // ─── 오늘 탭 ─────────────────────────────────────────────
 export type CrewStatus = 'working' | 'planned' | 'notYet' | 'left' | 'noOut' | 'onShift' | 'shiftOver';
-export const CREW_STATUS_TEXT: Record<CrewStatus, string> = { working: '근무 중', planned: '예정', notYet: '출근 전', left: '퇴근했어요', noOut: '퇴근 기록 없음', onShift: '근무 시간', shiftOver: '근무 끝' };
 
 export interface TodayCrewRow {
   person: Person;
@@ -122,4 +121,26 @@ export function todayCrew(people: readonly Person[], today: string, nowMinutes: 
     rows.push({ person, status, planned, record, carry: false, sortKey: start });
   }
   return rows.sort((a, b) => a.sortKey - b.sortKey || a.person.name.localeCompare(b.person.name, 'ko'));
+}
+
+// ─── 사람·그날(하루 시트) ─────────────────────────────────
+export interface PersonDay { person: Person; date: string; planned: PlannedShift | null; record: DayRecord | null; minutes: number | null }
+
+/** 재직 직원 + 근무표 행 → 판정용 사람 목록. 점장 지정 직원은 '점장'. */
+export function peopleFrom(employees: readonly EmployeeLike[], schedules: readonly (ScheduleLike & { employee_id: string })[], managerEmployeeId: string | null): Person[] {
+  const byEmployee = new Map<string, (ScheduleLike & { employee_id: string })[]>();
+  for (const row of schedules) byEmployee.set(row.employee_id, [...(byEmployee.get(row.employee_id) ?? []), row]);
+  return employees.filter(employee => employee.is_active).map(employee => ({
+    employeeId: employee.id, name: employee.name, joinedAt: employee.joined_at,
+    roleLabel: employee.id === managerEmployeeId ? '점장' : employee.employment_type === 'part_time' ? '파트타이머' : '정규직',
+    schedules: byEmployee.get(employee.id) ?? [],
+  }));
+}
+
+export interface EmployeeLike {
+  id: string;
+  name: string;
+  is_active: boolean;
+  joined_at: string | null;
+  employment_type: string | null;
 }

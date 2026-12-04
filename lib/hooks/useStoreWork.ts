@@ -1,8 +1,8 @@
 /**
- * 사장·점장 '내 근무' 자료: 재직 직원·근무표·기간 출퇴근 기록·확인 대기 정정 요청, 정정 승인·반려.
+ * 사장·점장 매장 근무 자료: 근무표·기간 출퇴근 기록(홈 근무표 상태·한 주 기록 시트), 확인 대기 정정 요청과 승인·반려.
  * 화면 분기와 별개로 서버 RLS·RPC가 권한을 검사한다(관리 권한 없는 조회는 거절된다).
  */
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../contexts/AuthContext';
 import { queryClient, queryKeys, useQueryScope } from '../query';
@@ -14,7 +14,8 @@ import { useScopedWriteGuard } from './useScopedWriteGuard';
 
 const READ_ERROR = 'STORE_WORK_READ_FAILED';
 
-export function useStoreWork(active: boolean, from: string, to: string, today: string) {
+/** 매장 근무표(updated_at 포함)와 from~to 출퇴근 기록. */
+export function useStoreWork(active: boolean, from: string, to: string) {
   const { store } = useAuth();
   const scope = useQueryScope();
   const storeId = store?.id ?? '';
@@ -32,16 +33,30 @@ export function useStoreWork(active: boolean, from: string, to: string, today: s
     },
     enabled, staleTime: STALE_TIME.homeStatus,
   }, queryClient);
-  const corrections = useQuery({
+  return { schedules, punches };
+}
+
+/**
+ * 확인 대기 정정 요청(지난 1년). 점장 본인 요청은 사장님만 승인하므로(서버 ATTENDANCE_OWNER_REQUIRED) 점장 목록에서 뺀다.
+ */
+export function usePendingCorrections(active: boolean, today: string) {
+  const { store, storeRole, access } = useAuth();
+  const scope = useQueryScope();
+  const storeId = store?.id ?? '';
+  const query = useQuery({
     queryKey: queryKeys.store(scope, storeId, 'attendance-corrections', 'pending', today),
     queryFn: async ({ signal }) => {
       const result = await getAttendanceCorrections({ storeId, fromDate: addDays(today, -366), toDate: today, status: 'pending', pageSize: 200, signal });
       if (result.status !== 'success') throw new Error(READ_ERROR);
       return result.data.rows;
     },
-    enabled, staleTime: STALE_TIME.homeStatus,
+    enabled: active && !!store, staleTime: STALE_TIME.homeStatus,
   }, queryClient);
-  return { schedules, punches, corrections };
+  const isOwner = storeRole === 'owner';
+  const selfId = access?.employee_id ?? null;
+  const pending = useMemo(() => (query.data ?? []).filter(row => isOwner || row.employee_id !== selfId), [query.data, isOwner, selfId]);
+  const names = useMemo(() => [...new Set(pending.map(row => row.employee?.name ?? '').filter(Boolean))], [pending]);
+  return { query, pending, names, isOwner };
 }
 
 export type ReviewOutcome = '' | 'saving' | 'approved' | 'rejected' | 'unknown' | 'failed' | 'forbidden';

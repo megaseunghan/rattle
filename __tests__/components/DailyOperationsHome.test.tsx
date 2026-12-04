@@ -141,3 +141,17 @@ it('매장 전환은 오픈으로 초기화하고 이전 매장 편집창을 닫
   expect(screen.getByRole('tab', { name: '오픈' }).props.accessibilityState.selected).toBe(true);
   expect(screen.queryByText('close 편집창')).toBeNull();
 });
+
+it('타일 칸을 좌우로 밀면 구간 탭이 바뀌고 펼친 목록은 접힌다', () => {
+  mockWorkflow.data = { open: ['schedule', 'purchase', 'recipes', 'sales', 'expenses'], business: ['stock'], close: ['sales'] };
+  render(<DailyOperationsHome {...props} />);
+  fireEvent.press(screen.getByText('1개 더 보기'));
+  expect(screen.getByText('접기')).toBeTruthy();
+  const pages = screen.getByTestId('home-task-pages');
+  fireEvent(pages, 'layout', { nativeEvent: { layout: { width: 300, height: 240, x: 0, y: 0 } } });
+  fireEvent.scroll(pages, { nativeEvent: { contentOffset: { x: 290, y: 0 }, contentSize: { width: 900, height: 240 }, layoutMeasurement: { width: 300, height: 240 } } });
+  expect(screen.getByRole('tab', { name: '영업 중' }).props.accessibilityState.selected).toBe(true);
+  expect(screen.queryByText('접기')).toBeNull();
+  // 보이지 않는 구간의 타일은 화면 읽기에서 숨는다
+  expect(screen.queryByLabelText(/^내 스케줄 보기/)).toBeNull();
+});
