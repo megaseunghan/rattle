@@ -14,6 +14,7 @@
 -- 선행 파일(적용 순서): 20261116120000_qr_attendance.sql(approve/revoke/list·attendance_can_manage_user·attendance_devices),
 --   20261117130000_qr_attendance_hardening.sql, 20261119131000_attendance_unprocessed_notifications.sql(notifications 근태 칸·resolved_at·관문),
 --   20261203160000_manager_own_schedule_device_change.sql(register_attendance_device 직전 정의·attendance_device_changed 알림·읽기 관문).
+-- 필수: 이 SQL을 새 앱보다 먼저 적용한다. 새 앱 멤버 관리는 list_pending_attendance_devices를 부르므로, 적용 전에는 '불러오지 못했어요'가 보인다.
 -- 적용 순서: D 세션 마지막(170000 → 171000 → 172000 → 173000). 앱 순서: SQL을 먼저 적용하면 예전 앱 직원은 바꾼 휴대폰에서
 --   '이 휴대폰 등록이 끝나지 않았어요'를 보고, 관리자는 예전 앱에 승인 화면이 없다(알림만 보임). 새 앱을 함께 발행한다.
 -- 자료 변경 없음(지금 승인 대기 기기 행이 있으면 그대로 두고 새 승인 목록에 보인다).
@@ -23,8 +24,11 @@ BEGIN;
 -- 내부용: 이 기기의 바꾸기 알림을 해결 처리한다(목록에서 빠짐). 행은 지우지 않는다.
 CREATE OR REPLACE FUNCTION private.resolve_attendance_device_notice(p_device_id uuid) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-  UPDATE public.notifications SET resolved_at = clock_timestamp(), is_read = true
-  WHERE dedupe_key = 'attendance_device_changed:' || p_device_id::text AND resolved_at IS NULL;
+  -- 기기 주인의 직원 행으로 좁혀 부분 색인(notifications_attendance_employee)을 탄다(알림 표 전체를 읽지 않게).
+  UPDATE public.notifications n SET resolved_at = clock_timestamp(), is_read = true
+  WHERE n.attendance_employee_id IN (
+      SELECT e.id FROM public.attendance_devices d JOIN public.employees e ON e.user_id = d.user_id WHERE d.id = p_device_id)
+    AND n.dedupe_key = 'attendance_device_changed:' || p_device_id::text AND n.resolved_at IS NULL;
 $$;
 REVOKE ALL ON FUNCTION private.resolve_attendance_device_notice(uuid) FROM PUBLIC, anon, authenticated;
 

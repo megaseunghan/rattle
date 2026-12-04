@@ -23,6 +23,7 @@ export function adminDraftError(draft: OnboardingDraft, keepSubmitted = false): 
 /**
  * 신청자가 낸 계좌를 그대로 쓸 때 서버에 보내는 값(20261204172000). 서버가 신청에 저장된 계좌를 안에서 풀어 쓴다.
  * 계좌 전체 보기가 사장·본인만이 되어(질문함 #49) 승인 화면은 계좌를 풀지 않고 끝 4자리만 보여준다.
+ * 서버 20261204172000이 먼저 적용돼 있어야 한다(없으면 계좌 형식 오류로 승인이 막힘).
  */
 export const KEEP_SUBMITTED_ACCOUNT = 'keep_submitted';
 /** 검사용 자리값: 그대로 쓰기일 때 화면 검사(숫자 6~30자리)를 통과시키고, 보낼 때는 KEEP_SUBMITTED_ACCOUNT로 바꾼다. */
@@ -32,7 +33,8 @@ const SUBMITTED_ACCOUNT_CHECK = '000000';
 export function submittedAccountLast4(token: string | null | undefined): string | null {
   if (!token?.startsWith('enc:')) return null;
   const last4 = token.split(':')[2] ?? '';
-  return /^\d{4}$/.test(last4) ? last4 : '';
+  // 끝 4자리가 숫자 4개가 아니면(예전 자료·손상) 서버에서 그대로 쓸 수 없으므로 그대로 쓰기를 끄고 관리자가 다시 적게 한다.
+  return /^\d{4}$/.test(last4) ? last4 : null;
 }
 
 /** 그대로 쓰기면 검사용 자리값을 넣은 초안(관리자가 새 계좌를 적으면 그 값을 쓴다). */

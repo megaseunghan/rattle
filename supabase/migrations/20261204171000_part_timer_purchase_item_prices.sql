@@ -15,6 +15,7 @@
 -- 선행 파일: 20260609_stock_member_access.sql(is_store_part_timer), 20261117170000_manager_rpc_policy.sql(can_manage_recipes 현재 정의),
 --   20261023123000_store_setup_financial_sharing.sql(financial_sharing_gate), 20261202235000_rls_store_ids_initplan.sql(rls 스키마·후보 함수),
 --   20261023120000_read_models_and_integrity.sql(category_id), 20260902_purchase_consolidation.sql(category).
+-- 필수: 이 SQL을 새 앱보다 먼저 적용한다. 새 앱은 파트타이머 매입 상세에서 get_purchase_item_lines를 부른다(함수가 없으면 '최신 내용을 불러오지 못했어요'가 보임).
 -- 적용 순서: 20261204170000 다음(의존 없음). 앱 순서: SQL을 먼저 적용해도 사장·점장·직원 화면은 그대로다. 예전 앱의 파트타이머는
 --   매입 상세에서 품목 줄 대신 '금액만 입력된 매입' 카드가 보인다(출시 전이라 실제 파트타이머 없음). 새 앱은 함수로 품목을 보여 준다.
 -- 자료 변경 없음. 잠금: 정책 추가가 purchase_items 배타 잠금을 짧게 잡는다. 5초 안에 못 잡으면 멈춘다.

@@ -206,13 +206,13 @@ await rejects(approve(users.part, change.device_id), 'ATTENDANCE_DEVICE_SELF_APP
 const again = await register(users.part, 'QA-파트 새 폰 2');
 check(again.status, 'pending', 're-request is pending');
 check(await statusOf(change.device_id), 'revoked', 'previous pending replaced');
-check((await notices(change.device_id)).every(n => n.resolved), true, 'replaced request notice resolved');
+check(await notices(change.device_id).then(rows => rows.length > 0 && rows.every(n => n.resolved)), true, 'replaced request notice resolved');
 check(await myStatus(users.part, change.device_id), 'revoked', 'employee sees replaced request as revoked');
 // 점장이 승인하면 새 폰이 켜지고 쓰던 폰은 풀린다. 알림은 해결 처리(목록에서 빠짐).
 await approve(users.manager, again.device_id);
 check(await activeLabel(users.part), 'QA-파트 새 폰 2', 'approved phone active');
 check(rows(await db.query(`SELECT count(*)::int n FROM public.attendance_devices WHERE user_id = $1 AND status = 'active'`, [users.part])), [{ n: 1 }], 'one active device');
-check((await notices(again.device_id)).every(n => n.resolved), true, 'approved notice resolved');
+check(await notices(again.device_id).then(rows => rows.length > 0 && rows.every(n => n.resolved)), true, 'approved notice resolved');
 const partNoticeKeys = [change.device_id, again.device_id].map(d => `attendance_device_changed:${d}`);
 check((await visibleNotices(users.owner)).filter(k => partNoticeKeys.includes(k)), [], 'resolved notices hidden from admins');
 await rejects(approve(users.owner, again.device_id), 'ATTENDANCE_DEVICE_NOT_PENDING', 'cannot approve twice');
@@ -224,7 +224,7 @@ await revoke(users.owner, declined.device_id);
 check(await statusOf(declined.device_id), 'revoked', 'owner declines');
 check(await myStatus(users.part, declined.device_id), 'revoked', 'employee sees declined');
 check(await activeLabel(users.part), 'QA-파트 새 폰 2', 'declined change keeps current phone');
-check((await notices(declined.device_id)).every(n => n.resolved), true, 'declined notice resolved');
+check(await notices(declined.device_id).then(rows => rows.length > 0 && rows.every(n => n.resolved)), true, 'declined notice resolved');
 
 // ── 점장 본인 기기: 자기가 승인하지 못하고 사장이 승인 ──
 check((await register(users.manager, 'QA-점장 첫 폰')).status, 'active', 'manager first device');

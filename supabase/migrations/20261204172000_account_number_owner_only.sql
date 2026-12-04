@@ -13,6 +13,7 @@
 -- 선행 파일: 20261127125000_account_number_encryption.sql(원본), 20261204161000_personal_info_access_log.sql(직전 정의·기록 함수),
 --   20261117150000_role_model_core.sql(is_store_owner), 20261118160000_join_wage_required.sql·20261127132000_join_income_probation.sql
 --   (approve_join_onboarding 현재 정의), 20261127125000(private.reveal_account_token).
+-- 필수: 이 SQL을 새 앱보다 먼저 적용한다. 새 앱은 합류 승인에서 'keep_submitted'를 보내므로, 적용 전 서버에서는 모든 합류 승인이 계좌 오류로 막힌다.
 -- 적용 순서: 20261204161000 다음이면 된다(D 세션 안에서는 171000 다음). 앱 순서: SQL을 먼저 적용하면 예전 앱의 점장이 '전체 보기'를
 --   눌렀을 때 '볼 수 없어요' 오류가 난다(출시 전이라 실제 점장 없음). 새 앱은 점장에게 단추를 보이지 않는다.
 -- 자료 변경 없음. 잠금: 함수 정의 교체뿐이다.

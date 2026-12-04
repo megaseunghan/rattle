@@ -63,3 +63,18 @@ it('결과를 모르면 목록을 다시 받아 빠졌으면 처리된 것으로
   fireEvent.press(screen.getByLabelText('가상직원 님 새 휴대폰 승인'));
   await waitFor(() => expect(screen.getByText('승인했어요. 이제 새 휴대폰으로 출퇴근해요.')).toBeTruthy());
 });
+
+it('승인 뒤 목록을 다시 받지 못하면 남은 줄 단추를 끄고 다시 불러오게 한다', async () => {
+  const other = { ...row, device_id: 'd2', employee_id: 'e2', employee_name: '다른직원' };
+  mockList.mockResolvedValue({ status: 'success', data: [row, other] });
+  const screen = render(<DeviceApprovalSection />);
+  await waitFor(() => expect(screen.getByText('다른직원')).toBeTruthy());
+  mockList.mockResolvedValue({ status: 'failed', error: { code: 'ATTENDANCE_UNKNOWN', category: 'transport' } });
+  fireEvent.press(screen.getByLabelText('가상직원 님 새 휴대폰 승인'));
+  await waitFor(() => expect(screen.getByText('최신 요청을 불러오지 못했어요. 다시 불러온 뒤 처리해 주세요.')).toBeTruthy());
+  expect(screen.getByLabelText('다른직원 님 새 휴대폰 승인').props.accessibilityState).toEqual({ disabled: true });
+  expect(screen.getByLabelText('다른직원 님 새 휴대폰 거절').props.accessibilityState).toEqual({ disabled: true });
+  mockList.mockResolvedValue({ status: 'success', data: [other] });
+  fireEvent.press(screen.getByText('다시 불러오기'));
+  await waitFor(() => expect(screen.queryByText('최신 요청을 불러오지 못했어요. 다시 불러온 뒤 처리해 주세요.')).toBeNull());
+});

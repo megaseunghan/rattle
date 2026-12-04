@@ -1,4 +1,5 @@
 /* design-system: DESIGN.md — 멤버 관리 안 '출퇴근 휴대폰 변경' 승인 칸(질문함 #48). 멤버 화면의 승인 대기 줄과 같은 모양. */
+/* 서버 20261204173000(list_pending_attendance_devices)이 먼저 적용돼 있어야 한다. */
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { AppIcon } from '../../icons/AppIcon';
@@ -34,7 +35,9 @@ export function DeviceApprovalSection() {
     ]);
   }
 
-  const busy = devices.busyId != null;
+  // 목록을 다시 받다 실패했으면 남은 줄은 예전 값일 수 있어 단추를 끄고 다시 불러오게 한다.
+  const stale = devices.error;
+  const busy = devices.busyId != null || stale;
   return <View testID="device-approval-section">
     {devices.rows.length > 0 && <Text style={styles.sectionTitle} accessibilityRole="header">
       출퇴근 휴대폰 변경<Text style={styles.badge}> {devices.rows.length}</Text>
@@ -61,7 +64,8 @@ export function DeviceApprovalSection() {
         </View>}
       </View>)}
     </View>}
-    {devices.outcome === 'unknown' && <TouchableOpacity accessibilityRole="button" onPress={() => { void devices.refetch(); }} style={styles.retry}>
+    {stale && devices.outcome !== 'unknown' && <Text accessibilityLiveRegion="polite" style={styles.outcome}>최신 요청을 불러오지 못했어요. 다시 불러온 뒤 처리해 주세요.</Text>}
+    {(devices.outcome === 'unknown' || stale) && <TouchableOpacity accessibilityRole="button" onPress={() => { void devices.refetch(); }} style={styles.retry}>
       <Text style={styles.retryText}>다시 불러오기</Text>
     </TouchableOpacity>}
   </View>;
