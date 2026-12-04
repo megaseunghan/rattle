@@ -47,9 +47,6 @@ export const useScannerPairing = () => ({ allowed: true, qr: 'OFFLINE-REGISTRATI
 
 // Read-only performance UI fixtures; real hook behavior is covered by Jest.
 const empty: any[] = [];
-const totals = { profit: 300000, revenue: 1000000, purchase: 300000, labor: 200000, expense: 200000 };
-const financialData = { date: '2026-11-18', totals, hasRecords: true, current: Array.from({ length: 18 }, (_, index) => ({ day: index + 1, values: Object.fromEntries(Object.entries(totals).map(([key, amount]) => [key, Math.round(amount * (index + 1) / 18)])), hasRecords: true })), previous: empty };
-export const useHomeFinancialCard = () => ({ data: financialData, loading: false, refreshing: false, error: false, refetch: noop });
 export const useNotifications = () => ({ refetch: noop, unreadCount: 0, notifications: empty });
 export const useHomeAlerts = () => ({ alerts: empty, loading: false, error: null, refetch: noop, markRead: noop });
 export const useTossSync = () => ({ todaySales: 1000000, todayOrderCount: 42, lastSyncAt: null, error: null, autoSyncing: false, loadTodaySales: noop, autoSyncOnForeground: noop, autoSyncRecent: noop, syncByMonth: noop });

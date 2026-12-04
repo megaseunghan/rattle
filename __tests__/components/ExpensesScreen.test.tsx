@@ -315,6 +315,18 @@ describe('적던 비용이 있으면 닫기 전에 묻는다(UX 검토 2번)', (
     expect(screen.getByTestId('expense-editor')).toBeTruthy();
   }
 
+  async function openAddAndHoldFixed() {
+    const view = render(<ExpensesScreen />);
+    await act(async () => {});
+    fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+    fireEvent.press(screen.getByText('비용 추가하기'));
+    mockHoldDismiss = true;
+    fireEvent.press(screen.getByRole('radio', { name: '고정비' }));
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+    expect(mockPendingDismiss).not.toBeNull();
+    return view;
+  }
+
   it('아무것도 안 적었으면 묻지 않고 닫는다', async () => {
     await openAdd();
     fireEvent.press(screen.getByText('취소'));
@@ -378,6 +390,26 @@ describe('적던 비용이 있으면 닫기 전에 묻는다(UX 검토 2번)', (
     expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
     act(() => { mockPendingDismiss?.(); });
     expect(screen.getByLabelText('고정비 항목명')).toBeTruthy();
+  });
+
+  it('닫히는 사이 매장이 바뀌면 고정비 편집기를 열지 않는다', async () => {
+    const view = await openAddAndHoldFixed();
+    mockAuth = { ...owner, store: { id: 's2' } };
+    view.rerender(<ExpensesScreen />);
+    act(() => { mockPendingDismiss?.(); });
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+  });
+
+  it('닫히는 사이 비용 시트를 다시 열면 고정비 예약을 버린다', async () => {
+    await openAddAndHoldFixed();
+    const pending = mockPendingDismiss;
+    mockHoldDismiss = false;
+    fireEvent.press(screen.getByLabelText('11월 6일 기록 없음'));
+    fireEvent.press(screen.getByText('비용 추가하기'));
+    expect(screen.getByTestId('expense-editor')).toBeTruthy();
+    act(() => { pending?.(); });
+    fireEvent.press(screen.getByText('취소'));
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
   });
 
   it('그냥 닫은 비용 시트는 닫힌 뒤에도 고정비 편집기를 열지 않는다', async () => {

@@ -1,8 +1,6 @@
 import { getWeeklyCleaningProgress, getWeeklyScheduleBreakdown } from '../../lib/services/adminDashboard';
 const mockFrom = jest.fn();
-const mockInvalidate = jest.fn();
-jest.mock('../../lib/supabase', () => ({ supabase: { from: (...args: unknown[]) => mockFrom(...args), auth: { getUser: async () => ({ data: { user: { id: 'reviewer' } } }) } } }));
-jest.mock('../../lib/services/cacheInvalidation', () => ({ invalidateCachedStore: (...args: unknown[]) => mockInvalidate(...args) }));
+jest.mock('../../lib/supabase', () => ({ supabase: { from: (...args: unknown[]) => mockFrom(...args) } }));
 jest.mock('../../lib/services/homeFinancialSummary', () => ({ getFinancialSummaries: jest.fn() }));
 jest.mock('../../lib/query/financial', () => ({ fetchFinancialSummary: jest.fn() }));
 function query(data: unknown[]) {
@@ -11,7 +9,7 @@ function query(data: unknown[]) {
   chain.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => Promise.resolve({ data, error: null }).then(resolve, reject);
   return chain as Record<string, jest.Mock>;
 }
-beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-10-21T12:00:00+09:00')); mockFrom.mockReset(); mockInvalidate.mockReset(); });
+beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-10-21T12:00:00+09:00')); mockFrom.mockReset(); });
 afterEach(() => jest.useRealTimers());
 it('weekly cleaning reads items once and one date range, ignoring duplicate and future completions', async () => {
   const items=query([
