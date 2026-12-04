@@ -27,7 +27,7 @@ export async function clearAttendanceDeviceCredentials(userId: string): Promise<
     if (typeof deviceId === 'string' && SAFE_ID.test(deviceId)) {
       try { await SecureStore.deleteItemAsync(`${key}.${deviceId}`); }
       catch { console.warn('[Attendance] DEVICE_CREDENTIAL_CLEANUP_FAILED'); return false; }
-    } else if (raw) cleared = false;
+    } else if (raw && !isRegistrationUnknown(raw)) cleared = false;
   } catch { cleared = false; }
   try { await SecureStore.deleteItemAsync(key); }
   catch { cleared = false; }
@@ -52,9 +52,16 @@ export async function releaseAttendanceDeviceCredentials(userId: string): Promis
   }
 }
 
-async function readOwners(): Promise<string[]> {
+function isRegistrationUnknown(raw: string): boolean {
+  try { return (JSON.parse(raw) as { registration_unknown?: unknown } | null)?.registration_unknown === true; } catch { return false; }
+}
+
+/** 이 휴대폰을 쓴 계정 목록. 읽기 자체가 실패하면 null(덮어쓰면 앞 계정을 잃으므로), 깨진 값은 빈 목록. */
+async function readOwners(): Promise<string[] | null> {
+  let raw: string | null;
+  try { raw = await SecureStore.getItemAsync(OWNERS_KEY); } catch { return null; }
   try {
-    const parsed: unknown = JSON.parse(await SecureStore.getItemAsync(OWNERS_KEY) ?? '[]');
+    const parsed: unknown = JSON.parse(raw ?? '[]');
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string' && SAFE_ID.test(id)) : [];
   } catch { return []; }
 }
@@ -75,6 +82,7 @@ export function claimAttendanceDeviceCredentials(userId: string): Promise<boolea
   return serial(async () => {
     if (!userId || !SAFE_ID.test(userId)) return false;
     const owners = await readOwners();
+    if (!owners) { console.warn('[Attendance] DEVICE_OWNER_RECORD_FAILED'); return false; }
     const remaining: string[] = [];
     for (const other of owners) {
       if (other === userId || remaining.includes(other)) continue;
@@ -95,7 +103,7 @@ export function forgetAttendanceDeviceCredentials(userId: string): Promise<boole
     const cleared = await clearAttendanceDeviceCredentials(userId);
     if (!cleared) return false;
     const owners = await readOwners();
-    if (!owners.includes(userId)) return true;
+    if (!owners || !owners.includes(userId)) return !!owners;
     try { await SecureStore.setItemAsync(OWNERS_KEY, JSON.stringify(owners.filter(id => id !== userId)), secureOptions); }
     catch { console.warn('[Attendance] DEVICE_OWNER_RECORD_FAILED'); return false; }
     return true;

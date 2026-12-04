@@ -89,6 +89,26 @@ describe('휴대폰 하나를 여러 계정이 쓸 때', () => {
     expect(JSON.parse(store.get('attendance.deviceOwners')!)).toEqual([]);
   });
 
+  it('주인 기록을 읽지 못하면 덮어쓰지 않는다(앞 계정을 잃지 않게)', async () => {
+    await claimAttendanceDeviceCredentials('staff-a');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    (SecureStore.getItemAsync as jest.Mock).mockRejectedValueOnce(new Error('locked'));
+    await expect(claimAttendanceDeviceCredentials('staff-b')).resolves.toBe(false);
+    expect(JSON.parse(store.get('attendance.deviceOwners')!)).toEqual(['staff-a']);
+    warn.mockRestore();
+  });
+
+  it('등록 결과 불명 기록은 지운 것으로 보고 다음 계정 로그인 때 목록에 남기지 않는다', async () => {
+    await claimAttendanceDeviceCredentials('staff-a');
+    store.set('attendance.device.staff-a', JSON.stringify({ registration_unknown: true }));
+    const warn = jest.spyOn(console, 'warn');
+    await expect(claimAttendanceDeviceCredentials('staff-b')).resolves.toBe(true);
+    expect(store.has('attendance.device.staff-a')).toBe(false);
+    expect(JSON.parse(store.get('attendance.deviceOwners')!)).toEqual(['staff-b']);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
   it('주인 기록이 깨져 있어도 로그인은 막지 않고 새로 기록한다', async () => {
     store.set('attendance.deviceOwners', 'broken');
     await expect(claimAttendanceDeviceCredentials('staff-a')).resolves.toBe(true);
