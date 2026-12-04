@@ -29,7 +29,9 @@ export default function MembersScreen() {
   const busyRef = useRef(false);
   const approval = useMemberApproval();
   // 퇴사자까지 받아야 '떠난 사람'을 가를 수 있다(직원 행이 있는데 모두 퇴사 처리된 멤버).
-  const { employees, refetch: loadEmployees } = useEmployees(true);
+  const { employees, loading: employeesLoading, error: employeesError, refetch: loadEmployees } = useEmployees(true);
+  // 직원 목록을 받기 전에는 퇴사자를 가를 수 없으므로 소유권 이전 버튼을 보이지 않는다(퇴사자에게 넘기는 실수 방지).
+  const employeesReady = !employeesLoading && !employeesError;
   const [leftOpen, setLeftOpen] = useState(false);
   const scope = `${user?.id}:${store?.id}:${permissionRevision}`;
   const scopeRef = useRef(scope);
@@ -99,14 +101,10 @@ export default function MembersScreen() {
     ]);
   }
 
-  function removeMessage(member: StoreMember, leftName?: string) {
-    if (member.status === 'rejected') return `${rejectedLabel(member)}을 목록에서 지울까요?\n지우면 이 계정이 다시 신청할 수 있어요.`;
-    if (leftName) return `${leftName} 님을 떠난 사람 목록에서 지울까요?\n지우면 이 계정은 매장에 들어올 수 없어요. 급여·근무 기록은 그대로 남아요.`;
-    return `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`;
-  }
-
-  function handleRemove(member: StoreMember, leftName?: string) {
-    Alert.alert(leftName ? '목록에서 지우기' : '멤버 제거', removeMessage(member, leftName), [
+  function handleRemove(member: StoreMember) {
+    Alert.alert('멤버 제거', member.status === 'rejected'
+      ? `${rejectedLabel(member)}을 목록에서 지울까요?\n지우면 이 계정이 다시 신청할 수 있어요.`
+      : `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`, [
       { text: '취소', style: 'cancel' },
       { text: '제거', style: 'destructive', onPress: () => {
         if (scopeRef.current !== scope) return;
@@ -246,7 +244,7 @@ export default function MembersScreen() {
                       </View>
                     </View>
                   </View>
-                  {access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && (
+                  {employeesReady && access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && (
                     <TouchableOpacity disabled={busy} onPress={() => handleTransfer(m)} style={styles.rejectBtn}>
                       <Text style={styles.rejectBtnText}>소유권 이전</Text>
                     </TouchableOpacity>
@@ -261,7 +259,8 @@ export default function MembersScreen() {
             </View>
           )}
 
-          {/* 떠난 사람: 퇴사 처리된 멤버. 기본 접힘, 이름·떠난 날만. 소유권 이전은 보이지 않는다. */}
+          {/* 떠난 사람: 퇴사 처리된 멤버. 기본 접힘, 이름·떠난 날만. 소유권 이전·제거는 보이지 않는다.
+              제거(멤버 행 삭제)는 합류 신청서(계좌 사본·확정 조건)를 함께 지워 보관 기간(#209)보다 먼저 없앤다. 보관 결정 전까지 두지 않는다. */}
           {tenure.left.length > 0 && (
             <>
               <TouchableOpacity
@@ -280,20 +279,15 @@ export default function MembersScreen() {
               </TouchableOpacity>
               {leftOpen && (
                 <View style={styles.card}>
-                  {tenure.left.map(({ member: m, name, leftAt }, i) => (
-                    <View key={m.id} style={[styles.row, i > 0 && styles.rowBorder]}>
+                  {tenure.left.map((left, i) => (
+                    <View key={left.member.id} style={[styles.row, i > 0 && styles.rowBorder]}>
                       <View style={styles.rowLeft}>
                         <AppIcon name="person-circle-outline" size={36} color={Colors.gray200} />
                         <View style={styles.rowInfo}>
-                          <Text style={[styles.email, styles.leftName]}>{name}</Text>
-                          <Text style={styles.date}>{leftMemberCaption(leftAt)}</Text>
+                          <Text style={[styles.email, styles.leftName]}>{left.name}</Text>
+                          <Text style={styles.date}>{leftMemberCaption(left)}</Text>
                         </View>
                       </View>
-                      {m.user_id !== user?.id && (
-                        <TouchableOpacity disabled={busy} onPress={() => handleRemove(m, name)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${name} 목록에서 지우기`}>
-                          <AppIcon name="close-circle-outline" size={20} color={Colors.gray400} />
-                        </TouchableOpacity>
-                      )}
                     </View>
                   ))}
                 </View>

@@ -19,7 +19,15 @@ export interface LeftStoreMember {
   member: StoreMemberWithLeftAt;
   /** 화면에 보일 이름 */
   name: string;
-  /** 떠난 시각(ISO). 모르면 null */
+  /**
+   * resigned: 같은 계정의 직원 행이 남아 있고 모두 퇴사 처리됨.
+   * unlinked: 직원 행 없이 서버가 매장에서 빠진 시각(left_at)만 적음(직원 행 삭제·계정 연결 끊김·직원 미연결 멤버).
+   */
+  kind: 'resigned' | 'unlinked';
+  /**
+   * 퇴사한 날(employees.resigned_at 중 가장 늦은 값, ISO). 모르면 null.
+   * left_at은 #209 적용 전 행에 적용 시각이 채워져 실제 날짜가 아닐 수 있어 날짜로 쓰지 않는다(분류에만 쓴다).
+   */
   leftAt: string | null;
 }
 

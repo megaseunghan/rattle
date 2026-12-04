@@ -22,7 +22,7 @@ describe('splitMembersByTenure', () => {
       employee('e2', 'u1', false, { resigned_at: '2026-11-30T00:00:00Z' }),
     ], ctx);
     expect(result.current).toEqual([]);
-    expect(result.left).toEqual([{ member: expect.objectContaining({ id: 'm1' }), name: '이름-u1', leftAt: '2026-11-30T00:00:00Z' }]);
+    expect(result.left).toEqual([{ member: expect.objectContaining({ id: 'm1' }), name: '이름-u1', kind: 'resigned', leftAt: '2026-11-30T00:00:00Z' }]);
   });
 
   test('재입사로 퇴사 행과 재직 행이 함께 있으면 현재 멤버다', () => {
@@ -35,10 +35,18 @@ describe('splitMembersByTenure', () => {
     expect(result.left[0].leftAt).toBeNull();
   });
 
-  test('서버가 매장에서 빠진 시각을 적었으면 직원 행이 없어도(계정 연결 끊김) 떠난 사람이다', () => {
+  test('서버가 매장에서 빠진 시각을 적었으면 직원 행이 없어도(계정 연결 끊김) 떠난 사람이고, 그 시각은 날짜로 쓰지 않는다', () => {
+    // #209 적용 전 행은 left_at이 적용 시각으로 채워져 실제 퇴사일이 아닐 수 있다.
     const purged = member('m1', 'u1', { applicant_name: null, user_email: null, left_at: '2021-06-01T00:00:00Z' });
     const result = splitMembersByTenure([purged], [employee('e1', null, false, { name: '(퇴사 직원)' })], ctx);
-    expect(result.left).toEqual([{ member: purged, name: LEFT_MEMBER_FALLBACK_NAME, leftAt: '2021-06-01T00:00:00Z' }]);
+    expect(result.left).toEqual([{ member: purged, name: LEFT_MEMBER_FALLBACK_NAME, kind: 'unlinked', leftAt: null }]);
+    expect(leftMemberCaption(result.left[0])).toBe('매장에서 빠짐');
+  });
+
+  test('직원 행이 남아 있으면 left_at보다 퇴사 시각(resigned_at)을 쓴다', () => {
+    const result = splitMembersByTenure([member('m1', 'u1', { left_at: '2027-01-01T00:00:00Z' })],
+      [employee('e1', 'u1', false, { resigned_at: '2026-03-01T00:00:00Z' })], ctx);
+    expect(result.left[0]).toMatchObject({ kind: 'resigned', leftAt: '2026-03-01T00:00:00Z' });
   });
 
   test('직원 행도 빠진 시각도 없는 멤버는 현재 멤버로 두어 직원 정보 확인을 안내한다', () => {
@@ -94,8 +102,9 @@ describe('currentMemberRoleLabel', () => {
 
 describe('leftMemberCaption', () => {
   test('떠난 날을 모르면 퇴사만 보인다', () => {
-    expect(leftMemberCaption(null)).toBe('퇴사');
-    expect(leftMemberCaption('잘못된 값')).toBe('퇴사');
-    expect(leftMemberCaption('2026-11-30T03:00:00Z')).toMatch(/2026.*퇴사$/);
+    expect(leftMemberCaption({ kind: 'resigned', leftAt: null })).toBe('퇴사');
+    expect(leftMemberCaption({ kind: 'resigned', leftAt: '잘못된 값' })).toBe('퇴사');
+    expect(leftMemberCaption({ kind: 'resigned', leftAt: '2026-11-30T03:00:00Z' })).toMatch(/2026.*퇴사$/);
+    expect(leftMemberCaption({ kind: 'unlinked', leftAt: null })).toBe('매장에서 빠짐');
   });
 });

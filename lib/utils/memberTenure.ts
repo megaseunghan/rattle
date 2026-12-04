@@ -55,17 +55,19 @@ export function splitMembersByTenure(
     left.push({
       member,
       name: member.applicant_name ?? linked.find(e => e.name)?.name ?? member.user_email ?? LEFT_MEMBER_FALLBACK_NAME,
-      leftAt: member.left_at ?? latest(linked.map(e => e.resigned_at)),
+      kind: linked.length > 0 ? 'resigned' : 'unlinked',
+      leftAt: latest(linked.map(e => e.resigned_at)),
     });
   }
   left.sort((a, b) => (b.leftAt ? new Date(b.leftAt).getTime() : 0) - (a.leftAt ? new Date(a.leftAt).getTime() : 0));
   return { current, left };
 }
 
-/** 떠난 사람 한 줄 아래 설명. 떠난 날을 모르면 '퇴사'만 보인다. */
-export function leftMemberCaption(leftAt: string | null): string {
-  if (!leftAt) return '퇴사';
-  const date = new Date(leftAt);
+/** 떠난 사람 한 줄 아래 설명. 직원 행 없이 빠진 사람은 '매장에서 빠짐', 퇴사한 날을 모르면 '퇴사'만 보인다. */
+export function leftMemberCaption(left: Pick<LeftStoreMember, 'kind' | 'leftAt'>): string {
+  if (left.kind === 'unlinked') return '매장에서 빠짐';
+  if (!left.leftAt) return '퇴사';
+  const date = new Date(left.leftAt);
   return Number.isNaN(date.getTime()) ? '퇴사' : `${date.toLocaleDateString('ko-KR')} 퇴사`;
 }
 

@@ -49,7 +49,26 @@ try {
     ALTER TABLE stores ENABLE ROW LEVEL SECURITY;
     CREATE POLICY stores_select_member ON stores FOR SELECT TO authenticated USING (owner_id = (SELECT auth.uid()) OR is_store_member(id));
     CREATE POLICY deleted_store_guard ON stores AS RESTRICTIVE FOR ALL TO authenticated USING (deleted_at IS NULL) WITH CHECK (deleted_at IS NULL);
-    GRANT SELECT ON stores TO authenticated;`);
+    GRANT SELECT ON stores TO authenticated;
+    -- 실제 표 정책 모양(20261202235000): 후보 매장 중 is_store_member가 참인 목록을 문장당 한 번 계산해 비교한다.
+    CREATE SCHEMA rls;
+    CREATE FUNCTION rls.candidate_store_ids() RETURNS SETOF uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+      SELECT s.id FROM public.stores s WHERE s.owner_id = (SELECT auth.uid())
+      UNION SELECT m.store_id FROM public.store_members m WHERE m.user_id = (SELECT auth.uid())
+      UNION SELECT e.store_id FROM public.employees e WHERE e.user_id = (SELECT auth.uid()) $$;
+    CREATE FUNCTION rls.member_store_ids() RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+      SELECT coalesce(array_agg(c.id ORDER BY c.id), '{}'::uuid[]) FROM rls.candidate_store_ids() AS c(id) WHERE public.is_store_member(c.id) $$;
+    CREATE FUNCTION rls.access_store_ids() RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+      SELECT coalesce(array_agg(c.id ORDER BY c.id), '{}'::uuid[]) FROM rls.candidate_store_ids() AS c(id) WHERE public.user_has_store_access(c.id) $$;
+    GRANT USAGE ON SCHEMA rls TO authenticated; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA rls TO authenticated;
+    CREATE TABLE employee_schedules(id serial PRIMARY KEY, store_id uuid NOT NULL REFERENCES stores(id), memo text);
+    CREATE TABLE toss_orders(id serial PRIMARY KEY, store_id uuid NOT NULL REFERENCES stores(id), amount int);
+    ALTER TABLE employee_schedules ENABLE ROW LEVEL SECURITY; ALTER TABLE toss_orders ENABLE ROW LEVEL SECURITY;
+    CREATE POLICY employee_schedules_select ON employee_schedules FOR SELECT TO authenticated
+      USING (COALESCE(store_id = ANY ((SELECT rls.member_store_ids())::uuid[]), false));
+    CREATE POLICY toss_orders_member_select ON toss_orders FOR SELECT TO authenticated
+      USING (COALESCE(store_id = ANY ((SELECT rls.access_store_ids())::uuid[]), false));
+    GRANT SELECT ON employee_schedules, toss_orders TO authenticated;`);
   await db.query(`INSERT INTO stores VALUES ($1,$2,'QA-RESIGNED-본점',NULL), ($3,$2,'QA-RESIGNED-삭제대기',now())`, [s.main, u.owner, s.deleted]);
   const members = [['staff','member','approved'],['resigned','member','approved'],['rehired','member','approved'],['admin','admin','approved'],
     ['unlinked','member','approved'],['pending','member','pending'],['manager','member','approved']];
@@ -61,12 +80,16 @@ try {
     ($1,$2,true,'regular'), ($1,$3,false,'part_time'), ($1,$4,false,'regular'), ($1,$4,true,'part_time'),
     ($1,$5,true,'regular'), ($1,$6,true,'regular'), ($7,$2,true,'regular')`,
     [s.main, u.staff, u.resigned, u.rehired, u.pending, u.manager, s.deleted]);
+  await db.query("INSERT INTO employee_schedules(store_id, memo) VALUES ($1,'QA-RESIGNED 근무표')", [s.main]);
+  await db.query('INSERT INTO toss_orders(store_id, amount) VALUES ($1, 1000)', [s.main]);
   await db.query(`INSERT INTO private.store_managers SELECT $1, m.id, e.id, $2, 3 FROM store_members m JOIN employees e ON e.user_id=m.user_id AND e.store_id=m.store_id
     WHERE m.store_id=$1 AND m.user_id=$2`, [s.main, u.manager]);
 
   // 적용 전: 퇴사자도 매장에 들어온다(고치려는 경로).
   check('before: resigned still member', await member(u.resigned), { m: true, a: true });
   check('before: resigned sees store', await visibleStores(u.resigned), [s.main]);
+  const tableRows = user => as(user, `SELECT (SELECT count(*) FROM employee_schedules)::int AS schedules, (SELECT count(*) FROM toss_orders)::int AS orders`).then(r => r.rows[0]);
+  check('before: resigned reads schedules and sales', await tableRows(u.resigned), { schedules: 1, orders: 1 });
 
   await db.exec(migration);
   await db.exec(migration); // 재실행 안전
@@ -75,6 +98,9 @@ try {
   for (const [key, ok] of Object.entries(expected)) {
     check(`${key} member/access`, await member(u[key]), { m: ok, a: ok });
     check(`${key} store list`, await visibleStores(u[key]), ok ? [s.main] : []);
+  }
+  for (const [key, ok] of Object.entries(expected)) {
+    check(`${key} table policies (rls.* lists)`, await tableRows(u[key]), ok ? { schedules: 1, orders: 1 } : { schedules: 0, orders: 0 });
   }
   check('deleted store stays closed', await member(u.staff, s.deleted), { m: false, a: false });
   check('anonymous', await member(null), { m: false, a: false });
@@ -108,5 +134,5 @@ try {
     check(`${d.proname} security definer`, d.prosecdef, true);
     check(`${d.proname} search_path pinned`, (d.proconfig ?? []).some(c => c.startsWith('search_path=')), true);
   }
-  console.log(`Resigned member access SQL: ${checks} checks — resigned/unlinked members lose store access, rehire returns, admin/owner/manager kept, replay-safe`);
+  console.log(`Resigned member access SQL: ${checks} checks — resigned/unlinked members lose store access (stores + rls.* table policies), rehire returns, admin/owner/manager kept, replay-safe`);
 } finally { await db.close(); }

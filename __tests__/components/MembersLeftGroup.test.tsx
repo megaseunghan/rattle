@@ -1,9 +1,7 @@
-import { Alert } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render } from '@testing-library/react-native';
 import MembersScreen from '../../app/settings/members';
 
 const mockReload = jest.fn();
-const mockRemove = jest.fn();
 const mockUseEmployees = jest.fn();
 const mockMembers = [
   { id: 'm-owner', store_id: 'store', user_id: 'owner', user_email: null, applicant_name: '가상 사장', phone: null, role: 'admin', status: 'approved', created_at: '2026-01-01T00:00:00Z' },
@@ -22,13 +20,13 @@ jest.mock('../../lib/hooks/useStoreMembers', () => ({ useStoreMembers: () => ({ 
 jest.mock('../../lib/hooks/useMemberApproval', () => ({ useMemberApproval: () => ({ selection: null, prepare: jest.fn(), confirm: jest.fn(), dismiss: jest.fn() }) }));
 jest.mock('../../lib/hooks/useContactViewLog', () => ({ useContactViewLog: jest.fn() }));
 jest.mock('../../lib/components/members/DeviceApprovalSection', () => ({ DeviceApprovalSection: () => null }));
-jest.mock('../../lib/services/storeMembers', () => ({ removeStoreMember: (...args: unknown[]) => mockRemove(...args) }));
+jest.mock('../../lib/services/storeMembers', () => ({}));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaView: require('react-native').View }));
 
 beforeEach(() => {
   jest.clearAllMocks();
-  mockUseEmployees.mockReturnValue({ employees: mockEmployees, refetch: mockReload });
+  mockUseEmployees.mockReturnValue({ employees: mockEmployees, loading: false, error: null, refetch: mockReload });
 });
 
 test('퇴사자는 현재 멤버에서 빠지고 접힌 떠난 사람 묶음에만 보인다', () => {
@@ -49,21 +47,25 @@ test('퇴사자는 현재 멤버에서 빠지고 접힌 떠난 사람 묶음에�
   expect(view.getByLabelText('떠난 사람 1명, 접기').props.accessibilityState).toEqual({ expanded: true });
 });
 
-test('떠난 사람을 목록에서 지우면 확인 뒤 멤버 행을 지운다', async () => {
-  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-  mockRemove.mockResolvedValue(undefined);
+test('떠난 사람 줄에는 제거·소유권 이전 버튼이 없다(신청서 보관 결정 전)', () => {
   const view = render(<MembersScreen />);
   fireEvent.press(view.getByLabelText('떠난 사람 1명, 펼치기'));
-  fireEvent.press(view.getByLabelText('가상 퇴사자 목록에서 지우기'));
-  const [title, message, buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]];
-  expect(title).toBe('목록에서 지우기');
-  expect(message).toContain('급여·근무 기록은 그대로 남아요');
-  await act(async () => { buttons.find(b => b.text === '제거')?.onPress?.(); });
-  expect(mockRemove).toHaveBeenCalledWith('store', 'm-left');
+  expect(view.queryByLabelText(/가상 퇴사자.*(제거|지우기)/)).toBeNull();
+  expect(view.getByLabelText('가상 재직자 제거')).toBeTruthy();
+});
+
+test('직원 목록을 받기 전이나 실패하면 소유권 이전 버튼을 보이지 않는다', () => {
+  mockUseEmployees.mockReturnValue({ employees: [], loading: true, error: null, refetch: mockReload });
+  const loading = render(<MembersScreen />);
+  expect(loading.queryByText('소유권 이전')).toBeNull();
+  loading.unmount();
+  mockUseEmployees.mockReturnValue({ employees: [], loading: false, error: '불러오지 못했어요', refetch: mockReload });
+  const failed = render(<MembersScreen />);
+  expect(failed.queryByText('소유권 이전')).toBeNull();
 });
 
 test('퇴사자가 없으면 떠난 사람 묶음을 보이지 않는다', () => {
-  mockUseEmployees.mockReturnValue({ employees: mockEmployees.filter(e => e.is_active), refetch: mockReload });
+  mockUseEmployees.mockReturnValue({ employees: mockEmployees.filter(e => e.is_active), loading: false, error: null, refetch: mockReload });
   const view = render(<MembersScreen />);
   expect(view.queryByLabelText(/떠난 사람/)).toBeNull();
   // 직원 행이 없는 멤버는 기존처럼 현재 멤버에 두고 확인을 안내한다.
