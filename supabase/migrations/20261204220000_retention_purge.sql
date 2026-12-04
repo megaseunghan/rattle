@@ -7,7 +7,8 @@
 --      다시 맞춰 보는 검사(validate_daily_payroll_snapshot)가 깨지지 않는다(DAILY_WORK_REVIEW_REQUIRED).
 --      급여 조건 이력은 그 경계 전에 다음 조건으로 바뀐 줄만 지우고, 재직자의 최초 조건과 현재 조건은 남긴다.
 --      처리 안 된 출퇴근 알림이 가리키는 출퇴근 줄은 남긴다(알림이 외래키 CASCADE로 같이 지워지지 않게 — 처리될 때까지 보관).
---      인건비 반영 실패 기록(attendance_work_sync state='failed')과 그날의 출퇴근 줄·일별 근무·그날 적용되던 급여 조건 줄도 남긴다
+--      인건비 반영 실패 기록(attendance_work_sync state='failed')은 보관 기간이 끝난 뒤 1년까지(그 날짜가 속한 달이 끝난 날부터
+--      5년+1년, 사용자 결정 12-05) 기다린다. 그동안 그날의 출퇴근 줄·일별 근무·그날 적용되던 급여 조건 줄도 남긴다
 --      (관리자가 다시 반영할 수 있게).
 --      그 기록이 남은 직원은 ②-2(조건 이력 삭제·멤버 행·이름 가림·계정 연결 끊기·연결 단서 정리)를 모두 기다린다.
 --      오래된 실패 기록은 운영 점검(health.sql)에 드러난다.
@@ -415,11 +416,13 @@ DECLARE
   -- 다시 반영할 때 출근·퇴근 짝(attendance_shift_partner)의 근거라 남긴다. 짝 함수가 읽는 줄(고치려는 줄·반영된 줄·
   -- 짝의 원래 줄 original_snapshot.paired_original)의 근무일 또는 요청한 시각의 날짜로 본다.
   req_old CONSTANT text := '(' || req_date || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync fw WHERE fw.employee_id = %1$s.employee_id'
-    || ' AND fw.state = ''failed'' AND (fw.work_date = (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date'
+    || ' AND fw.state = ''failed'' AND fw.work_date >= %2$s AND (fw.work_date = (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date'
     || ' OR fw.work_date IN (SELECT fp.work_date FROM public.attendance_punches fp'
     || ' WHERE fp.id IN (%1$s.target_punch_id, %1$s.applied_punch_id, %1$s.paired_applied_punch_id,'
     || ' (%1$s.original_snapshot->''paired_original''->>''punch_id'')::uuid)))))';
   emp_gone text; result jsonb;
+  -- 기다리는 반영 실패 기록 = 근무일이 이 날짜 이후(보관 기간 + 1년의 달 경계). 기간 정책이 없으면 모두 기다린다.
+  fcut text;
   ready text;
   -- 출퇴근 알림의 가린 문구(20261119131000 refresh_attendance_notifications와 같은 모양, 이름만 '(퇴사 직원)').
   masked_msg CONSTANT text := '(''(퇴사 직원)님 · '' || coalesce(to_char(%1$s.attendance_work_date, ''FMMM월 FMDD일'') || '' · '', '''')'
@@ -429,6 +432,8 @@ BEGIN
   SELECT * INTO s FROM private.retention_settings WHERE singleton;
   v_dry := coalesce(NOT s.delete_enabled, true) OR coalesce(p_dry_run, false);
   v_lim := coalesce(s.batch_limit, 5000);
+  fcut := format('%L::date', coalesce(date_trunc('month', today - private.retention_keep_for('work_records') - interval '1 year')::date,
+    '-infinity'::date));
   PERFORM set_config('lock_timeout', '3s', true);
   -- 지연 검사 제약도 대상별 블록 안에서 실패하게 해 한 대상의 실패가 전체를 되돌리지 않게 한다.
   SET CONSTRAINTS ALL IMMEDIATE;
@@ -443,8 +448,12 @@ BEGIN
     ct := cd::timestamp AT TIME ZONE 'Asia/Seoul';
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_work_sync', 'private.attendance_work_sync',
       'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.work_date < $2'
-      -- 반영 실패 기록은 처리 안 된 '인건비 반영 실패' 알림의 근거다. 지우면 처리 없이 해결로 바뀌므로 남긴다(가리키는 일별 근무도 함께 남음).
-      || ' AND t.state IS DISTINCT FROM ''failed''' || live, NULL, v_dry, v_lim, ct, cd);
+      -- 반영 실패 기록은 처리 안 된 '인건비 반영 실패' 알림의 근거라 보관 기간 + 1년까지 남긴다. 그 뒤에는 지우고 그 알림도 해결한다.
+      || ' AND (t.state IS DISTINCT FROM ''failed'' OR t.work_date < ' || fcut || ')' || live, NULL, v_dry, v_lim, ct, cd);
+    -- 기다리지 않게 된 반영 실패의 알림: 해결 처리해 그날 출퇴근 줄이 일반 규칙으로 지워지게 한다(문구는 그대로, 1년 뒤 삭제).
+    PERFORM private.retention_apply(v_run, 'work_records', 'notifications_failed_expired', 'public.notifications',
+      'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.type = ''attendance_labor_failed'' AND t.resolved_at IS NULL'
+      || ' AND t.attendance_work_date < ' || fcut || live, 'resolved_at = clock_timestamp(), is_read = true', v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll', 'public.payroll',
       'SELECT t.ctid AS row_ref FROM public.payroll t WHERE ' || format(month_end, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_work_history', 'public.payroll_work_history',
@@ -459,12 +468,12 @@ BEGIN
       -- 두 조건을 나눠야 각각 인덱스·해시 반조인을 쓴다.
       || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id)'
       || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w'
-      ||   ' WHERE w.employee_id = t.employee_id AND w.work_date = t.work_date AND w.state = ''failed'')'
+      ||   ' WHERE w.employee_id = t.employee_id AND w.work_date = t.work_date AND w.state = ''failed'' AND w.work_date >= ' || fcut || ')'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work_history', 'public.payroll_daily_work_history',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work_history t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_correction_requests', 'public.attendance_correction_requests',
-      'SELECT t.ctid AS row_ref FROM public.attendance_correction_requests t WHERE ' || format(req_old, 't') || live, NULL, v_dry, v_lim, ct, cd);
+      'SELECT t.ctid AS row_ref FROM public.attendance_correction_requests t WHERE ' || format(req_old, 't', fcut) || live, NULL, v_dry, v_lim, ct, cd);
     -- 출퇴근 원장: 원래 줄과 정정·무효 줄을 함께 지운다. 남는 줄은
     --   기간 안 줄이 가리키는 조상 줄, 남는 정정 요청이 가리키는 줄, 처리 안 된 출퇴근 알림이 가리키는 줄(지우면 알림이 CASCADE로
     --   같이 사라진다), 반영 실패한 날의 줄·근무 묶음 줄과, 그 줄들이 속한 정정 사슬 전체(조상·자손)다
@@ -482,14 +491,14 @@ BEGIN
       ||   ' UNION SELECT v.x FROM public.attendance_correction_requests r'
       ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id),'
       ||     ' ((r.original_snapshot->''paired_original''->>''punch_id'')::uuid)) v(x)'
-      ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_old, 'r')
+      ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_old, 'r', fcut)
       ||   ' UNION SELECT n.attendance_punch_id FROM public.notifications n WHERE n.attendance_punch_id IS NOT NULL AND n.resolved_at IS NULL'
       -- 반영 실패한 날의 출퇴근 줄은 모두 남긴다(다시 반영할 때 출근·퇴근 짝이 필요하다).
       ||   ' UNION SELECT q.id FROM public.attendance_punches q JOIN private.attendance_work_sync w'
-      ||     ' ON w.employee_id = q.employee_id AND w.work_date = q.work_date AND w.state = ''failed'''
+      ||     ' ON w.employee_id = q.employee_id AND w.work_date = q.work_date AND w.state = ''failed'' AND w.work_date >= ' || fcut
       -- 다시 반영할 때 읽는 그날 근무 묶음(attendance_work_shifts)의 출근·퇴근 줄은 근무일이 달라도 남긴다(지우면 묶음이 CASCADE로 사라짐).
       ||   ' UNION SELECT v2.x FROM private.attendance_work_shifts sh JOIN private.attendance_work_sync w'
-      ||     ' ON w.employee_id = sh.employee_id AND w.work_date = sh.work_date AND w.state = ''failed'''
+      ||     ' ON w.employee_id = sh.employee_id AND w.work_date = sh.work_date AND w.state = ''failed'' AND w.work_date >= ' || fcut
       ||     ' CROSS JOIN LATERAL (VALUES (sh.clock_in_id), (sh.clock_out_id)) v2(x)'
       -- 남기는 줄의 조상(지우면 CASCADE로 남긴 줄도 사라짐)과 자손(그 줄을 고치거나 무효로 한 줄 — 지우면 고치기 전 줄이 다시
       -- 유효해짐)을 함께 남긴다. 재귀 참조는 한 번만 쓸 수 있어 한 분기에서 양쪽으로 잇는다.
@@ -515,6 +524,7 @@ BEGIN
       -- 반영 실패한 날에 적용되던 조건 줄은 남긴다(다시 반영할 때 그날 시급이 필요하다). 실제 선택(20261119130000)처럼
       -- 그날 이전 조건이 없으면 가장 이른 줄을 쓰므로 그 줄도 남긴다.
       || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.employee_id = t.employee_id AND w.state = ''failed'''
+      ||   ' AND w.work_date >= ' || fcut
       ||   ' AND ((t.effective_date <= w.work_date AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history n2'
       ||   ' WHERE n2.employee_id = t.employee_id AND n2.effective_date > t.effective_date AND n2.effective_date <= w.work_date))'
       ||   ' OR (NOT EXISTS (SELECT 1 FROM public.employee_wage_history o2 WHERE o2.employee_id = t.employee_id AND o2.effective_date <= w.work_date)'
@@ -583,7 +593,9 @@ BEGIN
     emp_gone := format('NOT %1$s.is_active AND coalesce(%1$s.resigned_at, %2$L::timestamptz) < $1', 'e', s.legacy_resigned_basis)
       -- 인건비 반영 실패 기록이 남은 직원은 ②-2 전체를 기다린다(조건 이력·시급을 지우면 다시 반영할 수 없고,
       -- 그날 출퇴근 줄의 계정 칸으로 가린 직원을 다시 이을 수 있다). 남은 기록은 health.sql에 드러난다.
-      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.employee_id = e.id AND w.state = ''failed'')';
+      -- 보관 기간 + 1년이 지난 실패 기록은 기다리지 않는다(사용자 결정 12-05).
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.employee_id = e.id AND w.state = ''failed'''
+      || ' AND w.work_date >= ' || fcut || ')';
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'employee_wage_history_resigned', 'public.employee_wage_history',
       'SELECT t.ctid AS row_ref FROM public.employee_wage_history t WHERE EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.employee_id AND '
       || emp_gone || ')'

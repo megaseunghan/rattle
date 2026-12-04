@@ -34,6 +34,8 @@ const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id
 const y = n => `((now() AT TIME ZONE 'Asia/Seoul')::date - interval '${n} years')::date`;
 const ts = n => `(now() - interval '${n} years')`;
 const m = n => `to_char(now() AT TIME ZONE 'Asia/Seoul' - interval '${n} years', 'YYYY-MM')`;
+// 반영 실패 기록을 기다리는 경계(보관 5년 + 1년의 달 경계, 사용자 결정 12-05). 이 날짜 이후 실패는 기다리고, 전날 이전은 정리한다.
+const FC = `date_trunc('month', (now() AT TIME ZONE 'Asia/Seoul')::date - interval '6 years')::date`;
 
 await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
   CREATE SCHEMA auth; CREATE SCHEMA private; CREATE SCHEMA storage;
@@ -422,7 +424,7 @@ check(matched, {
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
   employee_wage_history_resigned: 2, employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 1, store_members_resigned: 1,
-  store_manager_events: 3, notifications_identity: 3,
+  store_manager_events: 3, notifications_identity: 3, notifications_failed_expired: 2,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -636,19 +638,19 @@ await db.exec(`SET qa.is_admin = 'off';
   ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
   UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(47)}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
-  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${id(47)}', '${store}', '2020-03-09', 'failed'),
-  ('${id(47)}', '${store}', '2017-05-01', 'failed');
+  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${id(47)}', '${store}', ${FC} + 70, 'failed'),
+  ('${id(47)}', '${store}', ${FC}, 'failed');
   INSERT INTO public.employee_wage_history(id, store_id, employee_id, effective_date) VALUES
-  ('${id(264)}', '${store}', '${id(47)}', '2018-01-01'), ('${id(265)}', '${store}', '${id(47)}', '2020-01-01'), ('${id(266)}', '${store}', '${id(47)}', '2021-01-01');
+  ('${id(264)}', '${store}', '${id(47)}', ${FC} + 30), ('${id(265)}', '${store}', '${id(47)}', ${FC} + 60), ('${id(266)}', '${store}', '${id(47)}', ${FC} + 90);
   INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_work_date) VALUES
   ('${id(524)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상반영실패님 · 3월 9일 · 퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요',
-   '${id(47)}', '2020-03-09');`);
+   '${id(47)}', ${FC} + 70);`);
 const failedState = async () => [await one('SELECT name, user_id IS NOT NULL AS linked, hourly_wage IS NOT NULL AS wage FROM public.employees WHERE id = $1', [id(47)]),
   await exists('public.store_members', id(419)), await one('SELECT message LIKE $2 AS masked, resolved_at IS NOT NULL AS resolved FROM public.notifications WHERE id = $1', [id(524), '(퇴사 직원)%'])];
 await one('SELECT private.run_retention_purge()');
 check(await failedState(), [{ name: '가상반영실패', linked: true, wage: true }, true, { masked: false, resolved: false }], 'failed sync left: resigned 5y step waits entirely');
 const wageIds = async () => (await db.query('SELECT id FROM public.employee_wage_history WHERE employee_id = $1 ORDER BY effective_date', [id(47)])).rows.map(r => r.id);
-check(await wageIds(), [id(264), id(265), id(266)], 'wage rows used on failed dates kept (in effect on 2020-03-09; earliest for 2017 date before any row)');
+check(await wageIds(), [id(264), id(265), id(266)], 'wage rows used on failed dates kept (in effect on FC+70; earliest for FC (boundary day) before any row)');
 await db.exec(`UPDATE private.attendance_work_sync SET state = 'completed' WHERE employee_id = '${id(47)}'`);
 await one('SELECT private.run_retention_purge()');
 check(await failedState(), [{ name: '(퇴사 직원)', linked: false, wage: false }, false, { masked: true, resolved: true }], 'after failed sync handled: next run masks, deletes member, unlinks, resolves notice');
@@ -680,6 +682,38 @@ check([await exists('public.payroll_daily_work', id(131)), await exists('public.
 check([await exists('public.attendance_punches', id(281)), await exists('public.attendance_punches', id(282))], [true, false], 'punches by month end too');
 check([await exists('public.employee_wage_history', id(261)), await exists('public.employee_wage_history', id(262)), await exists('public.employee_wage_history', id(263))],
   [false, !cutoffIsFirst, true], 'wage row applying in the kept cutoff month stays');
+
+// 반영 실패 기록의 기다림 상한(보관 5년 + 1년, 사용자 결정 12-05): 경계 날(FC)의 실패는 기다리고, 하루 전(FC-1)은 정리한다.
+//   재직자: 그날 일별 근무·출퇴근 줄은 남거나 지워지고, 하루 전 실패의 알림은 해결돼 출퇴근 줄과 함께(CASCADE) 사라진다.
+//   퇴사 6년 직원: 하루 전 실패만 있으면 바로 가리고 연결을 끊고, 경계 날 실패가 있으면 기다린다.
+await db.exec("SET qa.is_admin = 'on'");
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상실패만료', false), ($4, $2, $5, '가상실패경계', false)`,
+  [id(49), store, id(50), id(51), id(52)]);
+await db.exec(`SET qa.is_admin = 'off';
+  ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
+  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id IN ('${id(49)}', '${id(51)}');
+  ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
+  INSERT INTO public.payroll_daily_work(id, store_id, employee_id, work_date) VALUES
+  ('${id(141)}', '${store}', '${emp.active}', ${FC}), ('${id(142)}', '${store}', '${emp.active}', ${FC} - 1);
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source) VALUES
+  ('${id(1301)}', '${store}', '${emp.active}', ${FC}, 'scan'), ('${id(1302)}', '${store}', '${emp.active}', ${FC} - 1, 'scan');
+  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES
+  ('${emp.active}', '${store}', ${FC}, 'failed'), ('${emp.active}', '${store}', ${FC} - 1, 'failed'),
+  ('${id(49)}', '${store}', ${FC} - 1, 'failed'), ('${id(51)}', '${store}', ${FC}, 'failed');
+  INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_punch_id, attendance_work_date) VALUES
+  ('${id(531)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 경계', '${emp.active}', '${id(1301)}', ${FC}),
+  ('${id(532)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 하루 전', '${emp.active}', '${id(1302)}', ${FC} - 1);`);
+await one('SELECT private.run_retention_purge()');
+const syncAt = async (emp, d) => (await one(`SELECT count(*)::int AS c FROM private.attendance_work_sync WHERE employee_id = $1 AND work_date = ${d}`, [emp])).c;
+check([await syncAt(emp.active, FC), await exists('public.payroll_daily_work', id(141)), await exists('public.attendance_punches', id(1301)),
+  (await one('SELECT resolved_at IS NULL AS open FROM public.notifications WHERE id = $1', [id(531)])).open],
+  [1, true, true, true], 'failed sync on the 5y+1y boundary day: kept with its daily work, punch and open notice');
+check([await syncAt(emp.active, `${FC} - 1`), await exists('public.payroll_daily_work', id(142)), await exists('public.attendance_punches', id(1302)),
+  await exists('public.notifications', id(532))],
+  [0, false, false, false], 'failed sync one day before the boundary: deleted with its daily work; notice resolved, punch and notice gone');
+check([await one('SELECT name, user_id FROM public.employees WHERE id = $1', [id(49)]), await one('SELECT name, user_id IS NOT NULL AS linked FROM public.employees WHERE id = $1', [id(51)]),
+  await syncAt(id(49), `${FC} - 1`), await syncAt(id(51), FC)],
+  [{ name: '(퇴사 직원)', user_id: null }, { name: '가상실패경계', linked: true }, 0, 1], 'resigned 5y: expired failed sync no longer blocks; boundary-day failed sync still waits');
 
 // ---- 매장 파기: 레시피 사진 ----
 const photoA = `${purgeStore}/${id(601)}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`, photoC = `${purgeStore}/${id(601)}/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg`;

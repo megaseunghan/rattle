@@ -15,6 +15,7 @@ SELECT issue, count(*) AS targets, min(since) AS since FROM private.retention_pu
 SELECT issue, count(*) AS store_file_purge_alerts, min(since) AS since FROM private.store_file_purge_alerts GROUP BY issue;
 -- 복구 기한이 이틀 넘게 지났는데 남아 있는 삭제 매장(증빙·레시피 사진 삭제 단계가 안 돌거나 멈춤. 예: evidence-purge 재배포 누락).
 -- 보유 기간이 지났는데 남은 인건비 반영 실패 기록: 관리자가 다시 반영하거나 정리해야 그날 기록과 그 직원의 퇴사 5년 이름 가림이 진행된다.
+-- 보관 기간(5년)이 지났는데 처리 안 된 반영 실패 기록. 1년이 더 지나면 파기가 기다리지 않고 지운다(사용자 결정 12-05).
 SELECT count(*) AS expired_failed_work_syncs, min(work_date) AS oldest_failed_work_date
 FROM private.attendance_work_sync WHERE state = 'failed' AND work_date < date_trunc('month', (now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years');
 SELECT count(*) AS overdue_deleted_stores, min(purge_after) AS oldest_purge_after
