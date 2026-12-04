@@ -467,11 +467,16 @@ BEGIN
       'SELECT t.ctid AS row_ref FROM public.attendance_correction_requests t WHERE ' || format(req_old, 't') || live, NULL, v_dry, v_lim, ct, cd);
     -- 출퇴근 원장: 원래 줄과 정정·무효 줄을 함께 지운다. 남는 줄은
     --   기간 안 줄이 가리키는 조상 줄, 남는 정정 요청이 가리키는 줄, 처리 안 된 출퇴근 알림이 가리키는 줄(지우면 알림이 CASCADE로
-    --   같이 사라진다)과 그 줄들의 조상 줄이다(supersedes_id가 ON DELETE CASCADE라 조상을 지우면 남긴 줄도 지워진다).
+    --   같이 사라진다), 반영 실패한 날의 줄·근무 묶음 줄과, 그 줄들이 속한 정정 사슬 전체(조상·자손)다
+    --   (supersedes_id가 ON DELETE CASCADE라 조상을 지우면 남긴 줄도 지워지고, 자손을 지우면 고치기 전 줄이 다시 유효해진다.
+    --   supersedes_id는 UNIQUE라 사슬은 한 줄로만 이어진다). 한도로 나눠 지울 때는 사슬 첫 줄부터 지워 CASCADE로 사슬째 지운다.
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_punches', 'public.attendance_punches',
       'SELECT t.ctid AS row_ref FROM public.attendance_punches t WHERE t.work_date < $2'
       || ' AND t.id NOT IN (WITH RECURSIVE keep(id) AS ('
       ||   'SELECT c.supersedes_id FROM public.attendance_punches c WHERE c.supersedes_id IS NOT NULL AND c.work_date >= $2'
+      -- 기간 안 줄을 고친 기간 밖 줄(정정으로 근무일이 경계 앞으로 옮겨진 경우)
+      ||   ' UNION SELECT n.id FROM public.attendance_punches n JOIN public.attendance_punches c ON c.id = n.supersedes_id'
+      ||     ' WHERE c.work_date >= $2 AND n.work_date < $2'
       ||   ' UNION SELECT v.x FROM public.attendance_correction_requests r'
       ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id),'
       ||     ' ((r.original_snapshot->''paired_original''->>''punch_id'')::uuid)) v(x)'
@@ -489,7 +494,7 @@ BEGIN
       ||   ' UNION SELECT CASE WHEN p.id = keep.id THEN p.supersedes_id ELSE p.id END FROM public.attendance_punches p'
       ||     ' JOIN keep ON p.id = keep.id OR p.supersedes_id = keep.id'
       || ') SELECT id FROM keep WHERE id IS NOT NULL)'
-      || live, NULL, v_dry, v_lim, ct, cd);
+      || live || ' ORDER BY (t.supersedes_id IS NULL) DESC', NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_legacy', 'public.attendance',
       'SELECT t.ctid AS row_ref FROM public.attendance t WHERE (t."timestamp" AT TIME ZONE ''Asia/Seoul'')::date < $2' || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_corrections_legacy', 'public.attendance_corrections',

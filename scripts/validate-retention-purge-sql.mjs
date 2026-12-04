@@ -196,7 +196,13 @@ await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, 
   -- 295를 무효로 한 정정 줄(298)도 남는다(지우면 295가 다시 유효해짐). 남는 요청(212)의 짝 원래 줄(299, 실패한 날 아님)도 남는다.
   INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, is_void, supersedes_id) VALUES
   ('${id(298)}', '${store}', '${emp.active}', ${y(6)} + 3, 'correction', true, '${id(295)}'),
-  ('${id(299)}', '${store}', '${emp.active}', ${y(6)} + 5, 'scan', false, NULL);
+  ('${id(299)}', '${store}', '${emp.active}', ${y(6)} + 5, 'scan', false, NULL),
+  -- 기간 안 원래 줄(28a)을 고친 기간 밖 줄(28b)과 그 자손(28c)도 남는다(지우면 28a가 다시 유효해짐).
+  ('${id(281 + 1000)}', '${store}', '${emp.active}', ${y(1)}, 'scan', false, NULL);
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, is_void, supersedes_id) VALUES
+  ('${id(1282)}', '${store}', '${emp.active}', ${y(6)}, 'correction', false, '${id(1281)}');
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, is_void, supersedes_id) VALUES
+  ('${id(1283)}', '${store}', '${emp.active}', ${y(6)}, 'correction', true, '${id(1282)}');
   UPDATE public.attendance_correction_requests SET original_snapshot = jsonb_build_object('paired_original', jsonb_build_object('punch_id', '${id(299)}'))
     WHERE id = '${id(212)}';
   INSERT INTO private.attendance_work_shifts(clock_out_id, clock_in_id, employee_id, store_id, work_date) VALUES
@@ -448,7 +454,7 @@ check(await exists('public.payroll_daily_work', id(124)), true, 'daily work behi
 check(await count('public.payroll_daily_work_history'), 1, 'old daily work history deleted');
 // 출퇴근: 같은 날 정정 묶음은 함께 지우고, 기간 안 정정 줄의 조상과 남는 정정 요청이 가리키는 줄은 남긴다.
 const punches = (await db.query('SELECT id FROM public.attendance_punches ORDER BY id')).rows.map(r => r.id);
-check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209), id(291), id(292), id(293), id(294), id(295), id(296), id(297), id(298), id(299)],
+check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209), id(291), id(292), id(293), id(294), id(295), id(296), id(297), id(298), id(299), id(1281), id(1282), id(1283)],
   'punch chains kept whole; old correction group deleted; 293 kept (its notice is resolved later in the same run)');
 // 반영 실패한 날(291·292)의 출퇴근 줄은 다시 반영할 수 있게 모두 남는다.
 // 처리 안 된 출퇴근 알림이 가리키는 정정 줄(209)과 그 조상 줄(208)은 남고, 알림도 남는다.
