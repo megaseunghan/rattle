@@ -280,7 +280,8 @@ function PurchaseDetailContent({ id }: { id: string }) {
             <Text style={styles.total} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7}>{won(draftTotal)}<Text style={styles.totalUnit}>원</Text></Text>
             {dirty && diff !== 0 && <Text style={styles.diff}>처음 {won(original)}원에서 {diff > 0 ? '+' : '−'}{won(Math.abs(diff))}원</Text>}
           </View>
-          {store && <EvidencePanel variant="purchase" target={{ kind: 'purchase', id: purchase.id, storeId: store.id }} disabled={saving || deleted} onStatusChange={onUploadStatus} />}
+          {/* 매입 영수증에는 단가가 보여 원가를 볼 수 있는 사람에게만 보여 준다(파트타이머 숨김, 서버 20261204180000과 같은 기준). */}
+          {store && canSeeCost && <EvidencePanel variant="purchase" target={{ kind: 'purchase', id: purchase.id, storeId: store.id }} disabled={saving || deleted} onStatusChange={onUploadStatus} />}
           {amountMode ? <PurchaseCard padded label="카테고리별 금액">
             <CardHeader title="카테고리별 금액" />
             {amountCategories.map(category => <View key={category}>

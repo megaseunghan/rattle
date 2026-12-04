@@ -3,15 +3,16 @@ import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { useAuth } from '../contexts/AuthContext';
 import { issueAttendanceQr, registerAttendanceDevice } from '../services/attendance';
-import { getMyAttendanceDeviceStatus } from '../services/attendanceDeviceApproval';
+import { getMyAttendanceDeviceState } from '../services/attendanceDeviceApproval';
 import { createAttendanceQr } from '../utils/attendanceQr';
 import { defaultAttendanceHmacSha256 } from '../utils/attendanceHmac';
 import { useScopedWriteGuard } from './useScopedWriteGuard';
 
 type Credential = { device_id: string; secret: string; status: 'active' | 'pending' };
 /** replaced: 이 휴대폰의 기기가 더 이상 쓰이지 않음(다른 휴대폰으로 바뀜·해제). 이 휴대폰으로 다시 등록할 수 있다.
- * pending: 휴대폰 바꾸기가 관리자 승인을 기다림. declined: 관리자가 승인하지 않음(다시 요청할 수 있다). 질문함 #48 */
-type QrState = 'loading' | 'ready' | 'unregistered' | 'replaced' | 'pending' | 'declined' | 'error' | 'denied' | 'unknown' | 'rate_limited';
+ * pending: 휴대폰 바꾸기가 관리자 승인을 기다림. declined: 관리자가 승인하지 않음(다시 요청할 수 있다). 질문함 #48
+ * superseded: 이 휴대폰의 승인 요청을 다른 휴대폰의 새 요청이 대신함(다시 요청할 수 있다). */
+type QrState = 'loading' | 'ready' | 'unregistered' | 'replaced' | 'pending' | 'declined' | 'superseded' | 'error' | 'denied' | 'unknown' | 'rate_limited';
 // One short-lived, memory-only QR across S43 remounts; never a credential/query cache.
 let recent: { scope: string; qr: string; expiresAt: number; retryAt: number } | null = null;
 let issuance: { scope: string; deviceId: string; promise: ReturnType<typeof issueAttendanceQr> } | null = null;
@@ -121,11 +122,19 @@ export function useAttendanceQr(employeeId?: string, focused = true) {
         return;
       }
       if (result.status === 'server_rejected' && result.error.code === 'ATTENDANCE_DEVICE_INACTIVE' && device.status === 'pending') {
-        // 승인 대기인지, 관리자가 승인하지 않았는지 서버에 묻는다. 확인하지 못하면 대기로 둔다.
-        const mine = await getMyAttendanceDeviceStatus(device.device_id).catch(() => null);
+        // 승인 대기인지, 왜 풀렸는지 서버에 묻는다. 확인하지 못하면 대기로 둔다.
+        const mine = await getMyAttendanceDeviceState(device.device_id).catch(() => null);
         if (!current()) return;
-        const declined = mine?.status === 'success' && (mine.data === 'revoked' || mine.data === null);
-        setValue({ scope, state: declined ? 'declined' : 'pending', qr: '', expiresAt: 0, retryAt: 0 });
+        const known = mine?.status === 'success' ? mine.data : 'pending';
+        if (known === 'replaced') {
+          // 승인 뒤 첫 QR을 받기 전에 다른 휴대폰이 켜졌다: 사용 중이던 기기가 풀린 것과 같게 이 기기 기록만 지운다.
+          await forgetDevice(device.device_id);
+          if (!sameIdentity()) return;
+          credential.current = null; recent = null;
+        }
+        const next: QrState = known === 'replaced' ? 'replaced' : known === 'superseded' ? 'superseded'
+          : known === 'pending' || known === 'active' ? 'pending' : 'declined';
+        if (current()) setValue({ scope, state: next, qr: '', expiresAt: 0, retryAt: 0 });
         return;
       }
       if (!current()) return;

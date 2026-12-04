@@ -1,6 +1,7 @@
 import { supabase } from '../supabase';
 import { UserFacingError } from '../utils/error';
 import { requestAppleCredential } from './socialAuth';
+import { forgetAttendanceDeviceCredentials } from './attendanceCredentials';
 
 export async function deleteAccount(): Promise<void> {
   const { data: account, error: accountError } = await supabase.auth.getUser();
@@ -31,4 +32,6 @@ export async function deleteAccount(): Promise<void> {
     throw new UserFacingError('탈퇴하지 못했어요. 잠시 후 다시 시도해주세요.');
   }
   if (data?.success !== true) throw new UserFacingError('탈퇴 결과를 확인하지 못했어요. 다시 로그인해 확인해주세요.');
+  // 탈퇴한 계정의 출퇴근 휴대폰 비밀값은 이 휴대폰에서 지운다(로그아웃 때는 남겨 두므로 여기서 지움). 실패해도 탈퇴는 끝났다.
+  try { await forgetAttendanceDeviceCredentials(account.user.id); } catch { /* 탈퇴는 끝났다. 남은 값은 사용자별 키라 다른 계정이 읽지 못한다. */ }
 }

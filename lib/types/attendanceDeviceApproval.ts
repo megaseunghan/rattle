@@ -12,5 +12,9 @@ export interface PendingAttendanceDevice {
   can_approve: boolean;
 }
 
-/** 본인 기기 상태. null = 내 기기가 아니거나 없음 */
-export type MyAttendanceDeviceStatus = 'pending' | 'active' | 'revoked' | null;
+/**
+ * 본인 기기 상태(20261204181000 get_my_attendance_device_state). null = 내 기기가 아니거나 없음.
+ * declined: 관리자가 승인하지 않음(퇴사 자동 해제 포함). superseded: 본인이 다른 휴대폰에서 새로 요청해 대체됨.
+ * replaced: 다른 휴대폰이 켜져 이 기기가 풀림.
+ */
+export type MyAttendanceDeviceState = 'pending' | 'active' | 'declined' | 'superseded' | 'replaced' | null;
