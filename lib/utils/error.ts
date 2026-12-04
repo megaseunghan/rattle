@@ -29,6 +29,7 @@ const ACTION_MESSAGES: Readonly<Record<string, string>> = {
   OWNERSHIP_OWNER_REQUIRED: '매장 소유자만 이전할 수 있어요.',
   PAYROLL_OWNER_REQUIRED: '점장 본인 급여와 급여 조건은 사장님이 바꿔요.',
   OWNERSHIP_APPROVED_MEMBER_REQUIRED: '승인된 멤버를 다시 선택해주세요.',
+  OWNERSHIP_CURRENT_MEMBER_REQUIRED: '지금 일하는 직원에게만 넘길 수 있어요. 직원 정보를 확인해주세요.',
   RECIPE_INGREDIENT_STORE_MISMATCH: '이 매장의 재료를 다시 선택해주세요.',
   PURCHASE_INGREDIENT_STORE_MISMATCH: '이 매장의 재료를 다시 선택해주세요.',
   PURCHASE_STORE_MISMATCH: '매입 내역을 새로고침해주세요.',

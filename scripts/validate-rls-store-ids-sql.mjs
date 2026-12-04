@@ -372,6 +372,9 @@ try {
     '20261117160000_store_visibility.sql:can_read_shared_domain',
     '20261117160000_store_visibility.sql:can_read_store_financials',
     '20261117160000_store_visibility.sql:can_read_employee',
+    // 퇴사자 접근 닫기: 멤버 행이 필요한 판정을 좁히기만 한다(후보 목록 변경 없음, validate-resigned-member-access-sql.mjs).
+    '20261204233000_resigned_member_access.sql:is_store_member',
+    '20261204233000_resigned_member_access.sql:user_has_store_access',
   ], 'permission function definitions changed: update rls.candidate_store_ids() (and rls.* bodies and rls.permission_function_guard if the signature changes) and this test');
   assert.deepEqual(dropAlter, [], 'permission functions must not be dropped/altered/renamed: rls.* list functions and rls.permission_function_guard depend on them');
   checks += 2;
