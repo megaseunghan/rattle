@@ -11,6 +11,8 @@
 --   함께 볼 것: 옛 키는 '한 가맹점이 두 매장에 연결된 경우' 두 번째 매장의 동기화를 막는 효과도 있었다. 새 키에서는 두 매장 모두에
 --   같은 매출이 들어갈 수 있으므로, 적용 전 아래도 0행인지 확인한다(가맹점 유일 제약은 이 파일 범위 밖, 필요하면 별도 작업).
 --     SELECT toss_merchant_id, count(*) FROM public.stores WHERE toss_merchant_id IS NOT NULL AND deleted_at IS NULL GROUP BY 1 HAVING count(*) > 1;
+--   삭제 대기 중인 매장을 복구하면 다시 겹칠 수 있으니 deleted_at 조건을 뺀 형태도 같이 본다:
+--     SELECT toss_merchant_id, count(*) FROM public.stores WHERE toss_merchant_id IS NOT NULL GROUP BY 1 HAVING count(*) > 1;
 -- 같이 맞추는 ON CONFLICT: 앱(lib/services/tossSync.ts)은 upsert_pos_order_batch RPC만 쓰고 직접 upsert하지 않는다.
 --   Edge Function(toss-webhook)은 주문을 쓰지 않는다(process_toss_webhook은 가맹점 표만 쓴다).
 --   RPC 두 개: upsert_pos_order_batch(현재 동기화), upsert_toss_order_with_items(호출처 없는 예전 함수, 20261119100000에서 anon 회수).
