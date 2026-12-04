@@ -84,7 +84,8 @@ it('저장하면 알림 목록 캐시를 무효화해 꺼 둔 알림이 목록·
   const invalidate = jest.spyOn(queryClient, 'invalidateQueries');
   await act(async () => { await result.current.toggle('stock_low', false); });
   const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
-  expect(keys.some(key => key.endsWith('"s1","notifications"]'))).toBe(true);
+  expect(keys.some(key => key.endsWith('"s1","notifications","list"]'))).toBe(true);
+  expect(keys.some(key => key.endsWith('"s1","notifications","unread"]'))).toBe(true);
   invalidate.mockRestore();
 });
 
@@ -113,11 +114,14 @@ it('저장에 성공하면 알림 목록(탭 배지 포함)을 무효화해 새 
   const { result } = renderHook(() => useNotificationSettings());
   await waitFor(() => expect(result.current.preferences).toEqual(all));
   await act(async () => { await result.current.toggle('stock_low', false); });
-  const listCall = invalidate.mock.calls.find(([filters]) => (filters?.queryKey as unknown[] | undefined)?.at(-1) === 'notifications');
-  expect(listCall?.[0]).toEqual(expect.objectContaining({ exact: true }));
-  expect((listCall?.[0]?.queryKey as unknown[]).slice(2)).toEqual(['s1', 'notifications']);
-  const cancelOrder = cancel.mock.invocationCallOrder.at(-1)!, invalidateOrder = invalidate.mock.invocationCallOrder[invalidate.mock.calls.indexOf(listCall!)];
-  expect(cancelOrder).toBeLessThan(invalidateOrder);
+  for (const part of ['list', 'unread']) {
+    const call = invalidate.mock.calls.find(([filters]) => (filters?.queryKey as unknown[] | undefined)?.at(-1) === part);
+    expect(call?.[0]).toEqual(expect.objectContaining({ exact: true }));
+    expect((call?.[0]?.queryKey as unknown[]).slice(2)).toEqual(['s1', 'notifications', part]);
+    const invalidateOrder = invalidate.mock.invocationCallOrder[invalidate.mock.calls.indexOf(call!)];
+    const cancelOrder = cancel.mock.invocationCallOrder[cancel.mock.calls.findIndex(([filters]) => (filters?.queryKey as unknown[] | undefined)?.at(-1) === part)];
+    expect(cancelOrder).toBeLessThan(invalidateOrder);
+  }
   cancel.mockRestore(); invalidate.mockRestore();
 });
 it('저장에 실패하면 알림 목록은 건드리지 않는다', async () => {
@@ -126,6 +130,6 @@ it('저장에 실패하면 알림 목록은 건드리지 않는다', async () =>
   const { result } = renderHook(() => useNotificationSettings());
   await waitFor(() => expect(result.current.preferences).toEqual(all));
   await act(async () => { await result.current.toggle('stock_low', false); });
-  expect(invalidate.mock.calls.some(([filters]) => (filters?.queryKey as unknown[] | undefined)?.at(-1) === 'notifications')).toBe(false);
+  expect(invalidate.mock.calls.some(([filters]) => ['list', 'unread'].includes(String((filters?.queryKey as unknown[] | undefined)?.at(-1))))).toBe(false);
   invalidate.mockRestore();
 });

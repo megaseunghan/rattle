@@ -2,10 +2,10 @@ import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Alert } from 'react-native';
 import NotificationsScreen from '../../app/notifications';
 jest.mock('react-native-gesture-handler', () => ({ Gesture: { Native: () => ({}) }, GestureDetector: ({ children }: any) => children }));
-const mockDismiss = jest.fn(), mockRead = jest.fn(), mockAll = jest.fn();
+const mockDismiss = jest.fn(), mockRead = jest.fn(), mockAll = jest.fn(), mockMore = jest.fn();
 let mockStore = 's', mockState: any, mockRole = 'owner';
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: 'u' }, store: { id: mockStore }, currentRole: 'admin', storeRole: mockRole, devPreviewMode: 'self' }) }));
-jest.mock('../../lib/hooks/useNotifications', () => ({ useNotifications: () => mockState }));
+jest.mock('../../lib/hooks/useNotifications', () => ({ useNotificationList: () => mockState }));
 let mockChecks: any;
 jest.mock('../../lib/components/notifications/useCheckItems', () => ({ useCheckItems: () => mockChecks }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
@@ -17,7 +17,7 @@ jest.mock('../../lib/components/NotificationSwipeRow', () => ({ NotificationSwip
 jest.mock('../../lib/components/ui', () => ({ AppBar: ({ title, rightSlot }: any) => { const { Text } = require('react-native'); return <><Text>{title}</Text>{rightSlot}</>; }, EmptyState: ({ title }: any) => { const { Text } = require('react-native'); return <Text>{title}</Text>; } }));
 const items = [{ id: 'n1', category: 'stock', message: '재고 확인', is_read: false, created_at: new Date().toISOString() }, { id: 'n2', category: 'members', message: '참여 신청', is_read: true, created_at: new Date(Date.now() - 86400000).toISOString() }];
 beforeEach(() => { mockChecks = { items: [], loading: false, error: null, refetch: jest.fn() }; });
-beforeEach(() => { jest.clearAllMocks(); mockStore='s'; mockRole='owner'; mockState={ notifications: items, loading: false, error: null, unreadCount: 1, refetch: jest.fn(), markRead: mockRead, markAllRead: mockAll, dismiss: mockDismiss, deletingId: null }; jest.spyOn(Alert,'alert').mockImplementation(() => {}); });
+beforeEach(() => { jest.clearAllMocks(); mockStore='s'; mockRole='owner'; mockState={ notifications: items, loading: false, error: null, unreadCount: 1, refetch: jest.fn(), markRead: mockRead, markAllRead: mockAll, dismiss: mockDismiss, deletingId: null, hasMore: false, loadingMore: false, moreError: null, loadMore: mockMore }; jest.spyOn(Alert,'alert').mockImplementation(() => {}); });
 afterEach(() => jest.restoreAllMocks());
 it('날짜별 미니멀 목록은 분류칩 없이 표시하고 기존 읽음을 유지한다', () => {
  render(<NotificationsScreen />);expect(screen.getByText('오늘')).toBeTruthy();expect(screen.getByText('어제')).toBeTruthy();expect(screen.queryByText('전체')).toBeNull();
@@ -83,4 +83,20 @@ it('소식을 못 불러와도 확인할 일은 보이고 다시 시도를 준�
  fireEvent.press(screen.getByText('다시 시도'));
  expect(mockState.refetch).toHaveBeenCalledTimes(1);
  expect(screen.queryByText('새 알림이 없어요')).toBeNull();
+});
+
+it('지난 소식이 더 있으면 더 보기로 이어 받고, 실패하면 다시 시도 안내를 보인다', () => {
+ mockState.hasMore = true;
+ const view = render(<NotificationsScreen />);
+ fireEvent.press(screen.getByLabelText('지난 소식 더 보기'));
+ expect(mockMore).toHaveBeenCalledTimes(1);
+ mockState = { ...mockState, loadingMore: true }; view.rerender(<NotificationsScreen />);
+ expect(screen.getByText('불러오는 중…')).toBeTruthy();
+ mockState = { ...mockState, loadingMore: false, moreError: '알림을 더 불러오지 못했어요.' }; view.rerender(<NotificationsScreen />);
+ expect(screen.queryByLabelText('지난 소식 더 보기')).toBeNull();
+ expect(screen.getByText('알림을 더 불러오지 못했어요.')).toBeTruthy();
+});
+it('지난 소식이 없으면 더 보기를 보이지 않는다', () => {
+ render(<NotificationsScreen />);
+ expect(screen.queryByLabelText('지난 소식 더 보기')).toBeNull();
 });
