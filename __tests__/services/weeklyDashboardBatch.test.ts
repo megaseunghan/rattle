@@ -1,10 +1,6 @@
 import { getWeeklyCleaningProgress, getWeeklyScheduleBreakdown } from '../../lib/services/adminDashboard';
-import { reviewScheduleRequest } from '../../lib/services/schedule';
-import type { ScheduleRequest } from '../../types';
 const mockFrom = jest.fn();
-const mockInvalidate = jest.fn();
-jest.mock('../../lib/supabase', () => ({ supabase: { from: (...args: unknown[]) => mockFrom(...args), auth: { getUser: async () => ({ data: { user: { id: 'reviewer' } } }) } } }));
-jest.mock('../../lib/services/cacheInvalidation', () => ({ invalidateCachedStore: (...args: unknown[]) => mockInvalidate(...args) }));
+jest.mock('../../lib/supabase', () => ({ supabase: { from: (...args: unknown[]) => mockFrom(...args) } }));
 jest.mock('../../lib/services/homeFinancialSummary', () => ({ getFinancialSummaries: jest.fn() }));
 jest.mock('../../lib/query/financial', () => ({ fetchFinancialSummary: jest.fn() }));
 function query(data: unknown[]) {
@@ -13,7 +9,7 @@ function query(data: unknown[]) {
   chain.then = (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => Promise.resolve({ data, error: null }).then(resolve, reject);
   return chain as Record<string, jest.Mock>;
 }
-beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-10-21T12:00:00+09:00')); mockFrom.mockReset(); mockInvalidate.mockReset(); });
+beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(new Date('2026-10-21T12:00:00+09:00')); mockFrom.mockReset(); });
 afterEach(() => jest.useRealTimers());
 it('weekly cleaning reads items once and one date range, ignoring duplicate and future completions', async () => {
   const items=query([
@@ -67,11 +63,3 @@ it('22:00–02:00 익일 근무는 주간 합계에 4시간으로 더하고 끝 
   expect(friday.segments.every(segment=>segment.endMin>segment.startMin)).toBe(true);
 });
 
-it('schedule approval invalidates once even if status update fails after schedule commit', async () => {
-  mockFrom.mockImplementation(table => table === 'employee_schedules'
-    ? { upsert: async () => ({ error: null }) }
-    : { update: () => ({ eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'status failed' } }) }) }) }) });
-  const request = { id:'request',store_id:'a',employee_id:'employee',days:[] } as unknown as ScheduleRequest;
-  await expect(reviewScheduleRequest(request,true)).rejects.toThrow('status failed');
-  expect(mockInvalidate).toHaveBeenCalledTimes(1); expect(mockInvalidate).toHaveBeenCalledWith('a', ['schedule', 'notifications']);
-});

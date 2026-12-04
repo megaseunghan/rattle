@@ -13,7 +13,6 @@ function isPendingDuplicate(error: { code?: string; message?: string }): boolean
 }
 const PENDING_DUPLICATE_MESSAGE = '이미 승인 대기 중인 요청이 있어요. 처리된 뒤 다시 보내주세요.';
 const SAME_TIME_REQUEST_MESSAGE = '시작과 종료 시간이 같은 요일이 있어요. 종료 시간을 바꿔 다시 요청해주세요.';
-const SAME_TIME_REVIEW_MESSAGE = '시작과 종료 시간이 같은 요일이 있어 승인할 수 없어요. 거절한 뒤 다시 요청받아 주세요.';
 
 export async function getEmployeeSchedule(employeeId: string): Promise<EmployeeSchedule[]> {
   const { data, error } = await supabase
@@ -108,54 +107,6 @@ export async function getPendingScheduleRequests(
     .order('requested_at', { ascending: true });
   if (error) throw new Error(error.message);
   return (data ?? []).map((r: any) => ({ ...r, employee_name: r.employees?.name ?? '' }));
-}
-
-/**
- * @deprecated 근무표 반영과 신청 상태를 따로 저장한다(중간 실패 가능). 앱 화면 호출처 없음 — 다시 연결하지 말고
- * reviewScheduleRequestAtomic을 쓴다. 기존 테스트와 함께 삭제 예정.
- */
-export async function reviewScheduleRequest(
-  request: ScheduleRequest,
-  approve: boolean,
-): Promise<void> {
-  const { data: auth } = await supabase.auth.getUser();
-  const reviewerId = auth.user?.id ?? null;
-
-  let changed = false;
-  try {
-    if (approve) {
-      const rows = request.days.map(d => ({
-        store_id: request.store_id,
-        employee_id: request.employee_id,
-        day_of_week: d.day_of_week,
-        is_working: d.is_working,
-        start_time: d.start_time,
-        end_time: d.end_time,
-        updated_at: new Date().toISOString(),
-      }));
-      const { error: upsertError } = await supabase
-        .from('employee_schedules')
-        .upsert(rows, { onConflict: 'employee_id,day_of_week' });
-      if (upsertError) throw isSameTimeRejection(upsertError) ? new UserFacingError(SAME_TIME_REVIEW_MESSAGE) : new Error(upsertError.message);
-      changed = true;
-    }
-
-    const { data, error } = await supabase
-      .from('schedule_requests')
-      .update({
-        status: approve ? 'approved' : 'rejected',
-        reviewed_at: new Date().toISOString(),
-        reviewed_by: reviewerId,
-      })
-      .eq('id', request.id).select('id').maybeSingle();
-    if (error) throw new Error(error.message);
-    if (!data) throw new UserFacingError('요청 처리 결과를 확인하지 못했어요. 요청함을 다시 불러와 확인해주세요.');
-    changed = true;
-  } finally {
-    // Approved schedules may commit before the request-status update fails.
-    if (changed) await invalidateCachedStore(request.store_id, ['schedule', 'notifications']);
-  }
-
 }
 
 /** 사장·점장 내 근무 근무표: 매장 재직 직원의 근무 요일(저장 시각 포함). 관리 권한 RLS로만 읽힌다. */

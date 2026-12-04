@@ -62,10 +62,10 @@
 
 **코드 구조**
 
-- **서비스 레이어**: DB 접근은 `lib/services/`에서만 하고 도메인별 hook이 service를 감싼다. 컴포넌트·훅에서 supabase를 직접 호출하지 않는다. 기존 예외(`useDashboard`·`useLowStockCount` 훅의 직접 호출, `MoreTab`·`StoreSetupWizard`의 서비스 직접 호출)는 따라 하지 않는다.
+- **서비스 레이어**: DB 접근은 `lib/services/`에서만 하고 도메인별 hook이 service를 감싼다. 컴포넌트·훅에서 supabase를 직접 호출하지 않는다. 기존 예외(`MoreTab`·`StoreSetupWizard`의 서비스 직접 호출)는 따라 하지 않는다.
 - **새 도메인 추가 순서**: `types/index.ts` → `lib/services/` → `lib/hooks/` → `app/`. 새 RPC를 만들면 서비스 계약과 `types/index.ts`를 함께 맞춘다.
 - **Toss API**: 모든 호출은 `toss-proxy` Edge Function 경유(`tossProxyRequest`). `toss-proxy`는 소유자·승인 멤버의 주문/카탈로그 GET만 허용하며 이 제약을 완화하지 않는다.
-- **색상·서체**: `Colors.*` 등 `constants/` 토큰을 쓰고 hex를 새로 넣지 않는다(`HomeWorkflowEditor`·`home-financial/theme.ts`의 hex는 기존 예외). 매장별 컬러는 store.id 기준 매핑. 본문·한글은 Wanted Sans, 숫자 강조는 Geist(`NumericText`). 서체 패밀리는 2종으로 유지하고, `Fonts`의 `pretendard*`·`spaceGrotesk*` 별칭은 기존 화면이 쓰므로 지우지 않는다. `designTokens.ts` → `colors.ts` 단방향 import를 지킨다.
+- **색상·서체**: `Colors.*` 등 `constants/` 토큰을 쓰고 hex를 새로 넣지 않는다(`HomeWorkflowEditor`의 hex는 기존 예외). 매장별 컬러는 store.id 기준 매핑. 본문·한글은 Wanted Sans, 숫자 강조는 Geist(`NumericText`). 서체 패밀리는 2종으로 유지하고, `Fonts`의 `pretendard*`·`spaceGrotesk*` 별칭은 기존 화면이 쓰므로 지우지 않는다. `designTokens.ts` → `colors.ts` 단방향 import를 지킨다.
 - **화면 헤더**: 기본 Stack 헤더는 숨기고 화면 자체 AppBar/헤더만 쓴다. `(tabs)` 같은 내부 경로명을 뒤로가기 라벨로 노출하지 않는다.
 - **에러/로딩**: `ErrorMessage`, `LoadingSpinner` 공통 컴포넌트와 `getErrorMessage(e, '<안내>')`를 쓴다.
 - **인증·화면 구조**: 라우트·권한·캐시·POS 변경 전에 [협업·기술 참고](docs/에이전트-협업-기술참고.md)의 화면/폴더 구조·인증 흐름·POS 절을 읽고 현재 코드와 대조한다. 인증은 `app/_layout.tsx`·`lib/contexts/AuthContext.tsx`, 탭은 `app/(tabs)/_layout.tsx`, 더보기 바로가기 경로는 `lib/navigation/sections.ts`에서 확인한다. 계정·매장·권한·기간 전환 시 이전 응답과 캐시가 섞이지 않게 한다.
@@ -91,7 +91,7 @@
 
 **제품 정책** — 상세 원문은 [제품 결정과 기술 참고](docs/에이전트-제품결정-기술참고.md)에 있다. 관련 기능을 고치기 전에 해당 절을 읽고 설계·적용 안내·현재 코드와 대조한다. 날짜별 완료 기록(`docs/archive/` 포함)은 현재 서버·설치본의 검증 증거가 아니다.
 
-- **범위**: 종합평가·인센티브, GPS·Wi-Fi 등 위치정보 기반 출퇴근, 매입 스캔·OCR, 신규 수기 매입의 ‘합계 한 줄만’ 입력은 제공하지 않는다(카테고리별 ‘금액별’ 입력은 제공, 2026-11-30). 출퇴근은 위치정보를 수집하지 않는 QR 방식만 제공한다(2026-11-16 결정, `docs/QR-출퇴근-설계안-2026-11-16.md`). 기존 기록은 보존한다. 발주·OCR 레거시 타입/테이블, `20260908_store_attendance_radius.sql` 같은 위치 기반 정의, `design_handoff_rattle_ui/`의 GPS·5탭 구성으로 현재 기능을 추정하지 않는다. 미사용 컴포넌트(`IntentCard`, `KakaoMap`, `DonutChart`, `StaffWorkHome`)는 폐기된 정책의 잔재다.
+- **범위**: 종합평가·인센티브, GPS·Wi-Fi 등 위치정보 기반 출퇴근, 매입 스캔·OCR, 신규 수기 매입의 ‘합계 한 줄만’ 입력은 제공하지 않는다(카테고리별 ‘금액별’ 입력은 제공, 2026-11-30). 출퇴근은 위치정보를 수집하지 않는 QR 방식만 제공한다(2026-11-16 결정, `docs/QR-출퇴근-설계안-2026-11-16.md`). 기존 기록은 보존한다. 발주·OCR 레거시 타입/테이블, `20260908_store_attendance_radius.sql` 같은 위치 기반 정의, `design_handoff_rattle_ui/`의 GPS·5탭 구성으로 현재 기능을 추정하지 않는다. 폐기된 정책의 잔재 컴포넌트(`IntentCard`, `KakaoMap`, `DonutChart`, `StaffWorkHome`)는 2026-12-04에 지웠으니 되살리지 않는다.
 - **최초 설정·공유**: 사업자번호 직접 입력을 가입·첫 매장 생성의 필수로 요구하지 않는다. 매장 만들기는 POS를 묻지 않고 '나중에'로 저장하며 연결은 설정에서 시작한다(2026-11-28 s02-v16). 손익 공유는 직원만/직원과 파트타이머/공유 안 함으로 구분하며 기존 매장은 `all_staff`, 신규 기본은 `none`이다. 개인 인사·급여·이력은 본인/관리자, 상세 손익은 관리자 범위다. 안내 화면을 POS 연결 성공으로 보고하지 않는다.
 - **급여 (2026-10-26)**: 최초 조건은 입사일부터, 변경 조건은 변경일부터 적용한다. 최초 이력이 늦으면 가장 이른 조건을 입사일에 보완하고, 이력이 없으면 등록 급여를 최초 조건으로 보관한다. 과거 미확인 유지 정책보다 우선하며 이미 작성된 월 명세는 보존한다.
 - **파트타이머 (2026-10-26)**: 날짜별 실근무 분과 당시 시급·세전액 스냅샷을 보관하고 날짜별 원 단위 반올림 후 월 합산한다. 기존 월 총시간은 임의로 분할하지 않는다. 미입력과 0분, 제출·관리자 확인·월 급여 반영·정산 확정을 구분한다. 근무시간·금액 변경과 재제출 시 정산 확정을 해제한다. 정규직은 근무 분 입력 없이 월급 계산을 유지한다.

@@ -165,7 +165,7 @@ S27 상세 손익 세션(`pl-detail-s27`)이 손익 화면을 고치는 중이�
 
 대상 코드
 - `lib/services/profitLoss.ts` `readMonthOrders`: 월별 손익(`getProfitLossByMonth`), 연간 손익(`getYearlyProfitLoss`의 달마다 주문), 홈 손익 상세·대시보드 내역(`useHomeProfitDetail`·`useDashboardBreakdown`).
-- `lib/hooks/useDashboard.ts`: 오늘 인기 메뉴(`toss_order_items` + `toss_orders` 조인).
+- `lib/hooks/useDashboard.ts`(2026-12-04 안 쓰는 코드로 삭제): 오늘 인기 메뉴(`toss_order_items` + `toss_orders` 조인).
 - `lib/services/homeFinancialTimeline.ts` `rawRows`: `get_home_daily_sources`가 없을 때만 쓰는 대체 경로라 우선순위 낮음.
 
 설계

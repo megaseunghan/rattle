@@ -39,7 +39,6 @@ const mockTrend = (year: number, month: number) => ({
 });
 
 jest.mock('../../lib/components/DailyOperationsHome', () => ({ DailyOperationsHome: () => require('react').createElement(require('react-native').Text, null, '오늘 업무 화면') }));
-jest.mock('../../lib/components/GlassCard', () => ({ GlassCard: ({ children }: any) => children }));
 jest.mock('../../lib/components/GlassBackdrop', () => ({ GlassBackdrop: () => null }));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('../../lib/contexts/AuthContext', () => {
@@ -55,7 +54,6 @@ jest.mock('../../lib/hooks/useIngredients', () => ({ useIngredients: () => ({ da
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: [{ user_id: 'employee', is_active: true, employment_type: mockEmployment }], refetch: mockRefetch }) }));
 jest.mock('../../lib/hooks/useNotifications', () => ({ useNotifications: () => ({ unreadCount: 0, refetch: mockRefetch }) }));
 jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ todaySales: null, loadTodaySales: mockRefetch, autoSyncOnForeground: mockRefetch }) }));
-jest.mock('../../lib/hooks/useHomeFinancialCard', () => ({ useHomeFinancialCard: () => ({ data: null, loading: false, refreshing: false, error: false, refetch: mockFetchTrend }) }));
 // S04(2026-11-27): 홈 칸은 각자 테스트가 있다. 여기서는 홈 화면의 배치·권한 분기만 본다.
 jest.mock('../../lib/components/home/profit/HomeProfitSection', () => ({ HomeProfitSection: () => require('react').createElement(require('react-native').View, { testID: 'home-profit-card' }) }));
 jest.mock('../../lib/components/home/alerts/HomeAlertStack', () => ({ HomeAlertStack: () => null }));

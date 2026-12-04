@@ -22,7 +22,6 @@ jest.mock('../../lib/services/tossplace', () => ({ fetchTossOrders: (...args: un
 jest.mock('../../lib/hooks/useIngredients', () => ({ useIngredients: () => ({ data: [], refetch: mockRefetch }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: [], refetch: mockRefetch }) }));
 jest.mock('../../lib/hooks/useNotifications', () => ({ useNotifications: () => ({ refetch: mockRefetch }) }));
-jest.mock('../../lib/hooks/useHomeFinancialCard', () => ({ useHomeFinancialCard: () => ({ data: null, refetch: mockRefetch }) }));
 jest.mock('../../lib/contexts/TabPagerContext', () => ({ useTabPager: () => ({ goToTab: jest.fn(), innerGestureActive: false }) }));
 jest.mock('../../lib/components/DailyOperationsHome', () => ({ DailyOperationsHome: () => null }));
 jest.mock('../../lib/components/home/profit/HomeProfitSection', () => ({ HomeProfitSection: () => null }));

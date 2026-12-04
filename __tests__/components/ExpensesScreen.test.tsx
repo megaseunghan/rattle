@@ -15,10 +15,18 @@ jest.mock('@react-native-community/datetimepicker', () => ({ onChange, testID }:
 });
 jest.mock('expo-crypto', () => ({ randomUUID: () => 'fixed-rule' }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: any) => (visible ? children : null) }));
 // 실제 iOS처럼 시트가 닫힌 '뒤에' onDismiss를 부른다. mockHoldDismiss면 닫힘 애니메이션 중인 상태로 멈춰 둔다.
 let mockHoldDismiss = false;
 let mockPendingDismiss: (() => void) | null = null;
+jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, onDismiss, children }: any) => {
+  const React = require('react');
+  const was = React.useRef(visible);
+  React.useEffect(() => {
+    if (was.current && !visible && onDismiss) { if (mockHoldDismiss) mockPendingDismiss = onDismiss; else onDismiss(); }
+    was.current = visible;
+  }, [visible, onDismiss]);
+  return visible ? children : null;
+} }));
 jest.mock('../../lib/components/ui/TitledSheet', () => ({ TitledSheet: ({ visible, title, onClose, onDismiss, children }: any) => {
   const React = require('react');
   const { Text, View } = require('react-native');
@@ -307,6 +315,18 @@ describe('적던 비용이 있으면 닫기 전에 묻는다(UX 검토 2번)', (
     expect(screen.getByTestId('expense-editor')).toBeTruthy();
   }
 
+  async function openAddAndHoldFixed() {
+    const view = render(<ExpensesScreen />);
+    await act(async () => {});
+    fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+    fireEvent.press(screen.getByText('비용 추가하기'));
+    mockHoldDismiss = true;
+    fireEvent.press(screen.getByRole('radio', { name: '고정비' }));
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+    expect(mockPendingDismiss).not.toBeNull();
+    return view;
+  }
+
   it('아무것도 안 적었으면 묻지 않고 닫는다', async () => {
     await openAdd();
     fireEvent.press(screen.getByText('취소'));
@@ -346,6 +366,57 @@ describe('적던 비용이 있으면 닫기 전에 묻는다(UX 검토 2번)', (
     fireEvent.press(screen.getByText('취소'));
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(screen.queryByTestId('expense-editor')).toBeNull();
+  });
+
+  it('고정비 분류를 누르면 비용 시트가 다 닫힌 뒤에 반복 편집기를 연다(iOS는 닫히는 중인 모달 위에 못 띄움)', async () => {
+    await openAdd();
+    mockHoldDismiss = true;
+    fireEvent.press(screen.getByRole('radio', { name: '고정비' }));
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+    expect(mockPendingDismiss).not.toBeNull();
+    act(() => { mockPendingDismiss?.(); });
+    expect(screen.getByLabelText('고정비 항목명')).toBeTruthy();
+  });
+
+  it('적던 내용을 버리고 고정비로 넘어가도 비용 시트가 닫힌 뒤에 연다', async () => {
+    await openAdd();
+    fireEvent.changeText(screen.getByPlaceholderText('0'), '20');
+    mockHoldDismiss = true;
+    fireEvent.press(screen.getByRole('radio', { name: '고정비' }));
+    const buttons = (Alert.alert as jest.Mock).mock.calls[0][2] as Button[];
+    act(() => { buttons[1].onPress?.(); });
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+    act(() => { mockPendingDismiss?.(); });
+    expect(screen.getByLabelText('고정비 항목명')).toBeTruthy();
+  });
+
+  it('닫히는 사이 매장이 바뀌면 고정비 편집기를 열지 않는다', async () => {
+    const view = await openAddAndHoldFixed();
+    mockAuth = { ...owner, store: { id: 's2' } };
+    view.rerender(<ExpensesScreen />);
+    act(() => { mockPendingDismiss?.(); });
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+  });
+
+  it('닫히는 사이 비용 시트를 다시 열면 고정비 예약을 버린다', async () => {
+    await openAddAndHoldFixed();
+    const pending = mockPendingDismiss;
+    mockHoldDismiss = false;
+    fireEvent.press(screen.getByLabelText('11월 6일 기록 없음'));
+    fireEvent.press(screen.getByText('비용 추가하기'));
+    expect(screen.getByTestId('expense-editor')).toBeTruthy();
+    act(() => { pending?.(); });
+    fireEvent.press(screen.getByText('취소'));
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+  });
+
+  it('그냥 닫은 비용 시트는 닫힌 뒤에도 고정비 편집기를 열지 않는다', async () => {
+    await openAdd();
+    fireEvent.press(screen.getByText('취소'));
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+    expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
   });
 
   it('적던 중에 고정비 분류로 넘어가면 먼저 묻는다', async () => {

@@ -111,7 +111,7 @@
 | 코드 | 화면 | 읽는 것 |
 |---|---|---|
 | `lib/services/profitLoss.ts` `readMonthOrders` | 월별 손익, 연간 손익(달마다), 홈 손익 상세·대시보드 내역(`useHomeProfitDetail`, `useDashboardBreakdown` → `getProfitLossByMonth`) | 한 달 POS 주문 전부 |
-| `lib/hooks/useDashboard.ts` | 대시보드 인기 메뉴 | `toss_order_items` + `toss_orders` 조인 |
+| `lib/hooks/useDashboard.ts`(2026-12-04 안 쓰는 코드로 삭제) | 대시보드 인기 메뉴 | `toss_order_items` + `toss_orders` 조인 |
 | `lib/services/homeFinancialTimeline.ts` `rawRows` | 홈 손익(서버 함수가 없을 때만 대체 경로) | 주문·수기매출·매입 |
 | `lib/hooks/usePurchases.ts` 등 | 매입 화면(세 달) | 매입 + 품목 수 |
 
