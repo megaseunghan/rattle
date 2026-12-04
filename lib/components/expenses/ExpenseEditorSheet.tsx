@@ -59,10 +59,10 @@ type Mode = 'add' | 'edit' | 'copy';
 
 /** 'YYYY-MM-DD' ↔ 기기 Date(그날 정오, 시간대 경계 피하기) */
 const toDate = (value: string) => new Date(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)), 12);
-/** 연 시점 입력값과 비교해 '적던 내용'이 있는지 본다(닫을 때 버릴지 묻기, UX 검토 2번). */
 /** '기타'(2026-12-04)는 무엇에 쓴 돈인지 이름에 적는다(새 칸 없음). */
 const ETC_NAME_PLACEHOLDER = '예: 명절 수당';
 const ETC_NAME_HELP = '무엇에 쓴 돈인지 적어 주세요. 예: 명절 수당, 퇴직금 나눠 넣기, 직원 식대';
+/** 연 시점 입력값과 비교해 '적던 내용'이 있는지 본다(닫을 때 버릴지 묻기, UX 검토 2번). */
 const entrySnapshot = (category: ExpenseCategory | null, name: string, amount: string, date: string) => JSON.stringify([category, name, amount, date]);
 const copySnapshot = (dates: Record<string, string>) => JSON.stringify(dates);
 const fromDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
