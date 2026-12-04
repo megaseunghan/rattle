@@ -14,7 +14,10 @@
 --      처리 안 된 합류 대기 신청은 신청한(다시 낸) 날(store_members.requested_at, 이 파일에서 추가)부터 3년 뒤 신청서 행 전체를 지운다
 --      (이름·연락처·계좌 사본·급여 조건이 든 store_join_profiles도 외래키 CASCADE로 함께, 사용자 결정 12-04).
 --   ②-2 퇴사 5년 — 퇴사한 달(일용근로자는 마지막 근무일이 속한 달)이 끝난 날부터 5년 뒤 이름을 가리고 급여 값을 비운다(사용자 결정 12-04).
---      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 남은 급여 조건 이력 줄 삭제, 매장 멤버 행의 신청 이름 비움.
+--      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 로그인 계정 연결(user_id) 끊기(사용자 결정 12-04 밤),
+--        남은 급여 조건 이력 줄 삭제, 매장 멤버 행의 신청 이름 비움. 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다.
+--        계정 연결을 끊기 전에 같은 계정의 매장 멤버 행에 빠진 시각(left_at = 퇴사 시각)을 적어, 그 뒤에도 멤버 행 규칙이 이어지게 한다.
+--        계정 연결이 끊기면 기존 트리거가 출퇴근 기기 해제·점장 해제를 한다(계정 탈퇴 때 user_id가 비는 것과 같은 상태).
 --      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
 --      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성.
 --      남은 급여 명세·일별 근무·일용 지급이 있으면 그 기록이 지워진 뒤에 가린다. 급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다.
@@ -155,7 +158,8 @@ BEGIN
     RETURN NEW;
   END IF;
   -- 매장에서 빠진 시각은 직원 삭제 트리거(아래)만 적는다.
-  IF coalesce(current_setting('rattle.member_left_stamp', true), '') <> 'on' THEN
+  IF coalesce(current_setting('rattle.member_left_stamp', true), '') <> 'on'
+    AND NOT (coalesce(current_setting('rattle.retention_purge', true), '') = 'on' AND auth.uid() IS NULL) THEN
     NEW.left_at := OLD.left_at;
   END IF;
   -- 대기 신청을 새로 내거나 신청 내용을 바꾸면 신청 시각을 다시 적는다. 보유 기간 파기가 비우는 것은 신청이 아니다.
@@ -209,6 +213,30 @@ DO $$BEGIN
     AND EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.deleted_at IS NULL AND s.owner_id IS DISTINCT FROM m.user_id);
   PERFORM set_config('rattle.member_left_stamp', 'off', true);
 END $$;
+
+-- 직원 계정 연결 보호(20261019_payroll_submissions.sql)에 보유 기간 파기 예외만 더한다. 나머지 판정은 그대로다.
+-- 파기 함수가 거래 안에서만 rattle.retention_purge=on을 켜고, 로그인한 요청(auth.uid())은 이 예외를 쓸 수 없다. 연결을 끊는 것만 허용한다.
+CREATE OR REPLACE FUNCTION public.guard_employee_account_link() RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE deleted_account_unlink boolean := false;
+BEGIN
+  IF (TG_OP = 'INSERT' AND NEW.user_id IS NOT NULL) THEN
+    IF NOT public.is_store_admin(NEW.store_id) THEN RAISE EXCEPTION '직원 계정 연결은 관리자만 변경할 수 있습니다'; END IF;
+  ELSIF TG_OP = 'UPDATE' THEN
+    IF NEW.user_id IS NULL AND pg_trigger_depth() > 1 THEN
+      SELECT NOT EXISTS (SELECT 1 FROM auth.users WHERE id = OLD.user_id) INTO deleted_account_unlink;
+    END IF;
+    IF NEW.user_id IS NULL AND coalesce(current_setting('rattle.retention_purge', true), '') = 'on' AND auth.uid() IS NULL THEN
+      deleted_account_unlink := true;
+    END IF;
+    IF NEW.user_id IS DISTINCT FROM OLD.user_id AND NOT public.is_store_admin(OLD.store_id)
+      AND NOT deleted_account_unlink THEN
+      RAISE EXCEPTION '직원 계정 연결은 관리자만 변경할 수 있습니다';
+    END IF;
+    IF NEW.store_id IS DISTINCT FROM OLD.store_id THEN RAISE EXCEPTION '직원의 매장은 변경할 수 없습니다'; END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
 
 -- 3) 토스 연결 전 가맹점 정보 ----------------------------------------------------------------------
 -- 연결(matched)·해제(ignored)되면 가맹점 식별번호만 남기고 비운다(삭제 스위치가 켜져 있을 때).
@@ -507,21 +535,17 @@ BEGIN
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.employee_id)'
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.employee_id)'
       || live, NULL, v_dry, v_lim, ct, cd);
-    PERFORM private.retention_apply(v_run, 'resigned_staff', 'employees_identity', 'public.employees',
-      'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.base_salary <> 0 OR t.non_taxable <> 0 OR t.hourly_wage IS NOT NULL)'
-      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')'
-      -- 남은 급여 명세·일별 근무가 있으면 그 기록이 지워질 때까지 이름과 급여 값을 둔다(보관 중인 명세가 '(퇴사 직원)'으로 보이지 않게).
-      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.id)'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)' || live,
-      'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL', v_dry, v_lim, ct, cd);
-    PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
-      'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
-      || ' OR t.weekday_wage IS NOT NULL OR t.weekend_wage IS NOT NULL)'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id AND e.work_date >= $2)'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_payments p WHERE p.laborer_id = t.id AND p.paid_on >= $2)'
-      || ' AND (t.created_at < $1 OR EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id))'
-      -- 가린 사람은 활성 명단에서 뺀다.
-      || live, 'name = ''(일용근로자)'', memo = NULL, weekday_wage = NULL, weekend_wage = NULL, is_active = false', v_dry, v_lim, ct, cd);
+    -- 순서: 멤버 행(빠진 시각·신청 이름) → 직원 행(계정 연결 끊기). 연결을 끊은 뒤에는 멤버 행과 직원 행을 이을 수 없다.
+    -- 계정 연결을 끊을 직원의 승인된 멤버 행에 먼저 빠진 시각(퇴사 시각)을 적는다. 연결이 끊긴 뒤에도 '빠진 멤버' 규칙이 이어진다.
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_unlinked', 'public.store_members',
+      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.left_at IS NULL'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
+      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = e.id)'
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id))'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || '))'
+      || live, format('left_at = (SELECT coalesce(max(e.resigned_at), %L::timestamptz) FROM public.employees e WHERE e.store_id = x.store_id AND e.user_id = x.user_id)',
+        s.legacy_resigned_basis), v_dry, v_lim, ct, cd);
     -- 매장 멤버 행의 신청 때 이름: 같은 매장·계정의 직원이 모두 퇴사 5년을 넘겼거나, 직원 행 없이 매장에서 빠진 지 5년이 지나면 비운다.
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_identity', 'public.store_members',
       'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.applicant_name IS NOT NULL'
@@ -534,6 +558,23 @@ BEGIN
       ||   ' OR (t.left_at < $1 AND t.role IS DISTINCT FROM ''admin'''
       ||     ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)))'
       || live, 'applicant_name = NULL', v_dry, v_lim, ct, cd);
+    -- 직원 행: 이름 가림·급여 값 비움·계정 연결 끊기. 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다.
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'employees_identity', 'public.employees',
+      'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.base_salary <> 0 OR t.non_taxable <> 0'
+      || ' OR t.hourly_wage IS NOT NULL OR t.user_id IS NOT NULL)'
+      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')'
+      -- 남은 급여 명세·일별 근무가 있으면 그 기록이 지워질 때까지 이름과 급여 값을 둔다(보관 중인 명세가 '(퇴사 직원)'으로 보이지 않게).
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)' || live,
+      'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL, user_id = NULL', v_dry, v_lim, ct, cd);
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
+      'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
+      || ' OR t.weekday_wage IS NOT NULL OR t.weekend_wage IS NOT NULL)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id AND e.work_date >= $2)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_payments p WHERE p.laborer_id = t.id AND p.paid_on >= $2)'
+      || ' AND (t.created_at < $1 OR EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id))'
+      -- 가린 사람은 활성 명단에서 뺀다.
+      || live, 'name = ''(일용근로자)'', memo = NULL, weekday_wage = NULL, weekend_wage = NULL, is_active = false', v_dry, v_lim, ct, cd);
   END IF;
 
   -- ③ 앱 알림(삭제). 아직 처리 안 된 출퇴근 알림(할 일)은 남긴다.

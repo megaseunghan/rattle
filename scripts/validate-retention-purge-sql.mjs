@@ -41,6 +41,8 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   GRANT USAGE ON SCHEMA public, auth, private TO anon, authenticated, service_role;
   GRANT EXECUTE ON FUNCTION auth.uid() TO anon, authenticated, service_role;
+  -- 관리자 판정 흉내: qa.is_admin=off면 관리자가 아니다(파기 실행처럼 로그인 사용자 없음).
+  CREATE FUNCTION public.is_store_admin(uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT coalesce(current_setting('qa.is_admin', true), 'on') = 'on' $$;
   -- Supabase 기본값처럼 새 표·함수가 클라이언트에 열리게 해 두고, 마이그레이션이 회수하는지 본다.
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role;
@@ -116,7 +118,10 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE TABLE public.recurring_fixed_expenses(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL);
   CREATE TABLE public.recurring_fixed_expense_versions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), rule_id uuid NOT NULL);`);
 await db.exec(`CREATE TRIGGER daily_labor_entries_guard BEFORE INSERT OR UPDATE OR DELETE ON public.daily_labor_entries
-  FOR EACH ROW EXECUTE FUNCTION private.guard_daily_labor_entry();`);
+  FOR EACH ROW EXECUTE FUNCTION private.guard_daily_labor_entry();
+  -- 직원 계정 연결 보호(20261019). 본문은 마이그레이션이 같은 판정 + 파기 예외로 바꾼다.
+  CREATE FUNCTION public.guard_employee_account_link() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+  CREATE TRIGGER guard_employee_account_link BEFORE INSERT OR UPDATE ON public.employees FOR EACH ROW EXECUTE FUNCTION public.guard_employee_account_link();`);
 
 // ---- 가상 자료(마이그레이션 전에 있던 자료) ----
 await db.query(`INSERT INTO public.stores(id, owner_id, deleted_at, purge_after) VALUES ($1, $4, NULL, NULL),
@@ -364,7 +369,7 @@ check(matched, {
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
-  employee_wage_history_resigned: 2, employees_identity: 1, daily_laborers_identity: 1, store_members_identity: 2,
+  employee_wage_history_resigned: 2, employees_identity: 1, daily_laborers_identity: 1, store_members_identity: 2, store_members_unlinked: 1,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -373,6 +378,9 @@ await rejects(db.query('DELETE FROM public.daily_labor_entries WHERE id = $1', [
 
 // ---- 스위치 켜기: 실제 파기 ----
 const kept112 = await one('SELECT daily_work_snapshot, regular_wage_snapshot FROM public.payroll WHERE id = $1', [id(112)]);
+// 파기 실행에는 로그인 사용자가 없다(관리자 아님). 파기 밖에서 관리자가 아니면 계정 연결을 끊을 수 없다.
+await db.exec("SET qa.is_admin = 'off'");
+await rejects(db.query('UPDATE public.employees SET user_id = NULL WHERE id = $1', [emp.resigned4y]), /관리자만/, 'non-admin cannot unlink an account outside purge');
 await db.query('UPDATE private.retention_settings SET delete_enabled = true');
 const run = await one('SELECT private.run_retention_purge() AS r');
 check(run.r.dry_run, false, 'switch on → real run');
@@ -417,6 +425,11 @@ check(contacts.map(r => [r.name, r.phone === null, r.account_number === null, r.
 check((await db.query('SELECT id, name, base_salary::int AS b, non_taxable::int AS n, hourly_wage FROM public.employees WHERE id = ANY($1) ORDER BY id',
   [[emp.resigned4y, emp.resigned6y, emp.resigned6yPay]])).rows.map(r => [r.name, r.b, r.n, r.hourly_wage === null ? null : Number(r.hourly_wage)]),
   [['가상퇴사4년', 0, 0, null], ['(퇴사 직원)', 0, 0, null], ['가상퇴사6년명세', 0, 0, 10000]], 'resigned 5y: name masked, pay values cleared; kept while payroll remains');
+// 퇴사 5년: 로그인 계정 연결도 끊는다(4년 전 퇴사자는 그대로). 끊기 전에 멤버 행에 빠진 시각(퇴사 시각)을 적어 둔다.
+check((await db.query('SELECT user_id FROM public.employees WHERE id = ANY($1) ORDER BY id', [[emp.resigned4y, emp.resigned6y]])).rows.map(r => r.user_id),
+  [user.e2, null], 'resigned 5y: account link removed');
+check((await one("SELECT abs(extract(epoch FROM left_at - (now() - interval '6 years'))) < 60 AS ok FROM public.store_members WHERE id = $1", [id(412)])).ok, true,
+  'member row of unlinked staff gets left_at = resigned_at');
 // 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자·4년 전 매장에서 빠진 멤버·4년 된 대기 신청만 비운다. 이름은 남는다.
 //   최근 대기 재신청·재직자·1년 전 퇴사자·빠진 시각을 모르는 멤버(적용 시각 기준)는 그대로.
 const members = (await db.query('SELECT id, applicant_name, phone, user_email FROM public.store_members ORDER BY id')).rows;
