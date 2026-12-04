@@ -14,8 +14,8 @@ jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/work/staff/StaffWork', () => ({ StaffWork: (props: any) => {
   mockStaff(props); const { Text } = require('react-native'); return <Text>직원 화면 {props.employee.name}</Text>;
 } }));
-jest.mock('../../lib/components/work/store/StoreWork', () => ({ StoreWork: (props: any) => {
-  mockStore(props); const { Text } = require('react-native'); return <Text>매장 근무 현황</Text>;
+jest.mock('../../lib/components/work/store/NoRecordWork', () => ({ NoRecordWork: (props: any) => {
+  mockStore(props); const { Text } = require('react-native'); return <Text>등록된 내 근무가 없어요</Text>;
 } }));
 
 beforeEach(() => {
@@ -24,11 +24,26 @@ beforeEach(() => {
   mockEmployees = [{ id: 'employee', user_id: 'staff', name: '홍길동', employment_type: 'regular' }, { id: 'pt', user_id: 'part', name: '파트', employment_type: 'part_time' }];
 });
 
-it('사장·점장은 매장 근무 현황(오늘 | 이번 주)을 본다', () => {
+it('직원 기록이 없는 사장·점장은 안내와 근무 관리 바로가기를 본다(매장 전체판은 홈으로 옮김)', () => {
   render(<MyWorkPanel active />);
-  expect(screen.getByText('매장 근무 현황')).toBeTruthy();
+  expect(screen.getByText('등록된 내 근무가 없어요')).toBeTruthy();
   expect(mockStore).toHaveBeenCalledWith(expect.objectContaining({ active: true }));
   expect(mockStaff).not.toHaveBeenCalled();
+});
+
+it('직원 기록이 있는 점장·사장은 직원과 같은 본인 근무 화면을 본다', () => {
+  mockUser = 'staff';
+  render(<MyWorkPanel active />);
+  expect(screen.getByText('직원 화면 홍길동')).toBeTruthy();
+  expect(mockStaff).toHaveBeenCalledWith(expect.objectContaining({ previewing: false }));
+  expect(mockStore).not.toHaveBeenCalled();
+});
+
+it('사장·점장이어도 직원 목록을 불러오지 못하면 안내 대신 실패를 알린다', () => {
+  mockEmployees = []; mockError = 'x';
+  render(<MyWorkPanel active />);
+  expect(screen.getByText('내 근무를 불러오지 못했어요')).toBeTruthy();
+  expect(mockStore).not.toHaveBeenCalled();
 });
 
 it('직원은 본인 기록으로 한 장 내려보기를 본다', () => {

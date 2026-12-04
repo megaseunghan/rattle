@@ -1,14 +1,13 @@
 /**
- * 사장·점장 정정 요청(시안 WORK E안): 회색 안내 카드(정보 아이콘 + 이름 + 확인하기) → 시트.
+ * 사장·점장 정정 요청 시트(시안 WORK E안). 여는 곳: 홈 겹친 알림·알림 탭 확인할 일·직원 기록 없는 사장님 내 근무(CorrectionInbox).
  * 시트: 이름·날짜·종류, 원래 시각 취소선 → 요청 시각, 사유, '반려 | 승인'. 반려는 사유를 적어야 버튼이 켜진다.
- * 점장 본인 요청은 서버가 사장만 승인하게 하므로 점장 화면 목록에서 뺀다(StoreWork에서 거른다).
+ * 점장 본인 요청은 서버가 사장만 승인하게 하므로 점장 화면 목록에서 뺀다(usePendingCorrections에서 거른다).
  */
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Colors } from '../../../../constants/colors';
 import { Fonts } from '../../../../constants/fonts';
 import { Radius, Type } from '../../../../constants/designTokens';
-import { AppIcon } from '../../../icons/AppIcon';
 import { NumericText } from '../../ui/NumericText';
 import { WorkSheet } from '../WorkSheet';
 import { kstDate, kstDateOf, kstTime, shortDateText } from '../../../work/dates';
@@ -17,19 +16,6 @@ import type { AttendanceCorrectionWithHistory } from '../../../../types';
 
 const KIND_TEXT = { clock_in: '출근', clock_out: '퇴근' } as const;
 const REJECT_NOTE_MAX = 500;
-
-export function CorrectionNotice({ names, count, onOpen }: { names: string[]; count: number; onOpen: () => void }) {
-  const shown = names.slice(0, 3).join(', ') + (names.length > 3 ? ` 외 ${names.length - 3}명` : '');
-  return <Pressable accessibilityRole="button" accessibilityLabel={`확인할 정정 요청 ${count}건, ${shown}, 확인하기`} onPress={onOpen}
-    style={({ pressed }) => [s.notice, pressed && s.pressed]}>
-    <AppIcon name="information-circle-outline" size={22} color={Colors.gray600} />
-    <View style={s.flex}>
-      <Text style={s.noticeTitle}>확인할 정정 요청이 {count}건 있어요</Text>
-      <Text style={s.noticeNames} numberOfLines={1}>{shown}</Text>
-    </View>
-    <Text style={s.link}>확인하기</Text>
-  </Pressable>;
-}
 
 function relativeDay(iso: string, today: string): string {
   const days = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${kstDateOf(iso)}T12:00:00Z`)) / 86_400_000);
@@ -120,12 +106,6 @@ export function CorrectionSheet({ visible, rows, managerEmployeeId, isOwner, out
 }
 
 const s = StyleSheet.create({
-  notice: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: Colors.gray100, borderRadius: 20, paddingHorizontal: 16, paddingVertical: 14, minHeight: 64 },
-  pressed: { opacity: 0.8 },
-  flex: { flex: 1 },
-  noticeTitle: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.black },
-  noticeNames: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.gray600, marginTop: 2 },
-  link: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.action },
   hint: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.gray500, marginBottom: 8 },
   item: { paddingVertical: 16, gap: 6 },
   itemBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.homeBorder },

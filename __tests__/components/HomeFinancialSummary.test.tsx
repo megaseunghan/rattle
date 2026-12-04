@@ -58,6 +58,7 @@ jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ todaySal
 jest.mock('../../lib/components/home/profit/HomeProfitSection', () => ({ HomeProfitSection: () => require('react').createElement(require('react-native').View, { testID: 'home-profit-card' }) }));
 jest.mock('../../lib/components/home/alerts/HomeAlertStack', () => ({ HomeAlertStack: () => null }));
 jest.mock('../../lib/components/home/schedule/HomeWeekSchedule', () => ({ HomeWeekSchedule: () => null }));
+jest.mock('../../lib/components/work/store/CorrectionInbox', () => ({ useCorrectionInbox: () => ({ count: null, cards: [], open: jest.fn(), sheet: null, refetch: jest.fn().mockResolvedValue(undefined) }) }));
 jest.mock('../../lib/components/home/HomeFillPrompt', () => ({ HomeFillPromptSheet: () => null, fillAlertCards: () => [] }));
 jest.mock('../../lib/hooks/useStoreFillPrompt', () => ({ useStoreFillPrompt: () => ({}) }));
 

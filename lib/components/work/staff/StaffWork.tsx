@@ -1,6 +1,6 @@
 /**
  * 직원·파트타이머 '내 근무'(시안 WORK A안 · 한 장 내려보기): 오늘 칸 → 이번 달 달력 → 급여 요약.
- * 점장도 본인 직원 기록이 있으면 같은 자료(하루 시트·달력)를 쓰지만 화면은 StoreWork가 그린다.
+ * 점장·직원 기록이 있는 사장도 같은 화면이다(2026-12-04 확정 시안 — 내 근무는 본인 근무만).
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';

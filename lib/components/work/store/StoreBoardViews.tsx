@@ -1,10 +1,10 @@
 /**
- * 사장·점장 '오늘 | 이번 주'(시안 WORK E안).
- * 오늘: 오늘 근무표 순서로 사람마다 근무 중/예정/출근 전/퇴근했어요.
- * 이번 주: 사람 × 요일 근무표(월~일), 칸 숫자는 시간 소수 한 자리, 이름 아래 주 합계는 정확히.
+ * 사장·점장 매장 근무 보기(시안 WORK E안 → 2026-12-04 홈으로 옮김).
+ * 한 주 기록(홈 근무표 '한 주 기록 보기' 시트): 사람 × 요일(월~일), 칸 숫자는 시간 소수 한 자리, 이름 아래 주 합계는 정확히.
  * 5명 + 흐린 6번째 줄 + 'n명 더 보기', 오늘 근무자 먼저. 근무표에는 이름·시간·출근 여부만(금액 없음).
+ * 사람·그날 하루 기록: 홈 근무표 줄을 누르면 시트로, 한 주 기록 칸을 누르면 같은 시트 안 다음 단계로 연다.
  */
-import { memo, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../../constants/colors';
 import { Fonts } from '../../../../constants/fonts';
@@ -14,38 +14,11 @@ import { NumericText } from '../../ui/NumericText';
 import { WorkSheet } from '../WorkSheet';
 import { kstDateOf, kstTime, shortDateText, weekdayOf, WEEKDAY_LETTERS } from '../../../work/dates';
 import { plannedText } from '../../../work/schedule';
-import { BoardCell, BoardRow, CREW_STATUS_TEXT, durationText, hoursDecimal, Person, TodayCrewRow } from '../../../work/storeBoard';
-import type { DayRecord } from '../../../work/records';
+import { BoardCell, BoardRow, durationText, hoursDecimal, type PersonDay } from '../../../work/storeBoard';
+
+export type { PersonDay };
 
 const VISIBLE_ROWS = 5;
-
-// ─── 오늘 ────────────────────────────────────────────────
-function recordLine(row: TodayCrewRow): string {
-  const parts: string[] = [];
-  if (row.planned) parts.push(`${row.carry ? '어제 ' : ''}${plannedText(row.planned)}`);
-  if (row.record?.clockIn) parts.push(`${kstTime(row.record.clockIn.punched_at)} 출근`);
-  if (row.status === 'left' && row.record?.clockOut) parts.push(`${kstTime(row.record.clockOut.punched_at)} 퇴근`);
-  return parts.join(' · ');
-}
-
-export const TodayList = memo(function TodayList({ rows, onSelect }: { rows: readonly TodayCrewRow[]; onSelect: (row: TodayCrewRow) => void }) {
-  if (!rows.length) return <Text style={s.empty}>오늘 근무표에 있는 사람이 없어요</Text>;
-  return <View>
-    {rows.map((row, index) => <Pressable key={`${row.person.employeeId}:${row.carry}`} accessibilityRole="button"
-      accessibilityLabel={`${row.person.name} ${row.person.roleLabel}, ${recordLine(row)}, ${CREW_STATUS_TEXT[row.status]}`}
-      onPress={() => onSelect(row)} style={({ pressed }) => [s.person, index > 0 && s.personBorder, pressed && s.pressed]}>
-      <View style={s.avatar}><Text style={s.avatarText}>{row.person.name.slice(0, 1)}</Text></View>
-      <View style={s.flex}>
-        <View style={s.nameRow}>
-          <Text style={s.name} numberOfLines={1}>{row.person.name}</Text>
-          <Text style={[s.role, row.person.roleLabel === '점장' && s.roleManager]}>{row.person.roleLabel}</Text>
-        </View>
-        <NumericText style={s.sub} numberOfLines={1}>{recordLine(row)}</NumericText>
-      </View>
-      <Text style={[s.status, row.status === 'working' && s.statusOn]}>{CREW_STATUS_TEXT[row.status]}</Text>
-    </Pressable>)}
-  </View>;
-});
 
 // ─── 이번 주 ─────────────────────────────────────────────
 function cellLabel(row: BoardRow, cell: BoardCell): string {
@@ -107,28 +80,34 @@ export function WeekBoard({ dates, today, rows, onSelect }: WeekBoardProps) {
   </View>;
 }
 
-// ─── 사람·그날 시트 ───────────────────────────────────────
-export interface PersonDay { person: Person; date: string; planned: BoardCell['planned']; record: DayRecord | null; minutes: number | null }
+// ─── 사람·그날 하루 기록 ──────────────────────────────────
+export function personDayTitle(value: PersonDay): string {
+  return `${value.person.name} · ${shortDateText(value.date)}`;
+}
+
+export function PersonDayBody({ value, today }: { value: PersonDay; today: string }) {
+  const record = value.record;
+  const future = value.date > today;
+  const out = record?.clockOut && !record.working ? `${kstDateOf(record.clockOut.punched_at) > value.date ? '익일 ' : ''}${kstTime(record.clockOut.punched_at)}` : record?.working ? '근무 중' : '기록 없음';
+  return <View>
+    <View style={s.sheetRow}>
+      <Text style={s.sheetLabel}>근무표</Text>
+      <View style={s.flex}>
+        <NumericText style={[s.sheetValue, !value.planned && s.sheetMuted]}>{value.planned ? plannedText(value.planned) : '없음'}</NumericText>
+        {value.planned?.minutes != null && <NumericText style={s.sub}>{durationText(value.planned.minutes)}</NumericText>}
+      </View>
+    </View>
+    {!future && <>
+      <View style={s.sheetRow}><Text style={s.sheetLabel}>출근</Text><NumericText style={[s.sheetValue, !record?.clockIn && s.sheetMuted]}>{record?.clockIn ? kstTime(record.clockIn.punched_at) : '기록 없음'}</NumericText></View>
+      <View style={s.sheetRow}><Text style={s.sheetLabel}>퇴근</Text><NumericText style={[s.sheetValue, !record?.clockOut && !record?.working && s.sheetMuted, record?.working && s.workingText]}>{out}</NumericText></View>
+      {record?.workedMinutes != null && <View style={s.sheetRow}><Text style={s.sheetLabel}>일한 시간</Text><NumericText style={s.sheetValue}>{durationText(record.workedMinutes)}</NumericText></View>}
+    </>}
+  </View>;
+}
 
 export function PersonDaySheet({ value, today, onClose }: { value: PersonDay | null; today: string; onClose: () => void }) {
-  const record = value?.record ?? null;
-  const future = !!value && value.date > today;
-  const out = record?.clockOut && !record.working ? `${kstDateOf(record.clockOut.punched_at) > (value?.date ?? '') ? '익일 ' : ''}${kstTime(record.clockOut.punched_at)}` : record?.working ? '근무 중' : '기록 없음';
-  return <WorkSheet visible={!!value} title={value ? `${value.person.name} · ${shortDateText(value.date)}` : ''} onClose={onClose}>
-    {value && <View>
-      <View style={s.sheetRow}>
-        <Text style={s.sheetLabel}>근무표</Text>
-        <View style={s.flex}>
-          <NumericText style={[s.sheetValue, !value.planned && s.sheetMuted]}>{value.planned ? plannedText(value.planned) : '없음'}</NumericText>
-          {value.planned?.minutes != null && <NumericText style={s.sub}>{durationText(value.planned.minutes)}</NumericText>}
-        </View>
-      </View>
-      {!future && <>
-        <View style={s.sheetRow}><Text style={s.sheetLabel}>출근</Text><NumericText style={[s.sheetValue, !record?.clockIn && s.sheetMuted]}>{record?.clockIn ? kstTime(record.clockIn.punched_at) : '기록 없음'}</NumericText></View>
-        <View style={s.sheetRow}><Text style={s.sheetLabel}>퇴근</Text><NumericText style={[s.sheetValue, !record?.clockOut && !record?.working && s.sheetMuted, record?.working && s.workingText]}>{out}</NumericText></View>
-        {record?.workedMinutes != null && <View style={s.sheetRow}><Text style={s.sheetLabel}>일한 시간</Text><NumericText style={s.sheetValue}>{durationText(record.workedMinutes)}</NumericText></View>}
-      </>}
-    </View>}
+  return <WorkSheet visible={!!value} title={value ? personDayTitle(value) : ''} onClose={onClose}>
+    {value && <PersonDayBody value={value} today={today} />}
   </WorkSheet>;
 }
 
@@ -137,18 +116,7 @@ const s = StyleSheet.create({
   cellTextPast: { color: Colors.gray500 },
   flex: { flex: 1, minWidth: 0 },
   empty: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.gray500, paddingVertical: 20, textAlign: 'center' },
-  person: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 8 },
-  personBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: Colors.homeBorder },
-  pressed: { opacity: 0.7 },
-  avatar: { width: 40, height: 40, borderRadius: 20, backgroundColor: Colors.gray100, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontFamily: Fonts.wantedBold, fontSize: Type.md, color: Colors.gray700 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  name: { flexShrink: 1, fontFamily: Fonts.wantedBold, fontSize: Type.md, color: Colors.black },
-  role: { fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.gray600, backgroundColor: Colors.gray100, borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, overflow: 'hidden' },
-  roleManager: { color: Colors.action, backgroundColor: Colors.tinted },
   sub: { fontSize: Type.sm, color: Colors.gray500, marginTop: 3 },
-  status: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.sm, color: Colors.gray600, backgroundColor: Colors.gray100, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 5, overflow: 'hidden' },
-  statusOn: { color: Colors.positive, backgroundColor: Colors.positiveBg },
   boardHead: { flexDirection: 'row', alignItems: 'flex-end', marginBottom: 4 },
   nameCol: { width: 58, paddingRight: 4, justifyContent: 'center' },
   dayHead: { flex: 1, alignItems: 'center', paddingVertical: 4, marginHorizontal: 1.5, borderRadius: Radius.sm },

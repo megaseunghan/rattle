@@ -1,5 +1,6 @@
 /* S04 홈 오늘 할 일(2026-11-27 확정 시안): 오픈/영업 중/마감 탭 + 2열 갤러리 타일, 4개 넘으면 'n개 더 보기'.
- * 순서는 목록 편집(HomeWorkflowEditor)에서 정한 순서. 할 일 없음·체크리스트 미등록·불러오기 실패를 서로 다르게 보인다. */
+ * 순서는 목록 편집(HomeWorkflowEditor)에서 정한 순서. 할 일 없음·체크리스트 미등록·불러오기 실패를 서로 다르게 보인다.
+ * 타일 칸만 좌우로 밀어 구간을 바꾼다(2026-12-04 확정 시안, 손익 칸과 같은 방식). */
 import { memo, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
@@ -17,11 +18,13 @@ import { HomeActionId, HomePhase } from '../../types';
 import { HomeWorkflowEditor } from './HomeWorkflowEditor';
 import { Skeleton, SkeletonGroup } from './skeleton';
 import { HomeSectionHeader } from './home/HomeSectionHeader';
+import { SwipePages } from './home/SwipePages';
 import { HOME_ACTION_ICONS, TASK_PREVIEW_LIMIT, TILE_TONES, tileCopy, type ChecklistState } from './home/tasks/taskTiles';
 
 const PHASES: { id: HomePhase; label: string }[] = [
   { id: 'open', label: '오픈' }, { id: 'business', label: '영업 중' }, { id: 'close', label: '마감' },
 ];
+const PHASE_IDS: readonly HomePhase[] = PHASES.map(item => item.id);
 const ICONS = HOME_ACTION_ICONS;
 
 export const DailyOperationsHome = memo(function DailyOperationsHome({ active, refreshKey, canUseFinancialTabs, canViewSales = false, isAdmin }: {
@@ -47,20 +50,26 @@ export const DailyOperationsHome = memo(function DailyOperationsHome({ active, r
   };
   // 저장한 구성이 없으면(null) 기본 구성을 쓴다. 처음 불러오기가 실패하면 기본 구성으로 바꾸지 않고 실패를 보인다.
   const configuration = workflow.data ?? (workflow.isError ? null : DEFAULT_HOME_WORKFLOW);
-  const ids = visibleHomeActionIds(configuration?.[phase] ?? [], { canUseFinancialTabs, canViewSales });
-  const shown = expanded ? ids : ids.slice(0, TASK_PREVIEW_LIMIT);
-  const phaseLabel = PHASES.find(item => item.id === phase)!.label;
+  const idsFor = (id: HomePhase) => visibleHomeActionIds(configuration?.[id] ?? [], { canUseFinancialTabs, canViewSales });
+  const ids = idsFor(phase);
   const selectPhase = (id: HomePhase) => { setPhase(id); setExpanded(false); };
   const hasChecklist = ids.includes('open_check') || ids.includes('close_check');
+  const renderPhase = (id: HomePhase) => {
+    const pageIds = idsFor(id);
+    const shown = expanded && id === phase ? pageIds : pageIds.slice(0, TASK_PREVIEW_LIMIT);
+    if (!pageIds.length) return <Text style={styles.empty}>{PHASES.find(item => item.id === id)!.label}에 넣어 둔 할 일이 없어요</Text>;
+    return <View style={styles.grid}>
+      {shown.map(action => <TaskTile key={action} id={action} onPress={go[action]}
+        checklist={action === 'open_check' ? checklist('open') : action === 'close_check' ? checklist('close') : undefined} />)}
+    </View>;
+  };
   return <View style={styles.root}>
     <HomeSectionHeader title="오늘 할 일" tabsLabel="업무 구간" tabs={PHASES} selected={phase} onSelect={selectPhase} />
     <View style={styles.card}>
       {workflow.isPending && !workflow.data ? <TileSkeleton />
         : workflow.isError && !workflow.data ? <LoadFailure onRetry={() => { void workflow.refetch(); }} />
-        : ids.length ? <View style={styles.grid}>
-          {shown.map(id => <TaskTile key={id} id={id} onPress={go[id]}
-            checklist={id === 'open_check' ? checklist('open') : id === 'close_check' ? checklist('close') : undefined} />)}
-        </View> : <Text style={styles.empty}>{phaseLabel}에 넣어 둔 할 일이 없어요</Text>}
+        : <SwipePages pages={PHASE_IDS} selected={phase} onChange={selectPhase} renderPage={renderPhase} testID="home-task-pages"
+          accessibilityLabel={`${PHASES.find(item => item.id === phase)!.label} 할 일, 좌우로 밀어 구간을 바꿔요`} />}
       {workflow.isError && !!workflow.data && <Notice text={`${homeWorkflowLoadMessage(workflow.error)} 이전 목록을 보여드려요.`} onRetry={() => { void workflow.refetch(); }} />}
       {summary.isError && hasChecklist && <Notice text="체크 현황을 불러오지 못했어요." onRetry={() => { void summary.refetch(); }} />}
       {ids.length > TASK_PREVIEW_LIMIT && <Pressable accessibilityRole="button" accessibilityState={{ expanded }} onPress={() => setExpanded(value => !value)}

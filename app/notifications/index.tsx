@@ -92,6 +92,7 @@ export default function NotificationsScreen() {
           </Text>}
         </>}
     </ScrollView></GestureDetector>
+    {checks.sheet}
   </SafeAreaView>;
 }
 

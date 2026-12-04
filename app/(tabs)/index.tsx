@@ -1,6 +1,7 @@
 import { scheduleIdleTask } from '../../lib/utils/scheduleIdleTask';
 /* S04 매장 홈 · 2026-11-27 확정 시안: 알림 → 출퇴근 → 근무표 → 오늘 할 일 → 손익.
  * 사장·점장 알림에는 처리 전 스케줄 변경 신청 카드가 맨 위에 온다(근무표 편집 SCHED, 2026-12-01 Q4).
+ * 그다음 출퇴근 정정 요청 카드 → 승인·반려 시트(내 근무 매장판에서 옮김, 2026-12-04 확정 시안).
  * 맨 아래 '내 근무' 바로가기는 하단 '내 근무' 탭이 생겨 뺐다(사용자 결정 2026-12-01, 기능 후보 F8). */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -27,9 +28,10 @@ import { HomeFillPromptSheet, fillAlertCards } from '../../lib/components/home/H
 import { scheduleRequestCards } from '../../lib/components/home/alerts/scheduleRequestCard';
 import { usePendingScheduleRequestCount } from '../../lib/hooks/usePendingScheduleRequestCount';
 import { useRefreshOnReturn } from '../../lib/query/useRefreshOnReturn';
+import { useCorrectionInbox } from '../../lib/components/work/store/CorrectionInbox';
 
 /** 홈이 보여주는 자료. 스택 화면에서 돌아오면 이 중 오래된 활성 쿼리만 다시 받는다. */
-const HOME_SCREEN_DOMAINS = ['home-workflow', 'cleaning', 'attendance-punches', 'schedule', 'home-alerts', 'financial', 'employees'] as const;
+const HOME_SCREEN_DOMAINS = ['home-workflow', 'cleaning', 'attendance-punches', 'attendance-corrections', 'schedule', 'home-alerts', 'financial', 'employees'] as const;
 /** 펼친 알림 아래로 이만큼 내려가면 자동으로 접는다(확정 시안과 같은 기준). */
 const FOLD_OFFSET = 60;
 
@@ -61,12 +63,15 @@ function useAlertAutoFold(identity: string) {
 }
 
 export function HomeScreen({ active = true }: { active?: boolean }) {
-  const { store, user, storeRole, canManageStore, devPreviewEmployeeId, canReadFinancials, access } = useAuth();
+  const { store, user, storeRole, canManageStore, devPreviewEmployeeId, canReadFinancials, access, realRole, devPreviewMode } = useAuth();
+  // 관리자 미리보기(직원 화면 보기) 중에는 관리 카드(정정 요청)를 받지 않는다.
+  const managing = canManageStore && !(realRole === 'admin' && devPreviewMode !== 'self');
   const { innerGestureActive } = useTabPager();
   const { refetch: refetchNotifications } = useNotifications();
   const { employees, refetch: refetchEmp } = useEmployees();
   const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
   const scheduleRequests = usePendingScheduleRequestCount(active);
+  const corrections = useCorrectionInbox(active && managing);
 
   const today = new Date();
   const { todaySales, loadTodaySales, autoSyncOnForeground } = useTossSync();
@@ -85,6 +90,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
       ...(force ? [refetchEmp(true)] : []),
       ...(force ? [refetchNotifications()] : []),
       ...(force && canManageStore ? [scheduleRequests.refetch().catch(() => undefined)] : []),
+      ...(force && managing ? [corrections.refetch().catch(() => undefined)] : []),
       ...(canManageStore ? [loadTodaySales(force)] : []),
     ]);
   }
@@ -125,7 +131,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         {/* 매장 근무가 없으면(연결된 직원 기록 없음) 출퇴근 칸 대신 알림 위 인사말(S04 확정 시안). */}
         {!myEmployeeId && <HomeGreeting />}
         <HomeAlertStack active={active} refreshKey={refreshKey} todaySales={todaySales} financial={canManageStore}
-          expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={[...scheduleRequestCards(scheduleRequests.count), ...fillAlertCards(fillPrompt)]} onLayout={fold.onAlertLayout} />
+          expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={[...scheduleRequestCards(scheduleRequests.count), ...(managing ? corrections.cards : []), ...fillAlertCards(fillPrompt)]} onLayout={fold.onAlertLayout} />
         {!!myEmployeeId && <HomeAttendanceCard employeeId={myEmployeeId} employee={myEmployee} active={active} refreshKey={refreshKey} />}
         <HomeWeekSchedule active={active} refreshKey={refreshKey} />
         <DailyOperationsHome active={active} refreshKey={refreshKey} isAdmin={canManageStore}
@@ -135,6 +141,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         <Text style={styles.footerCaption}>{store?.name ?? ''} · {monthLabel}</Text>
       </ScrollView>
       <HomeFillPromptSheet prompt={fillPrompt} />
+      {managing && corrections.sheet}
     </SafeAreaView>
   );
 }
