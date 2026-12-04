@@ -1,21 +1,27 @@
 -- 목적: 보유 기간이 지난 개인정보를 지우거나(삭제) 비우는(익명화) 서버 장치(2026-12-04, 사용자 결정 '공개 전에 삭제 장치를 만든다').
 --   기간 숫자는 출시 전 전문가 확인 뒤 확정한다. 지금 값은 임시이며 private.retention_policies 한 곳에서만 바꾼다.
 -- 정책 문서: 개인정보처리방침 초안(PR #207, docs/privacy-policy.html 4절), 메인 세션 보유 기간 결정(12-04):
---   ① 급여·근무·출퇴근 5년 — 그 기록의 날짜 기준(급여=대상 월의 끝날, 근무·출퇴근=근무일, 정정 행도 원래 날짜를 따름, 일용 지급=지급일)
---      급여 명세는 그 달의 끝날이 기준 날짜 전이면 지운다(사용자 결정 12-04: 일찍 지우지 않는다).
---      명세가 남아 있는 달의 일별 근무와 그 달에 적용되던 급여 조건은 명세와 함께 남긴다(최대 약 1개월 더 보관).
---      명세를 고칠 때 서버가 남은 일별 근무로 스냅샷을 다시 맞춰 보는 검사(validate_daily_payroll_snapshot)가 깨지지 않게 하려는 것이다.
---      급여 조건 이력은 그 전에 다음 조건으로 바뀐 줄만 지우고, 재직자의 최초 조건과 현재 조건은 남긴다.
+--   ① 급여·근무·출퇴근 5년 — 그 기록의 날짜가 속한 달이 끝난 날 기준(사용자 결정 12-04: 일찍 지우지 않는다)
+--      급여=대상 월, 근무·출퇴근=근무일, 정정 행도 원래 날짜를 따름, 일용 지급=지급일, 근무표 변경 신청=신청·처리일.
+--      모든 근무 기록을 같은 달 경계로 지워야 남는 급여 명세를 고칠 때 서버가 같은 달 일별 근무로 스냅샷을
+--      다시 맞춰 보는 검사(validate_daily_payroll_snapshot)가 깨지지 않는다(DAILY_WORK_REVIEW_REQUIRED).
+--      급여 조건 이력은 그 경계 전에 다음 조건으로 바뀐 줄만 지우고, 재직자의 최초 조건과 현재 조건은 남긴다.
+--      처리 안 된 출퇴근 알림이 가리키는 출퇴근 줄은 남긴다(알림이 외래키 CASCADE로 같이 지워지지 않게 — 처리될 때까지 보관).
 --   ② 퇴사 직원 연락처·계좌 3년 — 퇴사한 날(employees.resigned_at, 이 파일에서 추가)부터. 일용근로자는 마지막 근무일부터
---      직원 행이 지워져 매장 멤버로만 남은 사람의 연락처는 매장에서 빠진 날(store_members.left_at, 이 파일에서 추가)부터,
---      오래 처리 안 된 합류 대기 신청의 연락처는 신청한 날(store_members.requested_at, 이 파일에서 추가)부터 3년(사용자 결정 12-04).
+--      직원 행이 지워져 매장 멤버로만 남은 사람의 연락처는 매장에서 빠진 날(store_members.left_at, 이 파일에서 추가)부터 3년.
+--      처리 안 된 합류 대기 신청은 신청한(다시 낸) 날(store_members.requested_at, 이 파일에서 추가)부터 3년 뒤 신청서 행 전체를 지운다
+--      (이름·연락처·계좌 사본·급여 조건이 든 store_join_profiles도 외래키 CASCADE로 함께, 사용자 결정 12-04).
+--   ②-2 퇴사 5년 — 퇴사한 달(일용근로자는 마지막 근무일이 속한 달)이 끝난 날부터 5년 뒤 이름을 가리고 급여 값을 비운다(사용자 결정 12-04).
+--      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 남은 급여 조건 이력 줄 삭제. 일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움.
+--      급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다(그 무렵 명세는 ①로 이미 지워진다).
 --      이 파일 전에 생긴 행은 그 시각을 모르므로 추정하지 않고 적용 시각(retention_settings.legacy_resigned_basis)을 기준으로 쓴다.
 --   ③ 앱 알림 1년 ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
 --   ⑥ 실제 삭제는 꺼진 상태(dry-run)로 들어간다. 켜는 것은 사용자 승인 뒤 운영자가 한 줄로 한다(아래 '켜고 끄기').
 -- 지우기와 비우기:
---   삭제 — 급여·근무·출퇴근·일용 근무/지급 기록, 알림, 열람 기록, 연결 안 된 토스 대기 정보, 퇴사자의 승인된 합류 신청서(계좌 사본)
---   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(이름·급여 기록 연결은 남김), 퇴사 직원·매장에서 빠진 멤버·오래된 대기 신청의
---     매장 멤버 행 휴대폰·이메일(이름은 남김), 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
+--   삭제 — 급여·근무·출퇴근·일용 근무/지급 기록, 알림, 열람 기록, 연결 안 된 토스 대기 정보, 퇴사자의 승인된 합류 신청서(계좌 사본),
+--     오래 처리 안 된 합류 대기 신청(신청서 행 전체), 퇴사 5년 지난 직원의 남은 급여 조건 이력
+--   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(이름·급여 기록 연결은 남김), 퇴사 직원·매장에서 빠진 멤버의
+--     매장 멤버 행 휴대폰·이메일(이름은 남김), 퇴사 5년 지난 직원·일용근로자의 이름(가림)·급여 값·메모, 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
 --   원본 정정 규칙(source='correction'): 출퇴근 기록은 고치지 않고 정정·무효 줄과 원래 줄을 같은 묶음으로 함께 지운다.
 --     기간이 안 지난 줄이 가리키는 옛 줄(정정 사슬의 조상)과 남아 있는 정정 요청이 가리키는 줄은 지우지 않는다.
 --   급여 스냅샷(daily_work_snapshot·regular_wage_snapshot): 명세 행을 통째로 지울 뿐 현재값으로 다시 쓰지 않는다.
@@ -53,14 +59,15 @@ COMMENT ON TABLE private.retention_settings IS
   '보유 기간 파기 스위치(20261204220000). delete_enabled=false면 개수만 기록한다. 켜는 것은 사용자 승인 뒤';
 
 CREATE TABLE IF NOT EXISTS private.retention_policies (
-  item text PRIMARY KEY CHECK (item IN ('work_records', 'staff_contacts', 'notifications', 'access_logs', 'toss_pending')),
+  item text PRIMARY KEY CHECK (item IN ('work_records', 'staff_contacts', 'resigned_staff', 'notifications', 'access_logs', 'toss_pending')),
   keep_for interval NOT NULL CHECK (keep_for >= interval '30 days'),  -- 실수로 0이나 1일을 넣어 한꺼번에 지우는 것을 막는다
   basis text NOT NULL,
   note text
 );
 INSERT INTO private.retention_policies(item, keep_for, basis, note) VALUES
-  ('work_records', interval '5 years', '기록의 날짜(급여=대상 월 끝날, 명세가 남은 달의 일별 근무·급여 조건은 명세와 함께, 근무·출퇴근=근무일, 정정=원래 근무일, 근무표 변경 신청=신청·처리일, 일용 지급=지급일, 급여 조건=다음 조건 시작일)', '임시 — 노무·세무 전문가 확인 필요'),
-  ('staff_contacts', interval '3 years', '직원=퇴사 시각(resigned_at), 직원 행 없는 멤버=빠진 시각(left_at), 대기 신청=신청 시각(requested_at), 셋 다 없으면 적용 시각. 일용근로자=마지막 근무일', '임시 — 전문가 확인 필요'),
+  ('work_records', interval '5 years', '기록의 날짜가 속한 달이 끝난 날(급여=대상 월, 근무·출퇴근=근무일, 정정=원래 근무일, 근무표 변경 신청=신청·처리일, 일용 지급=지급일, 급여 조건=다음 조건 시작일)', '임시 — 노무·세무 전문가 확인 필요'),
+  ('staff_contacts', interval '3 years', '직원=퇴사 시각(resigned_at), 직원 행 없는 멤버=빠진 시각(left_at), 대기 신청=신청·재신청 시각(requested_at, 신청서 수정 시각), 모르면 적용 시각. 일용근로자=마지막 근무일', '임시 — 전문가 확인 필요'),
+  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=마지막 근무일이 속한 달)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 이름 가림·급여 값 비움. 전문가 확인 필요'),
   ('notifications', interval '1 year', '알림을 만든 시각', '임시'),
   ('access_logs', interval '2 years', '열람 시각(retain_until에 미리 적음)', '검토 의견 2년 — 전문가 확인 필요'),
   ('toss_pending', interval '30 days', '연결 안 된 대기 정보를 받은(다시 받은) 시각. 연결·해제되면 바로 비움', '임시')
@@ -132,7 +139,7 @@ ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS requested_at timestamp
 COMMENT ON COLUMN public.store_members.left_at IS
   '같은 매장·계정의 직원 행이 모두 지워진 시각(20261204220000). 서버 트리거만 쓴다. 3년 뒤 휴대폰·이메일을 비운다';
 COMMENT ON COLUMN public.store_members.requested_at IS
-  '합류 대기 신청을 낸(다시 낸) 시각(20261204220000). 서버 트리거만 쓴다. 대기인 채 3년 지나면 휴대폰·이메일을 비운다';
+  '합류 대기 신청을 낸(다시 낸) 시각(20261204220000). 서버 트리거만 쓴다. 대기인 채 3년 지나면 신청서 행 전체를 지운다';
 
 CREATE OR REPLACE FUNCTION private.stamp_store_member_retention() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
@@ -162,6 +169,7 @@ CREATE TRIGGER store_members_retention_stamp BEFORE INSERT OR UPDATE ON public.s
   FOR EACH ROW EXECUTE FUNCTION private.stamp_store_member_retention();
 
 -- 직원 행이 지워져 같은 매장·계정의 직원이 하나도 없으면 승인된 멤버 행에 빠진 시각을 적는다.
+-- 이미 퇴사(비활성) 처리된 직원이면 퇴사 시각(모르면 적용 시각)을 쓴다. 나중에 행을 지웠다고 기한을 다시 세지 않는다.
 -- 매장 파기(rattle.store_purge)·삭제 대기 매장·매장 자체 삭제의 연쇄에서는 적지 않는다(그 멤버 행도 함께 지워지거나 쓰기가 막힌다).
 CREATE OR REPLACE FUNCTION private.mark_member_left_on_employee_delete() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
@@ -172,7 +180,8 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = OLD.store_id AND e.user_id = OLD.user_id) THEN
     PERFORM set_config('rattle.member_left_stamp', 'on', true);
-    UPDATE public.store_members SET left_at = clock_timestamp()
+    UPDATE public.store_members SET left_at = CASE WHEN OLD.is_active THEN clock_timestamp()
+        ELSE coalesce(OLD.resigned_at, (SELECT r.legacy_resigned_basis FROM private.retention_settings r WHERE r.singleton), clock_timestamp()) END
       WHERE store_id = OLD.store_id AND user_id = OLD.user_id AND status = 'approved';
     PERFORM set_config('rattle.member_left_stamp', 'off', true);
   END IF;
@@ -182,6 +191,18 @@ REVOKE ALL ON FUNCTION private.mark_member_left_on_employee_delete() FROM PUBLIC
 DROP TRIGGER IF EXISTS employees_member_left ON public.employees;
 CREATE TRIGGER employees_member_left AFTER DELETE ON public.employees
   FOR EACH ROW EXECUTE FUNCTION private.mark_member_left_on_employee_delete();
+
+-- 이미 직원 행 없이 남아 있는 승인 멤버(소유자 본인 제외)는 빠진 시각을 모르므로 적용 시각으로 한 번 채운다(추정하지 않음).
+-- 소유자가 아닌 멤버는 직원 행과 함께 다니므로(역할 모델 20261117150000) 직원 행이 없으면 매장에서 빠진 사람이다.
+-- 삭제 대기 매장은 쓰기가 막혀 있고 매장과 함께 파기되므로 건너뛴다. 재실행하면 이미 채운 행은 건드리지 않는다.
+DO $$BEGIN
+  PERFORM set_config('rattle.member_left_stamp', 'on', true);
+  UPDATE public.store_members m SET left_at = (SELECT r.legacy_resigned_basis FROM private.retention_settings r WHERE r.singleton)
+  WHERE m.status = 'approved' AND m.left_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = m.store_id AND e.user_id = m.user_id)
+    AND EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.deleted_at IS NULL AND s.owner_id IS DISTINCT FROM m.user_id);
+  PERFORM set_config('rattle.member_left_stamp', 'off', true);
+END $$;
 
 -- 3) 토스 연결 전 가맹점 정보 ----------------------------------------------------------------------
 -- 연결(matched)·해제(ignored)되면 가맹점 식별번호만 남기고 비운다(삭제 스위치가 켜져 있을 때).
@@ -337,8 +358,8 @@ DECLARE
   today date := (clock_timestamp() AT TIME ZONE 'Asia/Seoul')::date;
   keep interval; cd date; ct timestamptz;
   live CONSTANT text := ' AND NOT EXISTS (SELECT 1 FROM public.stores ds WHERE ds.id = t.store_id AND ds.deleted_at IS NOT NULL)';
-  -- 명세는 대상 월 끝날 기준(그 달이 통째로 기준 날짜 전일 때만)
-  month_end CONSTANT text := '(to_date(%s || ''-01'', ''YYYY-MM-DD'') + interval ''1 month'')::date <= $2';
+  -- 명세는 대상 월 기준($2가 달 첫날이므로 그 달이 통째로 경계 전일 때만)
+  month_end CONSTANT text := 'to_date(%s || ''-01'', ''YYYY-MM-DD'') < $2';
   -- 정정 요청의 날짜 = 고치려는 줄의 근무일 → 요청한 시각의 날짜 → 요청을 만든 날짜
   req_date CONSTANT text := 'coalesce((SELECT p.work_date FROM public.attendance_punches p WHERE p.id = %1$s.target_punch_id),'
     || ' (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date, (%1$s.created_at AT TIME ZONE ''Asia/Seoul'')::date) < $2';
@@ -356,7 +377,8 @@ BEGIN
   -- ① 급여·근무·출퇴근(삭제). 참조하는 쪽을 먼저 지워 외래키 SET NULL(=다른 트리거를 깨우는 UPDATE)이 생기지 않게 한다.
   keep := private.retention_keep_for('work_records');
   IF keep IS NOT NULL THEN
-    cd := (today - keep)::date;
+    -- 달 경계: 날짜 X의 달이 끝난 날 기준 = X < (오늘-기간)이 든 달의 첫날. 모든 근무 기록이 같은 경계를 쓴다.
+    cd := date_trunc('month', today - keep)::date;
     ct := cd::timestamp AT TIME ZONE 'Asia/Seoul';
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_work_sync', 'private.attendance_work_sync',
       'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
@@ -371,22 +393,24 @@ BEGIN
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work', 'public.payroll_daily_work',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work t WHERE t.work_date < $2'
       || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id)'
-      -- 그 달 명세가 남아 있으면 함께 남긴다(명세 스냅샷 검사가 같은 직원·같은 달의 일별 근무를 다시 읽는다).
-      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.employee_id AND p.year_month = to_char(t.work_date, ''YYYY-MM''))'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work_history', 'public.payroll_daily_work_history',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work_history t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_correction_requests', 'public.attendance_correction_requests',
       'SELECT t.ctid AS row_ref FROM public.attendance_correction_requests t WHERE ' || format(req_date, 't') || live, NULL, v_dry, v_lim, ct, cd);
-    -- 출퇴근 원장: 원래 줄과 정정·무효 줄을 함께 지운다. 기간 안 줄이 가리키는 조상 줄과 남는 정정 요청이 가리키는 줄은 남긴다.
+    -- 출퇴근 원장: 원래 줄과 정정·무효 줄을 함께 지운다. 남는 줄은
+    --   기간 안 줄이 가리키는 조상 줄, 남는 정정 요청이 가리키는 줄, 처리 안 된 출퇴근 알림이 가리키는 줄(지우면 알림이 CASCADE로
+    --   같이 사라진다)과 그 줄들의 조상 줄이다(supersedes_id가 ON DELETE CASCADE라 조상을 지우면 남긴 줄도 지워진다).
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_punches', 'public.attendance_punches',
       'SELECT t.ctid AS row_ref FROM public.attendance_punches t WHERE t.work_date < $2'
-      || ' AND t.id NOT IN (WITH RECURSIVE up(id) AS ('
+      || ' AND t.id NOT IN (WITH RECURSIVE keep(id) AS ('
       ||   'SELECT c.supersedes_id FROM public.attendance_punches c WHERE c.supersedes_id IS NOT NULL AND c.work_date >= $2'
-      ||   ' UNION SELECT p.supersedes_id FROM public.attendance_punches p JOIN up ON p.id = up.id WHERE p.supersedes_id IS NOT NULL'
-      || ') SELECT id FROM up WHERE id IS NOT NULL)'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.attendance_correction_requests r WHERE t.id IN (r.target_punch_id, r.applied_punch_id, r.paired_applied_punch_id)'
-      ||   ' AND NOT ' || format(req_date, 'r') || ')'
+      ||   ' UNION SELECT v.x FROM public.attendance_correction_requests r'
+      ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id)) v(x)'
+      ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_date, 'r')
+      ||   ' UNION SELECT n.attendance_punch_id FROM public.notifications n WHERE n.attendance_punch_id IS NOT NULL AND n.resolved_at IS NULL'
+      ||   ' UNION SELECT p.supersedes_id FROM public.attendance_punches p JOIN keep ON p.id = keep.id WHERE p.supersedes_id IS NOT NULL'
+      || ') SELECT id FROM keep WHERE id IS NOT NULL)'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_legacy', 'public.attendance',
       'SELECT t.ctid AS row_ref FROM public.attendance t WHERE (t."timestamp" AT TIME ZONE ''Asia/Seoul'')::date < $2' || live, NULL, v_dry, v_lim, ct, cd);
@@ -395,12 +419,12 @@ BEGIN
     -- 근무표 변경 신청은 요일 묶음만 있고 대상 날짜가 없다. 신청·처리 중 늦은 시각을 기준으로 한다.
     PERFORM private.retention_apply(v_run, 'work_records', 'schedule_requests', 'public.schedule_requests',
       'SELECT t.ctid AS row_ref FROM public.schedule_requests t WHERE greatest(t.requested_at, t.reviewed_at) < $1' || live, NULL, v_dry, v_lim, ct, cd);
-    -- 급여 조건 이력: 기준 날짜가 든 달의 첫날 전에 다음 조건으로 바뀐(=남는 명세의 어떤 날에도 적용되지 않는) 줄만 지운다.
+    -- 급여 조건 이력: 달 경계 전에 다음 조건으로 바뀐(=남는 명세의 어떤 날에도 적용되지 않는) 줄만 지운다.
     --   재직 중인 직원의 가장 이른 조건('입사일부터 최초 조건' 계산의 근거)과 지금 적용 중인 조건은 남긴다.
     PERFORM private.retention_apply(v_run, 'work_records', 'employee_wage_history', 'public.employee_wage_history',
       'SELECT t.ctid AS row_ref FROM public.employee_wage_history t WHERE t.effective_date < $2'
       || ' AND EXISTS (SELECT 1 FROM public.employee_wage_history n WHERE n.employee_id = t.employee_id'
-      ||   ' AND n.effective_date > t.effective_date AND n.effective_date <= date_trunc(''month'', $2)::date)'
+      ||   ' AND n.effective_date > t.effective_date AND n.effective_date <= $2)'
       || ' AND NOT (EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.employee_id AND e.is_active)'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history o WHERE o.employee_id = t.employee_id AND o.effective_date < t.effective_date))'
       || live, NULL, v_dry, v_lim, ct, cd);
@@ -431,17 +455,20 @@ BEGIN
       || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone || ')'
       || ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || '))'
       || live, 'phone = NULL, user_email = NULL', v_dry, v_lim, ct, cd);
-    -- 직원 행이 지워져 매장 멤버로만 남은 사람: 매장에서 빠진 시각(left_at, 모르면 적용 시각)부터 3년.
+    -- 직원 행이 지워져 매장 멤버로만 남은 사람: 매장에서 빠진 시각(left_at)부터 3년. 빠진 시각이 적힌 행만, 소유자 본인은 제외.
     PERFORM private.retention_apply(v_run, 'staff_contacts', 'store_members_left', 'public.store_members',
       'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND (t.phone IS NOT NULL OR t.user_email IS NOT NULL)'
+      || ' AND t.left_at < $1'
       || ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)'
-      || format(' AND coalesce(t.left_at, %L::timestamptz) < $1', s.legacy_resigned_basis)
+      || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
       || live, 'phone = NULL, user_email = NULL', v_dry, v_lim, ct, cd);
-    -- 오래 처리 안 된 합류 대기 신청: 신청한 시각(requested_at, 모르면 적용 시각)부터 3년. 이름은 남긴다.
+    -- 오래 처리 안 된 합류 대기 신청: 신청·재신청 시각(requested_at, 모르면 적용 시각)과 신청서 수정 시각 중 늦은 것부터 3년 뒤
+    --   신청서 행 전체를 지운다. store_join_profiles(계좌 사본·급여 조건)는 외래키 CASCADE로 함께 지워진다.
     PERFORM private.retention_apply(v_run, 'staff_contacts', 'store_members_pending', 'public.store_members',
-      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''pending'' AND (t.phone IS NOT NULL OR t.user_email IS NOT NULL)'
-      || format(' AND coalesce(t.requested_at, %L::timestamptz) < $1', s.legacy_resigned_basis)
-      || live, 'phone = NULL, user_email = NULL', v_dry, v_lim, ct, cd);
+      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''pending'''
+      || format(' AND greatest(coalesce(t.requested_at, %L::timestamptz),', s.legacy_resigned_basis)
+      ||   ' (SELECT p.updated_at FROM public.store_join_profiles p WHERE p.member_id = t.id)) < $1'
+      || live, NULL, v_dry, v_lim, ct, cd);
     -- 승인된 합류 신청서에 남은 계좌 사본: 같은 매장·계정의 직원이 모두 퇴사 기한을 넘겼을 때만 지운다.
     PERFORM private.retention_apply(v_run, 'staff_contacts', 'store_join_profiles', 'public.store_join_profiles',
       'SELECT t.ctid AS row_ref FROM public.store_join_profiles t WHERE EXISTS (SELECT 1 FROM public.store_members m WHERE m.id = t.member_id AND m.status = ''approved'')'
@@ -454,6 +481,31 @@ BEGIN
       || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id AND e.work_date >= $2)'
       || ' AND (t.created_at < $1 OR EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id))'
       || live, 'phone = NULL, bank_name = NULL, account_number = NULL', v_dry, v_lim, ct, cd);
+  END IF;
+
+  -- ②-2 퇴사 5년: 이름 가림·급여 값 비움·남은 급여 조건 이력 삭제. 경계는 근무 기록과 같은 달 경계.
+  keep := private.retention_keep_for('resigned_staff');
+  IF keep IS NOT NULL THEN
+    cd := date_trunc('month', today - keep)::date;
+    ct := cd::timestamp AT TIME ZONE 'Asia/Seoul';
+    emp_gone := format('NOT %1$s.is_active AND coalesce(%1$s.resigned_at, %2$L::timestamptz) < $1', 'e', s.legacy_resigned_basis);
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'employee_wage_history_resigned', 'public.employee_wage_history',
+      'SELECT t.ctid AS row_ref FROM public.employee_wage_history t WHERE EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.employee_id AND '
+      || emp_gone || ')'
+      -- 남은 급여 명세·일별 근무가 있으면(퇴사 뒤 늦게 만든 명세 등) 그 기록이 지워질 때까지 조건 줄도 남긴다.
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.employee_id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.employee_id)'
+      || live, NULL, v_dry, v_lim, ct, cd);
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'employees_identity', 'public.employees',
+      'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.base_salary <> 0 OR t.non_taxable <> 0 OR t.hourly_wage IS NOT NULL)'
+      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')' || live,
+      'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL', v_dry, v_lim, ct, cd);
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
+      'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
+      || ' OR t.weekday_wage IS NOT NULL OR t.weekend_wage IS NOT NULL)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id AND e.work_date >= $2)'
+      || ' AND (t.created_at < $1 OR EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id))'
+      || live, 'name = ''(일용근로자)'', memo = NULL, weekday_wage = NULL, weekend_wage = NULL', v_dry, v_lim, ct, cd);
   END IF;
 
   -- ③ 앱 알림(삭제). 아직 처리 안 된 출퇴근 알림(할 일)은 남긴다.

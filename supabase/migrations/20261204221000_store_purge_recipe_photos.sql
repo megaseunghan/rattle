@@ -94,11 +94,22 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION private.confirm_reconciled_store_file_purge(text, text, text) FROM PUBLIC, anon, authenticated, service_role;
 
--- 24시간 넘게 확인 안 된 레시피 사진 삭제(그 매장 파기가 멈춰 있음). 운영 점검(supabase/operations/health.sql)에서 본다.
+-- 운영 점검(supabase/operations/health.sql)에서 본다.
+--   unknown·failed: 24시간 넘게 확인 안 된 레시피 사진 삭제(그 매장 파기가 멈춰 있음)
+--   orphan: 매장 행이 없는데 남은 레시피 사진(빈 매장 즉시 삭제 등으로 매장 파기 대기를 거치지 않은 경우 — 빌려 가는 대상에서 빠짐)
+--   confirmed_but_present: 삭제 확인으로 적혔는데 파일이 남아 있음
 CREATE OR REPLACE VIEW private.store_file_purge_alerts WITH (security_invoker = true) AS
   SELECT a.outcome AS issue, a.first_attempted_at AS since, a.store_id, a.bucket_id, a.path
   FROM private.store_file_purge_attempts a
-  WHERE a.outcome <> 'confirmed' AND a.first_attempted_at <= now() - interval '24 hours 15 minutes';
+  WHERE a.outcome <> 'confirmed' AND a.first_attempted_at <= now() - interval '24 hours 15 minutes'
+  UNION ALL
+  SELECT 'orphan', NULL::timestamptz, NULL::uuid, o.bucket_id, o.name
+  FROM storage.objects o
+  WHERE o.bucket_id = 'recipe-photos' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id::text = split_part(o.name, '/', 1))
+  UNION ALL
+  SELECT 'confirmed_but_present', a.attempted_at, a.store_id, a.bucket_id, a.path
+  FROM private.store_file_purge_attempts a
+  WHERE a.outcome = 'confirmed' AND EXISTS (SELECT 1 FROM storage.objects o WHERE o.bucket_id = a.bucket_id AND o.name = a.path);
 REVOKE ALL ON private.store_file_purge_alerts FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.purge_expired_deleted_stores()
