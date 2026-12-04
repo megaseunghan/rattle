@@ -5,6 +5,7 @@ import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '../supabase';
 import { completeAuthCallback } from './authCallback';
+import { signInWithKakaoNative } from './kakaoAuth';
 import { UserFacingError } from '../utils/error';
 
 export type SocialProvider = 'kakao' | 'google' | 'apple';
@@ -61,6 +62,8 @@ export async function signInWithSocialProvider(provider: SocialProvider): Promis
       throw error;
     }
   }
+  // 카카오는 iOS·Android에서 네이티브 SDK를 쓴다(동의 화면에 Supabase 주소가 보이지 않음). Google과 웹은 기존 웹 로그인 그대로.
+  if (provider === 'kakao' && Platform.OS !== 'web') return signInWithKakaoNative();
   const redirectUrl = Linking.createURL('/');
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider,

@@ -2,6 +2,7 @@ jest.mock('../../lib/services/attendanceCredentials', () => ({
   claimAttendanceDeviceCredentials: jest.fn().mockResolvedValue(true), releaseAttendanceDeviceCredentials: jest.fn().mockResolvedValue(true),
 }));
 jest.mock('../../lib/services/purchaseTempDrafts', () => ({ clearPurchaseTempDraftsForUser: jest.fn().mockResolvedValue(undefined) }));
+jest.mock('../../lib/services/kakaoAuth', () => ({ signOutKakaoSdk: jest.fn().mockResolvedValue(undefined) }));
 import { claimAttendanceDeviceCredentials, releaseAttendanceDeviceCredentials } from '../../lib/services/attendanceCredentials';
 import { clearPurchaseTempDraftsForUser } from '../../lib/services/purchaseTempDrafts';
 import { useQuery } from '@tanstack/react-query';
@@ -11,6 +12,7 @@ import { AppState } from 'react-native';
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AuthProvider, useAuth } from '../../lib/contexts/AuthContext';
+import { signOutKakaoSdk } from '../../lib/services/kakaoAuth';
 import { getMyStoreAccess, closedStoreAccess } from '../../lib/services/storeAccess';
 import { getMyStoreVisibility } from '../../lib/services/storeVisibility';
 import { invalidateStoreData } from '../../lib/query/client';
@@ -298,6 +300,19 @@ it('로그아웃은 출퇴근 휴대폰 등록을 남겨 두고(비밀값 없는
   expect(releaseAttendanceDeviceCredentials).toHaveBeenCalledWith('user');
   expect(supabase.auth.signOut).toHaveBeenCalled();
   expect(result.current.user).toBeNull();
+});
+it('카카오로 로그인한 계정은 로그아웃 때 기기의 카카오 SDK 토큰도 지운다', async () => {
+  const hook = renderHook(useAuth, { wrapper });
+  act(() => notify('INITIAL_SESSION', { user: { id: 'user', app_metadata: { provider: 'kakao', providers: ['kakao'] } } }));
+  await waitFor(() => expect(hook.result.current.loading).toBe(false));
+  await act(async () => { await hook.result.current.signOut(); });
+  expect(signOutKakaoSdk).toHaveBeenCalledTimes(1);
+  expect(supabase.auth.signOut).toHaveBeenCalled();
+});
+it('카카오를 쓰지 않은 계정은 카카오 SDK를 건드리지 않는다', async () => {
+  const { result } = await login();
+  await act(async () => { await result.current.signOut(); });
+  expect(signOutKakaoSdk).not.toHaveBeenCalled();
 });
 it('로그아웃은 그 사용자의 매입 임시 저장을 지우고, 지우기에 실패해도 진행한다', async () => {
   const { result } = await login();

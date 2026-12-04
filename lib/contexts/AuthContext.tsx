@@ -15,6 +15,7 @@ import { clearLegacyPosCache } from '../query/legacyPosCache';
 
 import { claimAttendanceDeviceCredentials, releaseAttendanceDeviceCredentials } from '../services/attendanceCredentials';
 import { clearPurchaseTempDraftsForUser } from '../services/purchaseTempDrafts';
+import { signOutKakaoSdk } from '../services/kakaoAuth';
 
 const LAST_STORE_ID_KEY = 'LAST_STORE_ID';
 const STORE_ACCESS_REFRESH_MS = 5 * 60_000;
@@ -193,6 +194,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signOut() {
     const previousUserId = authenticatedUserId.current ?? user?.id;
+    const providers = user?.app_metadata?.providers;
+    const usedKakao = user?.app_metadata?.provider === 'kakao' || (Array.isArray(providers) && providers.includes('kakao'));
     accessController.current?.abort();
     storeRequestId.current += 1;
     authRequestId.current += 1;
@@ -209,6 +212,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await clearLegacyPosCache().catch(() => {});
     await AsyncStorage.removeItem(LAST_STORE_ID_KEY);
     await supabase.auth.signOut();
+    // 카카오 네이티브 로그인이 기기에 남긴 SDK 토큰도 지운다. 기다리지 않고, 실패해도 로그아웃은 끝난 상태다.
+    if (usedKakao) void signOutKakaoSdk();
     setUser(null);
     setSession(null);
     setStore(null);

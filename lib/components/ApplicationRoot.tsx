@@ -56,7 +56,7 @@ function RootNavigator() {
       (currentRole !== 'admin' && (pathname.startsWith('/admin') || pathname.startsWith('/profit-loss') || pathname.startsWith('/settings/pos-sync') || pathname.startsWith('/payroll/daily-laborers') || pathname.startsWith('/payroll/settlement') || pathname.startsWith('/store-fill') || pathname.startsWith('/schedule-edit'))))) router.replace('/(tabs)');
   }, [loading, user?.id, store?.id, financialRouteBlocked, currentRole, pathname, permissionsPending]);
 
-  // 브라우저 OAuth 콜백 딥링크 처리 (카카오·Google)
+  // 브라우저 OAuth 콜백 딥링크 처리 (Google, 웹의 카카오. iOS·Android 카카오는 네이티브 SDK)
   useEffect(() => {
     let active = true;
     const handleUrl = async ({ url }: { url: string }) => {
