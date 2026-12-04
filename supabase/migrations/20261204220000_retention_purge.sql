@@ -7,21 +7,26 @@
 --      다시 맞춰 보는 검사(validate_daily_payroll_snapshot)가 깨지지 않는다(DAILY_WORK_REVIEW_REQUIRED).
 --      급여 조건 이력은 그 경계 전에 다음 조건으로 바뀐 줄만 지우고, 재직자의 최초 조건과 현재 조건은 남긴다.
 --      처리 안 된 출퇴근 알림이 가리키는 출퇴근 줄은 남긴다(알림이 외래키 CASCADE로 같이 지워지지 않게 — 처리될 때까지 보관).
+--      인건비 반영 실패 기록(attendance_work_sync state='failed')과 그날의 출퇴근 줄·일별 근무도 남긴다(관리자가 다시 반영할 수 있게).
+--      그 기록이 남은 직원은 ②-2 이름 가림도 기다린다. 오래된 실패 기록은 운영 점검(health.sql)에 드러난다.
 --   ② 퇴사 직원 연락처·계좌 3년 — 퇴사한 날(employees.resigned_at, 이 파일에서 추가)부터. 일용근로자는 마지막 근무일부터
 --      직원 행이 지워져 매장 멤버로만 남은 사람의 연락처는 매장에서 빠진 날(store_members.left_at, 이 파일에서 추가)부터 3년.
 --      처리 안 된 합류 대기 신청은 신청한(다시 낸) 날(store_members.requested_at, 이 파일에서 추가)부터 3년 뒤 신청서 행 전체를 지운다
 --      (이름·연락처·계좌 사본·급여 조건이 든 store_join_profiles도 외래키 CASCADE로 함께, 사용자 결정 12-04).
 --   ②-2 퇴사 5년 — 퇴사한 달(일용근로자는 마지막 근무일이 속한 달)이 끝난 날부터 5년 뒤 이름을 가리고 급여 값을 비운다(사용자 결정 12-04).
---      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 남은 급여 조건 이력 줄 삭제. 일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움.
---      급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다(그 무렵 명세는 ①로 이미 지워진다).
+--      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 남은 급여 조건 이력 줄 삭제, 매장 멤버 행의 신청 이름 비움.
+--      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
+--      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성.
+--      남은 급여 명세·일별 근무·일용 지급이 있으면 그 기록이 지워진 뒤에 가린다. 급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다.
+--      dry-run 개수는 최소값이다(같은 실행의 ①이 실제로 지우지 않아 명세가 남은 것으로 세기 때문).
 --      이 파일 전에 생긴 행은 그 시각을 모르므로 추정하지 않고 적용 시각(retention_settings.legacy_resigned_basis)을 기준으로 쓴다.
 --   ③ 앱 알림 1년 ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
 --   ⑥ 실제 삭제는 꺼진 상태(dry-run)로 들어간다. 켜는 것은 사용자 승인 뒤 운영자가 한 줄로 한다(아래 '켜고 끄기').
 -- 지우기와 비우기:
 --   삭제 — 급여·근무·출퇴근·일용 근무/지급 기록, 알림, 열람 기록, 연결 안 된 토스 대기 정보, 퇴사자의 승인된 합류 신청서(계좌 사본),
 --     오래 처리 안 된 합류 대기 신청(신청서 행 전체), 퇴사 5년 지난 직원의 남은 급여 조건 이력
---   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(이름·급여 기록 연결은 남김), 퇴사 직원·매장에서 빠진 멤버의
---     매장 멤버 행 휴대폰·이메일(이름은 남김), 퇴사 5년 지난 직원·일용근로자의 이름(가림)·급여 값·메모, 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
+--   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(3년, 이름은 남김), 퇴사 직원·매장에서 빠진 멤버의
+--     매장 멤버 행 휴대폰·이메일(3년), 퇴사 5년 지난 직원·일용근로자·멤버의 이름(가림)·급여 값·메모(일용은 비활성), 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
 --   원본 정정 규칙(source='correction'): 출퇴근 기록은 고치지 않고 정정·무효 줄과 원래 줄을 같은 묶음으로 함께 지운다.
 --     기간이 안 지난 줄이 가리키는 옛 줄(정정 사슬의 조상)과 남아 있는 정정 요청이 가리키는 줄은 지우지 않는다.
 --   급여 스냅샷(daily_work_snapshot·regular_wage_snapshot): 명세 행을 통째로 지울 뿐 현재값으로 다시 쓰지 않는다.
@@ -412,6 +417,9 @@ BEGIN
       ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id)) v(x)'
       ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_date, 'r')
       ||   ' UNION SELECT n.attendance_punch_id FROM public.notifications n WHERE n.attendance_punch_id IS NOT NULL AND n.resolved_at IS NULL'
+      -- 반영 실패한 날의 출퇴근 줄은 모두 남긴다(다시 반영할 때 출근·퇴근 짝이 필요하다).
+      ||   ' UNION SELECT q.id FROM public.attendance_punches q JOIN private.attendance_work_sync w'
+      ||     ' ON w.employee_id = q.employee_id AND w.work_date = q.work_date AND w.state = ''failed'''
       ||   ' UNION SELECT p.supersedes_id FROM public.attendance_punches p JOIN keep ON p.id = keep.id WHERE p.supersedes_id IS NOT NULL'
       || ') SELECT id FROM keep WHERE id IS NOT NULL)'
       || live, NULL, v_dry, v_lim, ct, cd);
@@ -517,10 +525,14 @@ BEGIN
     -- 매장 멤버 행의 신청 때 이름: 같은 매장·계정의 직원이 모두 퇴사 5년을 넘겼거나, 직원 행 없이 매장에서 빠진 지 5년이 지나면 비운다.
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_identity', 'public.store_members',
       'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.applicant_name IS NOT NULL'
-      || ' AND t.role IS DISTINCT FROM ''admin'' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
+      -- 퇴사 경로는 직원 행 이름 가림과 같은 조건(남은 명세·일별 근무가 없을 때). 빠진 멤버 경로는 관리자 행(이전 사장 등) 제외.
       || ' AND ((EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone || ')'
-      ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || ')))'
-      ||   ' OR (t.left_at < $1 AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)))'
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || '))'
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e JOIN public.payroll p ON p.employee_id = e.id WHERE e.store_id = t.store_id AND e.user_id = t.user_id)'
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e JOIN public.payroll_daily_work d ON d.employee_id = e.id WHERE e.store_id = t.store_id AND e.user_id = t.user_id))'
+      ||   ' OR (t.left_at < $1 AND t.role IS DISTINCT FROM ''admin'''
+      ||     ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)))'
       || live, 'applicant_name = NULL', v_dry, v_lim, ct, cd);
   END IF;
 

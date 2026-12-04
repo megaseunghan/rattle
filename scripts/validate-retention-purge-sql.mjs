@@ -27,7 +27,7 @@ const count = async (table, where = 'true', params = []) => (await one(`SELECT c
 const exists = async (table, rowId) => (await count(table, 'id = $1', [rowId])) === 1;
 
 const store = id(1), deletedStore = id(2), purgeStore = id(3);
-const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15), left: id(16), stale: id(17), fresh: id(18), stale2: id(19), resignedDel: id(20), noEmp: id(35), resigned6y: id(36), exOwner: id(37) };
+const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15), left: id(16), stale: id(17), fresh: id(18), stale2: id(19), resignedDel: id(20), noEmp: id(35), resigned6y: id(36), exOwner: id(37), left6y: id(38) };
 const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id(24), deletedStoreEmp: id(25), reapply4y: id(26), leftEmp: id(27), resigned6y: id(31), resigned6yPay: id(32) };
 
 // 날짜는 실행 시점 기준. y(n) = n년 전(서울 날짜), m(n) = n년 전 달의 'YYYY-MM'.
@@ -168,7 +168,8 @@ await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, 
   ('${id(206)}', '${store}', '${emp.active}', ${y(6)}, 'scan', NULL),
   ('${id(207)}', '${store}', '${emp.active}', ${y(1)}, 'scan', NULL),
   ('${id(208)}', '${store}', '${emp.active}', ${y(6)}, 'scan', NULL),
-  ('${id(209)}', '${store}', '${emp.active}', ${y(6)}, 'correction', '${id(208)}');
+  ('${id(209)}', '${store}', '${emp.active}', ${y(6)}, 'correction', '${id(208)}'),
+  ('${id(291)}', '${store}', '${emp.active}', ${y(6)} + 2, 'scan', NULL), ('${id(292)}', '${store}', '${emp.active}', ${y(6)} + 2, 'scan', NULL);
   INSERT INTO public.attendance_correction_requests(id, store_id, employee_id, target_punch_id, requested_time, created_at) VALUES
   ('${id(211)}', '${store}', '${emp.active}', '${id(201)}', ${ts(6)}, ${ts(6)}),
   ('${id(212)}', '${store}', '${emp.active}', NULL, ${ts(1)}, ${ts(1)});
@@ -218,6 +219,8 @@ await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, 
 // 소유권을 넘긴 이전 사장(관리자 멤버 행, 직원 행 없음)
 await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, role, applicant_name, phone) VALUES ($1, $2, $3, 'approved', 'admin', '가상이전사장', '01000000037')`,
   [id(413), store, user.exOwner]);
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name, phone) VALUES ($1, $2, $3, 'approved', '가상빠짐6년', '01000000038')`,
+  [id(414), store, user.left6y]);
 await db.query(`INSERT INTO public.store_join_profiles(member_id, store_id, applicant_user_id, bank_name, account_number) VALUES
   ($1, $3, $4, '가상은행', 'enc:v1:2222:b'), ($2, $3, $5, '가상은행', 'enc:v1:3333:c')`, [id(401), id(402), store, user.e2, user.e3]);
 // 대기 신청서: 4년 전 신청·수정 없음(행 전체 삭제) / 4년 전 신청·최근 신청서 수정(남음)
@@ -303,6 +306,7 @@ check((await one("SELECT abs(extract(epoch FROM left_at - (now() - interval '4 y
 await db.exec(`ALTER TABLE public.store_members DISABLE TRIGGER store_members_retention_stamp;
   UPDATE public.store_members SET left_at = now() - interval '4 years' WHERE id = '${id(406)}';
   UPDATE public.store_members SET requested_at = now() - interval '4 years' WHERE id IN ('${id(407)}', '${id(409)}');
+  UPDATE public.store_members SET left_at = now() - interval '6 years' WHERE id IN ('${id(413)}', '${id(414)}');
   ALTER TABLE public.store_members ENABLE TRIGGER store_members_retention_stamp;`);
 
 // 열람 기록 기한: 기존 행은 열람일 + 2년으로 채우고, 새 행도 넣을 때 채운다.
@@ -359,8 +363,8 @@ check(matched, {
   attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 0, payroll_daily_work: 0, payroll_daily_work_history: 1,
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
-  employees: 3, store_members: 2, store_members_left: 2, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
-  employee_wage_history_resigned: 2, employees_identity: 1, daily_laborers_identity: 1, store_members_identity: 1,
+  employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
+  employee_wage_history_resigned: 2, employees_identity: 1, daily_laborers_identity: 1, store_members_identity: 2,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -389,7 +393,8 @@ check(await exists('public.payroll_daily_work', id(124)), true, 'daily work behi
 check(await count('public.payroll_daily_work_history'), 1, 'old daily work history deleted');
 // 출퇴근: 같은 날 정정 묶음은 함께 지우고, 기간 안 정정 줄의 조상과 남는 정정 요청이 가리키는 줄은 남긴다.
 const punches = (await db.query('SELECT id FROM public.attendance_punches ORDER BY id')).rows.map(r => r.id);
-check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209)], 'punch chains kept whole; old correction group deleted');
+check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209), id(291), id(292)], 'punch chains kept whole; old correction group deleted');
+// 반영 실패한 날(291·292)의 출퇴근 줄은 다시 반영할 수 있게 모두 남는다.
 // 처리 안 된 출퇴근 알림이 가리키는 정정 줄(209)과 그 조상 줄(208)은 남고, 알림도 남는다.
 check(await exists('public.notifications', id(506)), true, 'open attendance notification not cascaded away');
 check([await exists('public.attendance_correction_requests', id(211)), await exists('public.attendance_correction_requests', id(212))], [false, true], 'correction request by original date');
@@ -418,7 +423,7 @@ const members = (await db.query('SELECT id, applicant_name, phone, user_email FR
 check(members.map(r => [r.id, r.applicant_name, r.phone === null, r.user_email === null]), [
   [id(401), '가상퇴사4년', true, true], [id(402), '가상퇴사1년', false, false], [id(403), '가상재직', false, false],
   [id(404), null, true, false], [id(405), '가상재신청', false, false], [id(406), '가상빠짐', true, true], [id(409), '가상대기수정', false, false],
-  [id(410), '가상퇴사뒤삭제', true, true], [id(411), '가상직원없는멤버', false, true], [id(412), null, true, true], [id(413), '가상이전사장', false, true]],
+  [id(410), '가상퇴사뒤삭제', true, true], [id(411), '가상직원없는멤버', false, true], [id(412), null, true, true], [id(413), '가상이전사장', false, true], [id(414), null, true, true]],
   'store member contacts of resigned staff and left members; stale pending request deleted, recently edited one kept');
 check([await count('public.store_join_profiles', 'member_id = $1', [id(407)]), await count('public.store_join_profiles', 'member_id = $1', [id(409)])], [0, 1],
   'stale pending join profile deleted with its request');
@@ -537,5 +542,6 @@ check((await db.query('SELECT issue FROM private.store_file_purge_alerts')).rows
 check((await one('SELECT public.purge_expired_deleted_stores() AS n')).n, 0, 'store purge waits while confirmed photo still exists');
 check((await db.query('SELECT path FROM public.claim_expired_store_file_paths()')).rows, [{ path: photoD }], 'confirmed-but-present photo re-claimed');
 check((await one('SELECT outcome FROM private.store_file_purge_attempts WHERE path = $1', [photoD])).outcome, 'unknown', 're-claim resets confirmation');
+check(await count('private.store_file_purge_alerts'), 0, 're-claimed photo starts a fresh alert clock');
 
 console.log(`retention purge SQL checks passed (${checks})`);

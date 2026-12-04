@@ -63,7 +63,12 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
  INSERT INTO private.store_file_purge_attempts(bucket_id, path, store_id, object_id, attempted_at)
  SELECT bucket_id, path, store_id, object_id, clock_timestamp() FROM batch
  ON CONFLICT (bucket_id, path) DO UPDATE SET attempted_at = excluded.attempted_at,
-   outcome = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN 'unknown' ELSE store_file_purge_attempts.outcome END
+   outcome = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN 'unknown' ELSE store_file_purge_attempts.outcome END,
+   -- 확인을 되돌리면 운영자 확정 흔적을 비우고 미해결 경보 시계를 새로 센다.
+   first_attempted_at = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN excluded.attempted_at ELSE store_file_purge_attempts.first_attempted_at END,
+   reconciled_at = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN NULL ELSE store_file_purge_attempts.reconciled_at END,
+   reconciled_by = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN NULL ELSE store_file_purge_attempts.reconciled_by END,
+   provider_reference = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN NULL ELSE store_file_purge_attempts.provider_reference END
  RETURNING store_file_purge_attempts.bucket_id, store_file_purge_attempts.path;
 $$;
 
