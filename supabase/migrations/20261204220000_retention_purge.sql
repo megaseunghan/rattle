@@ -1,7 +1,9 @@
 -- 목적: 보유 기간이 지난 개인정보를 지우거나(삭제) 비우는(익명화) 서버 장치(2026-12-04, 사용자 결정 '공개 전에 삭제 장치를 만든다').
 --   기간 숫자는 출시 전 전문가 확인 뒤 확정한다. 지금 값은 임시이며 private.retention_policies 한 곳에서만 바꾼다.
 -- 정책 문서: 개인정보처리방침 초안(PR #207, docs/privacy-policy.html 4절), 메인 세션 보유 기간 결정(12-04):
---   ① 급여·근무·출퇴근 5년 — 그 기록의 날짜 기준(급여=대상 월, 근무·출퇴근=근무일, 정정 행도 원래 날짜를 따름, 일용 지급=지급일)
+--   ① 급여·근무·출퇴근 5년 — 그 기록의 날짜 기준(급여=대상 월의 첫날, 근무·출퇴근=근무일, 정정 행도 원래 날짜를 따름, 일용 지급=지급일)
+--      급여 명세는 그 달의 첫날이 기준 날짜 전이면 지운다. 남는 명세의 모든 날짜가 기준 날짜 이후라야
+--      명세 수정 때 서버가 남은 일별 근무·급여 조건으로 스냅샷을 다시 맞춰 보는 검사가 깨지지 않는다('최대 5년' 안에서 조금 일찍 지움).
 --      급여 조건 이력은 기준 날짜 전에 다음 조건으로 바뀐 줄만 지우고, 재직자의 최초 조건과 현재 조건은 남긴다.
 --   ② 퇴사 직원 연락처·계좌 3년 — 퇴사한 날(employees.resigned_at, 이 파일에서 추가)부터. 일용근로자는 마지막 근무일부터
 --   ③ 앱 알림 1년 ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
@@ -51,7 +53,7 @@ CREATE TABLE IF NOT EXISTS private.retention_policies (
   note text
 );
 INSERT INTO private.retention_policies(item, keep_for, basis, note) VALUES
-  ('work_records', interval '5 years', '기록의 날짜(급여=대상 월 말일, 근무·출퇴근=근무일, 정정=원래 근무일, 근무표 변경 신청=신청·처리일, 일용 지급=지급일, 급여 조건=다음 조건 시작일)', '임시 — 노무·세무 전문가 확인 필요'),
+  ('work_records', interval '5 years', '기록의 날짜(급여=대상 월 첫날, 근무·출퇴근=근무일, 정정=원래 근무일, 근무표 변경 신청=신청·처리일, 일용 지급=지급일, 급여 조건=다음 조건 시작일)', '임시 — 노무·세무 전문가 확인 필요'),
   ('staff_contacts', interval '3 years', '직원=퇴사 시각(resigned_at, 없으면 적용 시각), 일용근로자=마지막 근무일', '임시 — 전문가 확인 필요'),
   ('notifications', interval '1 year', '알림을 만든 시각', '임시'),
   ('access_logs', interval '2 years', '열람 시각(retain_until에 미리 적음)', '검토 의견 2년 — 전문가 확인 필요'),
@@ -269,7 +271,8 @@ DECLARE
   today date := (clock_timestamp() AT TIME ZONE 'Asia/Seoul')::date;
   keep interval; cd date; ct timestamptz;
   live CONSTANT text := ' AND NOT EXISTS (SELECT 1 FROM public.stores ds WHERE ds.id = t.store_id AND ds.deleted_at IS NOT NULL)';
-  month_end CONSTANT text := '(to_date(%s || ''-01'', ''YYYY-MM-DD'') + interval ''1 month'')::date <= $2';
+  -- 명세는 대상 월 첫날 기준(남는 명세의 날짜가 모두 기준 날짜 이후가 되게)
+  month_start CONSTANT text := 'to_date(%s || ''-01'', ''YYYY-MM-DD'') < $2';
   -- 정정 요청의 날짜 = 고치려는 줄의 근무일 → 요청한 시각의 날짜 → 요청을 만든 날짜
   req_date CONSTANT text := 'coalesce((SELECT p.work_date FROM public.attendance_punches p WHERE p.id = %1$s.target_punch_id),'
     || ' (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date, (%1$s.created_at AT TIME ZONE ''Asia/Seoul'')::date) < $2';
@@ -292,11 +295,11 @@ BEGIN
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_work_sync', 'private.attendance_work_sync',
       'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll', 'public.payroll',
-      'SELECT t.ctid AS row_ref FROM public.payroll t WHERE ' || format(month_end, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
+      'SELECT t.ctid AS row_ref FROM public.payroll t WHERE ' || format(month_start, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_work_history', 'public.payroll_work_history',
-      'SELECT t.ctid AS row_ref FROM public.payroll_work_history t WHERE ' || format(month_end, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
+      'SELECT t.ctid AS row_ref FROM public.payroll_work_history t WHERE ' || format(month_start, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_work_submissions', 'public.payroll_work_submissions',
-      'SELECT t.ctid AS row_ref FROM public.payroll_work_submissions t WHERE ' || format(month_end, 't.year_month')
+      'SELECT t.ctid AS row_ref FROM public.payroll_work_submissions t WHERE ' || format(month_start, 't.year_month')
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.work_submission_id = t.id)'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work', 'public.payroll_daily_work',
@@ -419,5 +422,18 @@ BEGIN
   RETURN result;
 END $$;
 REVOKE ALL ON FUNCTION private.run_retention_purge(boolean) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 8) 경보: 실패한 대상, 실제 삭제인데 다 못 지운 대상(batch_limit에 걸려 남음), 이틀 넘게 실행 기록이 없음.
+--   처리방침에 '삭제합니다'라고 적은 것이 실제로 안 지워지는 상태를 운영 점검(supabase/operations/health.sql)에서 드러낸다.
+CREATE OR REPLACE VIEW private.retention_purge_alerts WITH (security_invoker = true) AS
+  SELECT CASE WHEN r.error_code IS NOT NULL THEN 'failed' ELSE 'backlog' END AS issue,
+         u.started_at AS since, r.item, r.target, r.error_code, r.matched, r.affected
+  FROM private.retention_purge_results r JOIN private.retention_purge_runs u ON u.id = r.run_id
+  WHERE u.started_at >= now() - interval '7 days'
+    AND (r.error_code IS NOT NULL OR (NOT u.dry_run AND r.matched > r.affected))
+  UNION ALL
+  SELECT 'no_recent_run', (SELECT max(started_at) FROM private.retention_purge_runs), NULL, NULL, NULL, NULL, NULL
+  WHERE NOT EXISTS (SELECT 1 FROM private.retention_purge_runs WHERE started_at >= now() - interval '48 hours');
+REVOKE ALL ON private.retention_purge_alerts FROM PUBLIC, anon, authenticated, service_role;
 
 COMMIT;

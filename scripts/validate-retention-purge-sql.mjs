@@ -250,11 +250,11 @@ check((await one("SELECT pending_since < now() - interval '39 days' AS old FROM 
 // ---- 권한 ----
 for (const role of ['anon', 'authenticated', 'service_role']) {
   for (const fn of ['private.run_retention_purge(boolean)', 'private.retention_apply(bigint,text,text,text,text,text,boolean,integer,timestamptz,date)',
-    'private.retention_keep_for(text)', 'private.retention_delete_enabled()']) {
+    'private.retention_keep_for(text)', 'private.retention_delete_enabled()', 'private.confirm_reconciled_store_file_purge(text,text,text)']) {
     check((await one('SELECT has_function_privilege($1, $2, \'EXECUTE\') AS ok', [role, fn])).ok, false, `${role} cannot execute ${fn}`);
   }
   for (const table of ['private.retention_settings', 'private.retention_policies', 'private.retention_purge_runs', 'private.retention_purge_results',
-    'private.store_file_purge_attempts']) {
+    'private.store_file_purge_attempts', 'private.retention_purge_alerts', 'private.store_file_purge_alerts']) {
     check((await one(`SELECT has_table_privilege($1, $2, 'SELECT') OR has_table_privilege($1, $2, 'UPDATE') OR has_table_privilege($1, $2, 'DELETE') AS ok`, [role, table])).ok,
       false, `${role} has no access to ${table}`);
   }
@@ -367,19 +367,55 @@ const byTarget = Object.fromEntries(partial.r.results.map(r => [r.target, r]));
 check([byTarget.attendance_legacy.error, byTarget.notifications.matched, byTarget.notifications.affected], ['P0001', 2, 1], 'failure isolated, batch limit respected');
 check(await exists('public.attendance', id(223)), true, 'failed target rolled back');
 check(await count('public.notifications', 'id IN ($1, $2)', [id(511), id(512)]), 1, 'one of two old notifications deleted');
+// 경보: 실패한 대상과 다 못 지운 대상이 드러난다. 최근 실행이 있으니 '실행 없음'은 없다.
+const alerts = (await db.query("SELECT issue, target FROM private.retention_purge_alerts WHERE since >= now() - interval '1 minute' ORDER BY issue, target")).rows;
+check(alerts.some(a => a.issue === 'failed' && a.target === 'attendance_legacy') && alerts.some(a => a.issue === 'backlog' && a.target === 'notifications')
+  && !alerts.some(a => a.issue === 'no_recent_run'), true, 'purge alerts show failure and backlog');
+
+// 로그인한 요청은 rattle.retention_purge를 켜도 파기 예외를 쓸 수 없다(지급 잠금·명세 삭제 이력 그대로).
+await rejects(db.transaction(async tx => {
+  await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true), set_config('rattle.retention_purge', 'on', true)", [user.owner]);
+  await tx.query('DELETE FROM public.daily_labor_entries WHERE id = $1', [id(322)]);
+}), /DAILY_LABOR_PAID_LOCKED/, 'logged-in session cannot use purge exception (paid lock)');
+await rejects(db.transaction(async tx => {
+  await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true), set_config('rattle.retention_purge', 'on', true)", [user.owner]);
+  await tx.query('DELETE FROM public.payroll WHERE id = $1', [id(112)]);
+  const audited = (await tx.query("SELECT count(*)::int AS c FROM public.payroll_work_history WHERE operation = 'DELETE'")).rows[0].c;
+  throw new Error(`QA_ROLLBACK audited=${audited}`);
+}), /QA_ROLLBACK audited=1/, 'logged-in session cannot skip payroll delete audit');
+
+// 경계: 급여 명세는 대상 월 첫날이 기준 날짜(서울 오늘 - 5년) 전이면 지운다. 기준 날짜가 그 달 1일이면 그 달은 남는다.
+await db.exec(`DROP TRIGGER qa_block_delete ON public.attendance; UPDATE private.retention_settings SET batch_limit = 5000;
+  INSERT INTO public.payroll(id, store_id, employee_id, year_month) VALUES
+  ('${id(114)}', '${store}', '${emp.active}', to_char(((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years')::date, 'YYYY-MM')),
+  ('${id(115)}', '${store}', '${emp.active}', to_char(((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years' + interval '1 month')::date, 'YYYY-MM'));`);
+const cutoffIsFirst = (await one(`SELECT extract(day FROM ((now() AT TIME ZONE 'Asia/Seoul')::date - interval '5 years')::date) = 1 AS f`)).f;
+await one('SELECT private.run_retention_purge()');
+check([await exists('public.payroll', id(114)), await exists('public.payroll', id(115))], [cutoffIsFirst, true],
+  'payroll of the cutoff month deleted (kept only when cutoff is the 1st); next month kept');
 
 // ---- 매장 파기: 레시피 사진 ----
-await db.query("INSERT INTO storage.objects(bucket_id, name) VALUES ('recipe-photos', $1), ('recipe-photos', $2)",
-  [`${purgeStore}/${id(601)}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`, `${store}/${id(602)}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg`]);
+const photoA = `${purgeStore}/${id(601)}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`, photoC = `${purgeStore}/${id(601)}/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg`;
+await db.query("INSERT INTO storage.objects(bucket_id, name) VALUES ('recipe-photos', $1), ('recipe-photos', $2), ('recipe-photos', $3)",
+  [photoA, `${store}/${id(602)}/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.jpg`, photoC]);
 check((await one('SELECT public.purge_expired_deleted_stores() AS n')).n, 0, 'store purge waits for recipe photos');
 const claimed = (await db.query('SELECT bucket_id, path FROM public.claim_expired_store_file_paths()')).rows;
-check(claimed, [{ bucket_id: 'recipe-photos', path: `${purgeStore}/${id(601)}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg` }], 'only due store photos claimed');
+check(claimed, [{ bucket_id: 'recipe-photos', path: photoA }, { bucket_id: 'recipe-photos', path: photoC }], 'only due store photos claimed');
 check((await db.query('SELECT * FROM public.claim_expired_store_file_paths()')).rows, [], '5-minute lease: no double claim');
-await db.query("DELETE FROM storage.objects WHERE bucket_id = 'recipe-photos' AND name = $1", [claimed[0].path]); // Storage API 삭제를 흉내
+// 확인 안 됨에 멈춘 경로(C): 24시간이 지나면 경보에 드러나고, 파일이 남아 있는 동안은 운영자가 확정할 수 없다.
+await db.query("UPDATE private.store_file_purge_attempts SET first_attempted_at = now() - interval '25 hours' WHERE path = $1", [photoC]);
+check((await db.query('SELECT path FROM private.store_file_purge_alerts')).rows, [{ path: photoC }], 'stuck photo shows in alerts');
+await rejects(db.query("SELECT private.confirm_reconciled_store_file_purge('recipe-photos', $1, 'QA-ref')", [photoC]), /STORE_FILE_STORAGE_OBJECT_PRESENT/, 'cannot reconcile while file exists');
+await db.query("DELETE FROM storage.objects WHERE bucket_id = 'recipe-photos' AND name IN ($1, $2)", [photoA, photoC]); // Storage API 삭제를 흉내
 check((await one('SELECT public.purge_expired_deleted_stores() AS n')).n, 0, 'unconfirmed attempt still blocks');
-await db.query("SELECT public.record_store_file_purge_result('recipe-photos', $1, 'confirmed')", [claimed[0].path]);
-await db.query("SELECT public.record_store_file_purge_result('recipe-photos', $1, 'failed')", [claimed[0].path]);
-check((await one('SELECT outcome FROM private.store_file_purge_attempts')).outcome, 'confirmed', 'late failure cannot overwrite confirmation');
+await rejects(db.query("SELECT private.confirm_reconciled_store_file_purge('recipe-photos', $1, ' ')", [photoC]), /STORE_FILE_PROVIDER_REFERENCE_REQUIRED/, 'reconcile needs a reference');
+await rejects(db.query("SELECT private.confirm_reconciled_store_file_purge('recipe-photos', $1, 'QA-ref')", [`${store}/x.jpg`]), /STORE_FILE_UNRESOLVED_NOT_FOUND/, 'reconcile only unresolved paths');
+await db.query("SELECT private.confirm_reconciled_store_file_purge('recipe-photos', $1, 'QA-ref')", [photoC]);
+check(await one('SELECT outcome, reconciled_by IS NOT NULL AS by FROM private.store_file_purge_attempts WHERE path = $1', [photoC]), { outcome: 'confirmed', by: true }, 'operator reconciled stuck photo');
+check(await count('private.store_file_purge_alerts'), 0, 'alert cleared after reconcile');
+await db.query("SELECT public.record_store_file_purge_result('recipe-photos', $1, 'confirmed')", [photoA]);
+await db.query("SELECT public.record_store_file_purge_result('recipe-photos', $1, 'failed')", [photoA]);
+check((await one('SELECT outcome FROM private.store_file_purge_attempts WHERE path = $1', [photoA])).outcome, 'confirmed', 'late failure cannot overwrite confirmation');
 await rejects(db.query("SELECT public.record_store_file_purge_result('recipe-photos', 'x', 'bogus')"), /STORE_FILE_PURGE_OUTCOME_INVALID/, 'outcome validated');
 check((await one('SELECT public.purge_expired_deleted_stores() AS n')).n, 1, 'store purged after confirmed photo deletion');
 check([await count('public.stores', 'id = $1', [purgeStore]), await count('storage.objects', "bucket_id = 'recipe-photos'")], [0, 1], 'other store photo untouched');

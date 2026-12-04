@@ -4,6 +4,9 @@
 --   1) public.claim_expired_store_file_paths(): 파기 기한이 지난 매장의 레시피 사진 경로를 한 번에 최대 100개 빌려준다(5분 임대).
 --   2) public.record_store_file_purge_result(): 경로별 삭제 확인을 적는다. 확인된 삭제는 늦게 온 실패로 덮어쓰지 않는다.
 --   3) public.purge_expired_deleted_stores(): 레시피 사진 파일이 남아 있거나 확인 안 된 시도가 있으면 그 매장 파기를 다음 날로 미룬다.
+--   4) 확인 안 됨(unknown·failed)에 멈춘 경로: private.store_file_purge_alerts(24시간 넘게 미해결)로 드러나고,
+--      운영자가 Storage에서 파일이 없음을 확인한 뒤 private.confirm_reconciled_store_file_purge(버킷, 경로, 확인 근거)로 확정한다
+--      (증빙의 confirm_reconciled_evidence_purge·evidence_purge_alerts와 같은 방식).
 -- 정책 문서: docs/privacy-policy.html 4절 '매장 삭제'(PR #207). 이 파기는 이미 동작 중인 매장 파기의 일부라
 --   보유 기간 스위치(private.retention_settings.delete_enabled)와 묶지 않는다(삭제 신청 + 7일 복구 기간이 지난 매장만 대상).
 -- 선행 파일: 20261119141000_evidence_cleanup_purchase_rpc.sql(purge_expired_deleted_stores 직전 정의 — 본문을 그대로 옮기고 두 줄의 대기 조건만 더했다),
@@ -11,7 +14,7 @@
 -- 적용·배포 순서: 이 SQL을 먼저 적용하고, 그다음 supabase/functions/evidence-purge를 다시 배포한다.
 --   사이 기간에는 레시피 사진이 있는 매장만 파기가 미뤄진다(자료가 더 오래 남는 쪽으로 안전). 증빙 삭제는 그대로 돈다.
 -- 잠금: 새 표·함수만 만들고 파기 함수 정의를 바꾼다.
--- 재실행: 표 IF NOT EXISTS, 함수 CREATE OR REPLACE.
+-- 재실행: 표 IF NOT EXISTS, 함수·뷰 CREATE OR REPLACE.
 -- 되돌리기: 20261119141000의 purge_expired_deleted_stores 본문을 다시 적용하면 대기 조건이 빠진다(이미 지운 파일은 되돌릴 수 없음).
 BEGIN;
 
@@ -23,6 +26,9 @@ CREATE TABLE IF NOT EXISTS private.store_file_purge_attempts (
   first_attempted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   attempted_at timestamptz NOT NULL,
   outcome text NOT NULL DEFAULT 'unknown' CHECK (outcome IN ('unknown', 'failed', 'confirmed')),
+  reconciled_at timestamptz,
+  reconciled_by text,
+  provider_reference text,
   PRIMARY KEY (bucket_id, path)
 );
 CREATE INDEX IF NOT EXISTS store_file_purge_unresolved ON private.store_file_purge_attempts(store_id, attempted_at)
@@ -65,6 +71,35 @@ REVOKE ALL ON FUNCTION public.claim_expired_store_file_paths(), public.record_st
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_expired_store_file_paths(), public.record_store_file_purge_result(text, text, text)
   TO service_role;
+
+-- 운영자 확정: 매장 파기 기한이 지났고 Storage에 그 파일이 없을 때만, 미해결 시도를 확정으로 바꾼다.
+CREATE OR REPLACE FUNCTION private.confirm_reconciled_store_file_purge(p_bucket text, p_path text, p_provider_reference text)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE v_store uuid; target public.stores;
+BEGIN
+  IF nullif(btrim(p_provider_reference), '') IS NULL THEN RAISE EXCEPTION 'STORE_FILE_PROVIDER_REFERENCE_REQUIRED'; END IF;
+  SELECT a.store_id INTO v_store FROM private.store_file_purge_attempts a
+  WHERE a.bucket_id = p_bucket AND a.path = p_path AND a.outcome IN ('unknown', 'failed');
+  IF v_store IS NULL THEN RAISE EXCEPTION 'STORE_FILE_UNRESOLVED_NOT_FOUND'; END IF;
+  SELECT * INTO target FROM public.stores WHERE id = v_store FOR UPDATE;
+  IF NOT FOUND OR target.deleted_at IS NULL OR target.purge_after > clock_timestamp() THEN
+    RAISE EXCEPTION 'STORE_FILE_STORE_NOT_EXPIRED';
+  END IF;
+  IF EXISTS (SELECT 1 FROM storage.objects o WHERE o.bucket_id = p_bucket AND o.name = p_path) THEN
+    RAISE EXCEPTION 'STORE_FILE_STORAGE_OBJECT_PRESENT';
+  END IF;
+  UPDATE private.store_file_purge_attempts
+  SET outcome = 'confirmed', reconciled_at = clock_timestamp(), reconciled_by = current_user, provider_reference = btrim(p_provider_reference)
+  WHERE bucket_id = p_bucket AND path = p_path AND outcome IN ('unknown', 'failed');
+END $$;
+REVOKE ALL ON FUNCTION private.confirm_reconciled_store_file_purge(text, text, text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 24시간 넘게 확인 안 된 레시피 사진 삭제(그 매장 파기가 멈춰 있음). 운영 점검(supabase/operations/health.sql)에서 본다.
+CREATE OR REPLACE VIEW private.store_file_purge_alerts WITH (security_invoker = true) AS
+  SELECT a.outcome AS issue, a.first_attempted_at AS since, a.store_id, a.bucket_id, a.path
+  FROM private.store_file_purge_attempts a
+  WHERE a.outcome <> 'confirmed' AND a.first_attempted_at <= now() - interval '24 hours 15 minutes';
+REVOKE ALL ON private.store_file_purge_alerts FROM PUBLIC, anon, authenticated, service_role;
 
 CREATE OR REPLACE FUNCTION public.purge_expired_deleted_stores()
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$

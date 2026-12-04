@@ -7,3 +7,6 @@ FROM public.account_unlink_jobs;
 SELECT count(*) AS unmatched_pos_installations FROM public.toss_pending_installations WHERE status='pending';
 SELECT max(processed_at) AS last_completed_webhook FROM public.toss_webhook_events;
 -- 이벤트가 없다는 사실만으로 장애로 판정하지 않는다. 설치/해제 이벤트는 매출 수집과 별개다.
+-- 보유 기간 파기(20261204220000): 실패·남은 대상·실행 없음. 레시피 사진 삭제 미확인(20261204221000)은 그 매장 파기를 멈춘다.
+SELECT issue, count(*) AS targets, min(since) AS since FROM private.retention_purge_alerts GROUP BY issue;
+SELECT count(*) AS store_file_purge_unresolved, min(since) AS oldest_unresolved FROM private.store_file_purge_alerts;
