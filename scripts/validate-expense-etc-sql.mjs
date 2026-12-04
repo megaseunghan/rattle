@@ -131,6 +131,10 @@ console.log(`expense etc SQL checks passed (${checks})`);
   await assert.rejects(old.exec(sql), /EXPENSE_CATEGORY_ETC_BASE_CHANGED/, '앞선 판 저장 검사 함수면 멈춤'); checks++;
   await old.exec('ROLLBACK').catch(() => {});
   check((await old.query(`SELECT count(*)::int v FROM pg_constraint WHERE conrelid = 'public.expenses'::regclass AND pg_get_constraintdef(oid) LIKE '%기타%'`)).rows[0].v,
-    0, '멈춘 뒤 분류 제약은 그대로');
+    0, '멈춘 뒤 기타 제약 없음');
+  check((await old.query(`SELECT count(*)::int v FROM pg_constraint WHERE conrelid = 'public.expenses'::regclass AND contype = 'c' AND convalidated
+    AND pg_get_constraintdef(oid) LIKE '%마케팅%'`)).rows[0].v, 1, '멈춘 뒤 옛 분류 제약 그대로');
+  check((await old.query(`SELECT position('기타' IN pg_get_functiondef('public.validate_expense_occurrence()'::regprocedure)) v`)).rows[0].v,
+    0, '멈춘 뒤 저장 검사 함수 그대로');
   console.log(`expense etc SQL guard checks passed (${checks})`);
 }
