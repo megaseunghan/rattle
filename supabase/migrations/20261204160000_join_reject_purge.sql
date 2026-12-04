@@ -11,7 +11,7 @@
 --   경로와 상관없이 지워지도록 store_members 트리거로 한다.
 --   - 거절은 승인 전(pending) 신청만 대상이다. 이미 승인된 멤버를 'rejected'로 바꾸는 것은 막는다(MEMBER_REJECT_NOT_PENDING).
 --     승인된 멤버를 내보내는 것은 '제거'(행 삭제)이고, 승인 뒤 거절로 바꾸면 합류 기록(store_join_profiles)까지 지워지기 때문이다.
---   - BEFORE UPDATE: 거절 상태인 행은 이름·휴대폰·이메일을 항상 비운다(거절 뒤 다시 채우는 것도 막음).
+--   - BEFORE INSERT OR UPDATE: 거절 상태가 아닌 행은 거절 기록 칸이 늘 비어 있다. 거절 상태인 행은 이름·휴대폰·이메일을 항상 비운다(거절 뒤 다시 채우는 것도 막음).
 --                    pending → rejected 순간 rejected_by = auth.uid(), rejected_at = now()를 적는다.
 --                    거절을 풀면(rejected → 다른 상태) 거절 기록 칸도 비운다.
 --   - AFTER UPDATE OF status: pending → rejected 순간 store_join_profiles 행을 지우고 알림 문구에서 이름을 뺀다.
@@ -30,9 +30,12 @@ BEGIN;
 SET LOCAL lock_timeout = '3s';
 
 -- rejected_by에는 외래키를 두지 않는다(접근 기록 표와 같은 방식). ON DELETE SET NULL 외래키를 두면 삭제 대기 매장에서
--- 거절했던 점장이 탈퇴할 때 그 UPDATE가 삭제 대기 쓰기 가드(STORE_DELETED)에 걸려 탈퇴 전체가 실패한다.
+-- 거절했던 점장이 탈퇴할 때 그 UPDATE가 삭제 대기 쓰기 가드(STORE_DELETED)에 걸린다. 이 칸이 그 실패 경로를 새로 만들지 않게 한다.
+-- (주의: employees.user_id 같은 기존 SET NULL 외래키 때문에 삭제 대기 매장 점장의 탈퇴는 원래부터 막힐 수 있다. 이 파일 범위 밖.)
 -- 거절자가 탈퇴하면 이 칸에는 더 이상 없는 계정 id가 남는다(이름·연락처가 아니라 거절 사실의 행위자 id뿐이다).
 ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_by uuid;
+-- 이 파일의 앞선 초안(외래키 있음)을 적용한 로컬·브랜치 DB에서도 같은 결과가 되도록 외래키를 지운다.
+ALTER TABLE public.store_members DROP CONSTRAINT IF EXISTS store_members_rejected_by_fkey;
 ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_at timestamptz;
 COMMENT ON COLUMN public.store_members.rejected_by IS '합류 거절한 사람. 거절된 신청은 이름·연락처·이메일을 비우고 이 기록만 남긴다(20261204160000)';
 COMMENT ON COLUMN public.store_members.rejected_at IS '합류 거절 시각(20261204160000)';
@@ -40,6 +43,20 @@ COMMENT ON COLUMN public.store_members.rejected_at IS '합류 거절 시각(2026
 CREATE OR REPLACE FUNCTION private.clear_rejected_member_identity() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    -- 새 신청에 거절 기록을 미리 넣지 못한다. 처음부터 거절 상태로 넣으면(운영 스크립트 등) 이름·연락처를 비운다.
+    IF NEW.status = 'rejected' THEN
+      NEW.applicant_name := NULL;
+      NEW.phone := NULL;
+      NEW.user_email := NULL;
+      NEW.rejected_by := auth.uid();
+      NEW.rejected_at := now();
+    ELSE
+      NEW.rejected_by := NULL;
+      NEW.rejected_at := NULL;
+    END IF;
+    RETURN NEW;
+  END IF;
   IF NEW.status = 'rejected' THEN
     IF OLD.status = 'approved' THEN
       RAISE EXCEPTION 'MEMBER_REJECT_NOT_PENDING' USING ERRCODE = '22023';
@@ -55,8 +72,8 @@ BEGIN
       NEW.rejected_by := OLD.rejected_by;
       NEW.rejected_at := OLD.rejected_at;
     END IF;
-  ELSIF OLD.status = 'rejected' THEN
-    -- 거절을 풀면 거절 기록도 남기지 않는다(다시 신청 중인 행에 예전 거절자가 보이지 않게).
+  ELSE
+    -- 거절 상태가 아니면 거절 기록 칸은 늘 비어 있다(거절을 풀었을 때, 클라이언트가 값을 넣으려 할 때).
     NEW.rejected_by := NULL;
     NEW.rejected_at := NULL;
   END IF;
@@ -77,7 +94,7 @@ END $$;
 REVOKE ALL ON FUNCTION private.purge_rejected_join_profile() FROM PUBLIC, anon, authenticated;
 
 DROP TRIGGER IF EXISTS clear_rejected_member_identity ON public.store_members;
-CREATE TRIGGER clear_rejected_member_identity BEFORE UPDATE ON public.store_members
+CREATE TRIGGER clear_rejected_member_identity BEFORE INSERT OR UPDATE ON public.store_members
   FOR EACH ROW EXECUTE FUNCTION private.clear_rejected_member_identity();
 DROP TRIGGER IF EXISTS purge_rejected_join_profile ON public.store_members;
 CREATE TRIGGER purge_rejected_join_profile AFTER UPDATE OF status ON public.store_members

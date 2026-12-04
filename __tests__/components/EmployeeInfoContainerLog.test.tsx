@@ -17,7 +17,8 @@ describe('EmployeeInfoContainer 열람 기록 (묶음 1-9)', () => {
 
   test('관리자가 직원 정보를 열면 연락처 열람 기록을 한 번 남긴다', () => {
     mockCanManageStore = true;
-    render(<EmployeeInfoContainer {...props} />);
+    const view = render(<EmployeeInfoContainer {...props} />);
+    view.rerender(<EmployeeInfoContainer {...props} />);
     expect(mockLog).toHaveBeenCalledTimes(1);
     expect(mockLog).toHaveBeenCalledWith({ storeId: 'store-1', action: 'staff_contact_view', targetKind: 'employee', targetId: 'emp-1', targetCount: null });
   });

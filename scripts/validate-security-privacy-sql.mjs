@@ -118,6 +118,11 @@ await as(users.owner, "UPDATE public.store_members SET status = 'rejected' WHERE
 check((await memberRow(member.undo)).rejected_by, users.owner, 'owner rejection recorded');
 await as(users.owner, "UPDATE public.store_members SET status = 'pending' WHERE id = $1", [member.undo]);
 check(await memberRow(member.undo), { status: 'pending', applicant_name: null, phone: null, user_email: null, rejected_by: null, has_rejected_at: false }, 'un-rejecting clears rejection record');
+// 거절 상태가 아닌 행에는 거절 기록을 넣을 수 없다(새 신청 INSERT·대기 행 UPDATE 모두).
+await as(users.owner, 'UPDATE public.store_members SET rejected_by = $2, rejected_at = now() WHERE id = $1', [member.undo, users.owner]);
+check((await memberRow(member.undo)).rejected_by, null, 'pending row cannot carry a fake rejection');
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, rejected_by, rejected_at) VALUES ($1, $2, $3, 'pending', $4, now())`, [id(56), otherStore, users.part, users.owner]);
+check(await memberRow(id(56)), { status: 'pending', applicant_name: null, phone: null, user_email: null, rejected_by: null, has_rejected_at: false }, 'new application cannot carry a fake rejection');
 // 거절한 계정이 탈퇴해도 실패하지 않는다(외래키 없음 — 삭제 대기 매장의 쓰기 가드에 걸리지 않게). 거절 기록은 그대로 남는다.
 await db.query('DELETE FROM auth.users WHERE id = $1', [users.manager]);
 check((await memberRow(member.applicant)).rejected_by, users.manager, 'rejector account deletion keeps the rejection record');
@@ -178,14 +183,18 @@ await rejects(db.exec("UPDATE public.app_version_requirements SET store_url = 'h
 
 // 기존 거절 행 정리 스크립트: 옛 거절 행만 지우고, 삭제 대기 매장은 건너뛰고, 두 번 돌려도 같다.
 await db.query('INSERT INTO public.stores VALUES ($1, $2, now())', [deletedStore, users.otherOwner]);
+// 마이그레이션 전에 거절된 행을 흉내 내려고 넣는 동안만 거절 트리거를 끈다.
+await db.exec('ALTER TABLE public.store_members DISABLE TRIGGER clear_rejected_member_identity');
 await db.query(`INSERT INTO public.store_members(id, store_id, user_id, applicant_name, status) VALUES ($1, $2, $3, '가상삭제매장', 'rejected')`, [member.deletedStore, deletedStore, users.part]);
+await db.exec('ALTER TABLE public.store_members ENABLE TRIGGER clear_rejected_member_identity');
 await db.query(`INSERT INTO public.store_join_profiles VALUES ($1, $2, $3, '가상은행', 'enc:v1:9999:g', 0, 12000, NULL)`, [member.deletedStore, deletedStore, users.part]);
 await db.query(`INSERT INTO public.notifications(store_id, message, dedupe_key) VALUES ($1, '가상삭제매장 님이 매장 참여를 요청했어요.', $2)`, [deletedStore, `membership_request:${member.deletedStore}`]);
 // 실제 삭제 대기 쓰기 가드(20261114120000 guard_deleted_store_write)처럼 삭제 대기 매장 행의 INSERT·UPDATE를 막는다.
 await db.exec(`CREATE FUNCTION public.qa_guard_deleted_store() RETURNS trigger LANGUAGE plpgsql AS $$
   BEGIN IF EXISTS (SELECT 1 FROM public.stores s WHERE s.id = NEW.store_id AND s.deleted_at IS NOT NULL) THEN RAISE EXCEPTION 'STORE_DELETED'; END IF; RETURN NEW; END $$;
   CREATE TRIGGER qa_guard_deleted_store BEFORE INSERT OR UPDATE ON public.store_members FOR EACH ROW EXECUTE FUNCTION public.qa_guard_deleted_store();
-  CREATE TRIGGER qa_guard_deleted_store BEFORE INSERT OR UPDATE ON public.notifications FOR EACH ROW EXECUTE FUNCTION public.qa_guard_deleted_store();`);
+  CREATE TRIGGER qa_guard_deleted_store BEFORE INSERT OR UPDATE ON public.notifications FOR EACH ROW EXECUTE FUNCTION public.qa_guard_deleted_store();
+  CREATE TRIGGER qa_guard_deleted_store BEFORE INSERT OR UPDATE ON public.store_join_profiles FOR EACH ROW EXECUTE FUNCTION public.qa_guard_deleted_store();`);
 await db.exec(await file(OPERATION));
 check(await memberRow(member.old), { status: 'rejected', applicant_name: null, phone: null, user_email: null, rejected_by: null, has_rejected_at: false }, 'old rejected row cleared');
 check(await profileCount(member.old), 0, 'old rejected profile deleted');
