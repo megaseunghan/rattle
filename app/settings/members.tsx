@@ -20,6 +20,7 @@ import { getErrorMessage } from '../../lib/utils/error';
 import { rejectedLabel } from '../../lib/utils/memberLabels';
 import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
 import { DeviceApprovalSection } from '../../lib/components/members/DeviceApprovalSection';
+import { currentMemberRoleLabel, leftMemberCaption, splitMembersByTenure } from '../../lib/utils/memberTenure';
 
 export default function MembersScreen() {
   const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
@@ -27,7 +28,9 @@ export default function MembersScreen() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const approval = useMemberApproval();
-  const { employees, refetch: loadEmployees } = useEmployees();
+  // 퇴사자까지 받아야 '떠난 사람'을 가를 수 있다(직원 행이 있는데 모두 퇴사 처리된 멤버).
+  const { employees, refetch: loadEmployees } = useEmployees(true);
+  const [leftOpen, setLeftOpen] = useState(false);
   const scope = `${user?.id}:${store?.id}:${permissionRevision}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -96,10 +99,14 @@ export default function MembersScreen() {
     ]);
   }
 
-  function handleRemove(member: StoreMember) {
-    Alert.alert('멤버 제거', member.status === 'rejected'
-      ? `${rejectedLabel(member)}을 목록에서 지울까요?\n지우면 이 계정이 다시 신청할 수 있어요.`
-      : `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`, [
+  function removeMessage(member: StoreMember, leftName?: string) {
+    if (member.status === 'rejected') return `${rejectedLabel(member)}을 목록에서 지울까요?\n지우면 이 계정이 다시 신청할 수 있어요.`;
+    if (leftName) return `${leftName} 님을 떠난 사람 목록에서 지울까요?\n지우면 이 계정은 매장에 들어올 수 없어요. 급여·근무 기록은 그대로 남아요.`;
+    return `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`;
+  }
+
+  function handleRemove(member: StoreMember, leftName?: string) {
+    Alert.alert(leftName ? '목록에서 지우기' : '멤버 제거', removeMessage(member, leftName), [
       { text: '취소', style: 'cancel' },
       { text: '제거', style: 'destructive', onPress: () => {
         if (scopeRef.current !== scope) return;
@@ -130,6 +137,11 @@ export default function MembersScreen() {
 
   const pending = useMemo(() => members.filter(m => m.status === 'pending'), [members]);
   const approved = useMemo(() => members.filter(m => m.status === 'approved'), [members]);
+  const tenureContext = useMemo(
+    () => ({ ownerId: store?.owner_id, managerMemberId: access.manager_member_id }),
+    [store?.owner_id, access.manager_member_id],
+  );
+  const tenure = useMemo(() => splitMembersByTenure(approved, employees, tenureContext), [approved, employees, tenureContext]);
   const rejected = useMemo(() => members.filter(m => m.status === 'rejected'), [members]);
   // 승인 대기 목록에 신청자 연락처가 보이면 접근 기록을 남긴다(묶음 1-9).
   const pendingWithPhone = pending.filter(m => !!m.phone).length;
@@ -217,11 +229,11 @@ export default function MembersScreen() {
 
           {/* 현재 멤버 */}
           <Text style={styles.sectionTitle}>현재 멤버</Text>
-          {approved.length === 0 ? (
+          {tenure.current.length === 0 ? (
             <Text style={styles.emptyText}>승인된 멤버가 없습니다.</Text>
           ) : (
             <View style={styles.card}>
-              {approved.map((m, i) => (
+              {tenure.current.map((m, i) => (
                 <View key={m.id} style={[styles.row, i > 0 && styles.rowBorder]}>
                   <View style={styles.rowLeft}>
                     <AppIcon name="person-circle-outline" size={36} color={Colors.gray300} />
@@ -229,7 +241,7 @@ export default function MembersScreen() {
                       <Text style={styles.email}>{m.applicant_name ?? m.user_email ?? '알 수 없는 사용자'}</Text>
                       <View style={styles.roleBadge}>
                         <Text style={[styles.roleText, m.id === access.manager_member_id && styles.roleAdmin]}>
-                          {m.user_id === store?.owner_id ? '사장' : m.id === access.manager_member_id ? '점장' : employees.find(e => e.user_id === m.user_id)?.employment_type === 'part_time' ? '파트타이머' : employees.some(e => e.user_id === m.user_id) ? '직원' : '직원 정보를 확인해주세요'}
+                          {currentMemberRoleLabel(m, employees, tenureContext)}
                         </Text>
                       </View>
                     </View>
@@ -247,6 +259,46 @@ export default function MembersScreen() {
                 </View>
               ))}
             </View>
+          )}
+
+          {/* 떠난 사람: 퇴사 처리된 멤버. 기본 접힘, 이름·떠난 날만. 소유권 이전은 보이지 않는다. */}
+          {tenure.left.length > 0 && (
+            <>
+              <TouchableOpacity
+                onPress={() => setLeftOpen(open => !open)}
+                style={styles.foldHeader}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: leftOpen }}
+                accessibilityLabel={`떠난 사람 ${tenure.left.length}명, ${leftOpen ? '접기' : '펼치기'}`}
+              >
+                <Text style={styles.foldTitle}>
+                  떠난 사람
+                  <Text style={styles.foldCount}> {tenure.left.length}</Text>
+                </Text>
+                <AppIcon name={leftOpen ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.gray500} />
+              </TouchableOpacity>
+              {leftOpen && (
+                <View style={styles.card}>
+                  {tenure.left.map(({ member: m, name, leftAt }, i) => (
+                    <View key={m.id} style={[styles.row, i > 0 && styles.rowBorder]}>
+                      <View style={styles.rowLeft}>
+                        <AppIcon name="person-circle-outline" size={36} color={Colors.gray200} />
+                        <View style={styles.rowInfo}>
+                          <Text style={[styles.email, styles.leftName]}>{name}</Text>
+                          <Text style={styles.date}>{leftMemberCaption(leftAt)}</Text>
+                        </View>
+                      </View>
+                      {m.user_id !== user?.id && (
+                        <TouchableOpacity disabled={busy} onPress={() => handleRemove(m, name)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${name} 목록에서 지우기`}>
+                          <AppIcon name="close-circle-outline" size={20} color={Colors.gray400} />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ))}
+                </View>
+              )}
+            </>
           )}
 
           {/* 거절된 멤버 */}
@@ -330,4 +382,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 7, borderRadius: 12, minHeight: 44, justifyContent: 'center',
   },
   rejectBtnText: { color: Colors.gray600, fontSize: 13, fontWeight: '600' },
+  foldHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    minHeight: 44, marginTop: 8, marginBottom: 6,
+  },
+  foldTitle: { fontSize: 15, fontWeight: '700', color: Colors.gray600 },
+  foldCount: { fontSize: 15, fontWeight: '700', color: Colors.gray500 },
+  leftName: { color: Colors.gray600 },
 });
