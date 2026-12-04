@@ -470,6 +470,8 @@ BEGIN
     --   같이 사라진다), 반영 실패한 날의 줄·근무 묶음 줄과, 그 줄들이 속한 정정 사슬 전체(조상·자손)다
     --   (supersedes_id가 ON DELETE CASCADE라 조상을 지우면 남긴 줄도 지워지고, 자손을 지우면 고치기 전 줄이 다시 유효해진다.
     --   supersedes_id는 UNIQUE라 사슬은 한 줄로만 이어진다). 한도로 나눠 지울 때는 사슬 첫 줄부터 지워 CASCADE로 사슬째 지운다.
+    --   결과의 affected는 직접 지운 줄 수라 CASCADE로 함께 지운 줄은 빠진다(경보의 '다 못 지움'은 다음 실행에서 풀린다).
+    --   다른 작업이 잠근 사슬 첫 줄을 건너뛰면 그날은 자손만 지워질 수 있다(5년 넘은 줄이라 드묾, 다음 실행에서 사슬째 지운다).
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_punches', 'public.attendance_punches',
       'SELECT t.ctid AS row_ref FROM public.attendance_punches t WHERE t.work_date < $2'
       || ' AND t.id NOT IN (WITH RECURSIVE keep(id) AS ('

@@ -197,8 +197,8 @@ await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, 
   INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, is_void, supersedes_id) VALUES
   ('${id(298)}', '${store}', '${emp.active}', ${y(6)} + 3, 'correction', true, '${id(295)}'),
   ('${id(299)}', '${store}', '${emp.active}', ${y(6)} + 5, 'scan', false, NULL),
-  -- 기간 안 원래 줄(28a)을 고친 기간 밖 줄(28b)과 그 자손(28c)도 남는다(지우면 28a가 다시 유효해짐).
-  ('${id(281 + 1000)}', '${store}', '${emp.active}', ${y(1)}, 'scan', false, NULL);
+  -- 기간 안 원래 줄(1281)을 고친 기간 밖 줄(1282)과 그 자손(1283)도 남는다(지우면 1281이 다시 유효해짐).
+  ('${id(1281)}', '${store}', '${emp.active}', ${y(1)}, 'scan', false, NULL);
   INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, is_void, supersedes_id) VALUES
   ('${id(1282)}', '${store}', '${emp.active}', ${y(6)}, 'correction', false, '${id(1281)}');
   INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, is_void, supersedes_id) VALUES
@@ -539,12 +539,20 @@ await db.exec(`INSERT INTO public.notifications(id, store_id, created_at) VALUES
   INSERT INTO public.attendance(id, store_id, employee_id, "timestamp", latitude, longitude) VALUES ('${id(223)}', '${store}', '${emp.active}', ${ts(6)}, 0, 0);
   CREATE FUNCTION public.qa_block_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QA_BLOCKED'; END $$;
   CREATE TRIGGER qa_block_delete BEFORE DELETE ON public.attendance FOR EACH ROW EXECUTE FUNCTION public.qa_block_delete();
-  UPDATE private.retention_settings SET batch_limit = 1;`);
+  UPDATE private.retention_settings SET batch_limit = 1;
+  -- 기간 밖 정정 사슬(1291 → 1292 → 1293). 원래 줄을 다시 써서 물리 순서상 맨 뒤로 보낸다(정렬이 없으면 정정 줄을 먼저 고르게).
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source) VALUES ('${id(1291)}', '${store}', '${emp.active}', ${y(6)}, 'scan');
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, supersedes_id) VALUES ('${id(1292)}', '${store}', '${emp.active}', ${y(6)}, 'correction', '${id(1291)}');
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, supersedes_id) VALUES ('${id(1293)}', '${store}', '${emp.active}', ${y(6)}, 'correction', '${id(1292)}');
+  UPDATE public.attendance_punches SET is_void = is_void WHERE id = '${id(1291)}';`);
 const partial = await one('SELECT private.run_retention_purge() AS r');
 const byTarget = Object.fromEntries(partial.r.results.map(r => [r.target, r]));
 check([byTarget.attendance_legacy.error, byTarget.notifications.matched, byTarget.notifications.affected], ['P0001', 2, 1], 'failure isolated, batch limit respected');
 check(await exists('public.attendance', id(223)), true, 'failed target rolled back');
 check(await count('public.notifications', 'id IN ($1, $2)', [id(511), id(512)]), 1, 'one of two old notifications deleted');
+// 한도로 나눠 지울 때 사슬 첫 줄부터 지워 CASCADE로 사슬째 사라진다(정정 줄만 지워져 원래 줄이 되살아나지 않음).
+check([await count('public.attendance_punches', 'id = ANY($1)', [[id(1291), id(1292), id(1293)]]), byTarget.attendance_punches.matched, byTarget.attendance_punches.affected],
+  [0, 3, 1], 'batch limit: chain head deleted first, whole chain cascades (affected counts direct deletes only)');
 // 경보: 실패한 대상과 다 못 지운 대상이 드러난다. 최근 실행이 있으니 '실행 없음'은 없다.
 const alerts = (await db.query("SELECT issue, target FROM private.retention_purge_alerts WHERE since >= now() - interval '1 minute' ORDER BY issue, target")).rows;
 check(alerts.some(a => a.issue === 'failed' && a.target === 'attendance_legacy') && alerts.some(a => a.issue === 'backlog' && a.target === 'notifications')
