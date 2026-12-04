@@ -255,7 +255,7 @@ export default function MembersScreen() {
                     <View style={styles.rowLeft}>
                       <AppIcon name="person-circle-outline" size={36} color={Colors.gray200} />
                       <View style={styles.rowInfo}>
-                        <Text style={[styles.email, { color: Colors.gray400 }]}>
+                        <Text style={[styles.email, { color: Colors.gray500 }]}>
                           {rejectedLabel(m)}
                         </Text>
                       </View>
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
     marginBottom: 10, marginTop: 8,
   },
   badge: { fontSize: 15, fontWeight: '700', color: Colors.danger },
-  emptyText: { fontSize: 14, color: Colors.gray400, marginBottom: 16 },
+  emptyText: { fontSize: 14, color: Colors.gray500, marginBottom: 16 },
   card: {
     backgroundColor: Colors.white, borderRadius: 20,
     borderWidth: 1, borderColor: Colors.homeBorder, overflow: 'hidden',
@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
   rowLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 150 },
   rowInfo: { flex: 1 },
   email: { fontSize: 14, fontWeight: '600', color: Colors.black, marginBottom: 2 },
-  date: { fontSize: 12, color: Colors.gray400 },
+  date: { fontSize: 12, color: Colors.gray500 },
   roleBadge: { alignSelf: 'flex-start' },
   roleText: {
     fontSize: 11, fontWeight: '600', color: Colors.gray500,

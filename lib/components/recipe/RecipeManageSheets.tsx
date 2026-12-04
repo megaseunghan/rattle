@@ -1,12 +1,13 @@
 /* design-system: S07 v2 확정 + 2026-12-02 결정 4 — 상단 바 + 를 누르면 여는 관리 시트(레시피 추가하기·포스 메뉴 가져오기·카테고리 정리하기)
  * 와 카테고리 정리 시트(미분류 정하기·이름 바꾸기·지우기). 정렬은 뺐다(갤러리는 이름순). */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
 import { TitledSheet } from '../ui/TitledSheet';
 import { getErrorMessage } from '../../utils/error';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 
 export type RecipeManageAction = 'add' | 'pos' | 'categories';
 
@@ -64,6 +65,8 @@ export function RecipeCategorySheet(props: RecipeCategorySheetProps) {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const named = categories.filter(category => category !== '미분류');
+  // 바깥에서 닫혀도(매장 전환·미분류로 넘어가기) 고치던 이름이 다음에 열 때 남지 않게 비운다.
+  useEffect(() => { if (!visible) { setEditing(null); setDraft(''); } }, [visible]);
 
   async function saveRename() {
     const next = draft.trim();
@@ -88,8 +91,11 @@ export function RecipeCategorySheet(props: RecipeCategorySheetProps) {
     ]);
   }
 
-  return <TitledSheet visible={visible} title="카테고리 정리하기" onClose={() => { if (!busy) { setEditing(null); onClose(); } }} onDismiss={onDismiss}>
-    {unclassifiedCount > 0 && <Pressable onPress={onOpenUnclassified} disabled={loadingUnclassified || busy} accessibilityRole="button"
+  // 이름을 바꾸던 중이면 닫을 때 버릴지 묻는다(UX 검토 2번).
+  const dirty = editing !== null && !busy && draft.trim() !== editing;
+  const openUnclassified = () => { if (dirty) confirmDiscard(onOpenUnclassified); else onOpenUnclassified(); };
+  return <TitledSheet visible={visible} title="카테고리 정리하기" dirty={dirty} onClose={() => { if (!busy) { setEditing(null); onClose(); } }} onDismiss={onDismiss}>
+    {unclassifiedCount > 0 && <Pressable onPress={openUnclassified} disabled={loadingUnclassified || busy} accessibilityRole="button"
       style={({ pressed }) => [s.unclassified, pressed && s.pressed]}>
       <Text style={s.unclassifiedText}>미분류 {unclassifiedCount}개</Text>
       {loadingUnclassified ? <ActivityIndicator color={Colors.action} /> : <Text style={s.unclassifiedAction}>카테고리 정하기</Text>}

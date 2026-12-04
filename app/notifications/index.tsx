@@ -1,6 +1,7 @@
 /**
  * S20 알림 (확정 2026-12-03, 질문함 #31 A안 '두 칸'): 맨 위 '확인할 일'(홈 알림 카드와 같은 자료, 처리하면 사라짐)과
  * 아래 날짜별 '소식'(알림 이벤트, 밀거나 길게 눌러 지우기). 역할별 보이는 범위는 서버 규칙 그대로다.
+ * 소식은 최근 50건을 먼저 보이고 '더 보기'로 이어 받는다(아키텍처 A3·RN P8, 2026-12-04).
  */
 import { useMemo, useRef } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -11,7 +12,7 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { Spacing, Type } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
-import { useNotifications } from '../../lib/hooks/useNotifications';
+import { useNotificationList } from '../../lib/hooks/useNotifications';
 import { AppBar, EmptyState } from '../../lib/components/ui';
 import { NotificationSwipeRow } from '../../lib/components/NotificationSwipeRow';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
@@ -22,7 +23,7 @@ import { groupByDay } from '../../lib/components/notifications/days';
 import type { AppNotification } from '../../types';
 
 export default function NotificationsScreen() {
-  const { notifications, loading, error, unreadCount, refetch, markRead, markAllRead, dismiss, deletingId } = useNotifications();
+  const { notifications, loading, error, unreadCount, refetch, markRead, markAllRead, dismiss, deletingId, hasMore, loadingMore, moreError, loadMore } = useNotificationList();
   const checks = useCheckItems(true);
   const { user, store, currentRole, storeRole, devPreviewMode } = useAuth();
   const scope = JSON.stringify([user?.id, store?.id, currentRole, devPreviewMode]);
@@ -77,6 +78,12 @@ export default function NotificationsScreen() {
                 <NotificationSwipeRow item={n} disabled={!!deletingId} onDeleteRequest={() => deleteNotification(n.id)} scrollGesture={scrollGesture} onPress={() => open(n)} />
               </View>)}</View>
             </View>)}
+            {moreError && <GrayNotice text={moreError} action="다시 시도" onPress={() => { void loadMore(); }} />}
+            {hasMore && !moreError && <Pressable accessibilityRole="button" accessibilityLabel="지난 소식 더 보기" disabled={loadingMore}
+              accessibilityState={{ disabled: loadingMore, busy: loadingMore }} onPress={() => { void loadMore(); }}
+              style={({ pressed }) => [styles.more, pressed && styles.pressed]}>
+              <Text style={styles.moreText}>{loadingMore ? '불러오는 중…' : '지난 소식 더 보기'}</Text>
+            </Pressable>}
           </View>}
           {(days.length > 0 || checks.items.length > 0) && <Text style={styles.foot}>
             {days.length > 0 ? '소식은 왼쪽으로 밀면 지울 수 있어요.\n' : ''}확인할 일은 처리하면 사라져요.
@@ -115,6 +122,8 @@ const styles = StyleSheet.create({
   allRead: { minHeight: 44, paddingLeft: 12, justifyContent: 'center' },
   allReadText: { color: Colors.action, fontSize: Type.sm, fontFamily: Fonts.wantedSemiBold },
   pressed: { opacity: 0.65 },
+  more: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 16, backgroundColor: Colors.white },
+  moreText: { color: Colors.action, fontSize: Type.sm, fontFamily: Fonts.wantedSemiBold },
   skeletonCard: { backgroundColor: Colors.white, borderRadius: 16, padding: 16, gap: 8 },
   skeletonCap: { marginTop: 8 },
   skeletonRow: { flexDirection: 'row', gap: 12, padding: 14, minHeight: 76 },

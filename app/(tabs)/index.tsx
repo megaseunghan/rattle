@@ -142,6 +142,6 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: 'transparent' },
   scroll: { paddingHorizontal: 20, paddingTop: 8, gap: 14, paddingBottom: 100 },
-  footerCaption: { fontSize: 12, fontWeight: '500', color: Colors.gray400, textAlign: 'center' },
+  footerCaption: { fontSize: 12, fontWeight: '500', color: Colors.gray500, textAlign: 'center' },
 });
 export default HomeScreen;

@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { AppState } from 'react-native';
-import { ScannerUiService, useAttendanceScanner } from '../../lib/hooks/useAttendanceScanner';
+import { SCANNER_STATUS_INTERVAL_MS, ScannerUiService, useAttendanceScanner } from '../../lib/hooks/useAttendanceScanner';
 jest.mock('../../lib/services/attendanceScannerEnrollment', () => ({}));
 const saved = { scannerId: 'scanner', storeId: 'store', storeName: '가상 매장', label: '매장폰' };
 const receipt = { status: 'saved', data: { employee_name: '김**', kind: 'clock_in', punched_at: '2026-11-18T09:00:00+09:00', duplicate: false } };
@@ -106,4 +106,35 @@ it.each(['refresh', 'confirmRegistrationRecovery'] as const)('%s에서 등록이
   expect(api.scan).not.toHaveBeenCalled();
   await act(async () => { result.current.clearNotice(); await result.current.scan('employee'); });
   expect(api.scan).toHaveBeenCalledTimes(1);
+});
+describe('매장폰 등록 상태 확인 주기(아키텍처 A4, 2026-12-04)', () => {
+  afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
+  it('15초마다 묻지 않고 5분마다 확인한다', async () => {
+    jest.useFakeTimers();
+    const api = service(); const view = renderHook(() => useAttendanceScanner(api));
+    await act(async () => { await Promise.resolve(); });
+    await waitFor(() => expect(view.result.current.ready).toBe(true));
+    expect(api.scannerStatus).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(15_000); });
+    expect(api.scannerStatus).toHaveBeenCalledTimes(1);
+    await act(async () => { jest.advanceTimersByTime(SCANNER_STATUS_INTERVAL_MS - 15_000); });
+    await waitFor(() => expect(api.scannerStatus).toHaveBeenCalledTimes(2));
+    expect(SCANNER_STATUS_INTERVAL_MS).toBe(5 * 60_000);
+    view.unmount();
+  });
+  it('확인한 지 5분이 지나면 출퇴근 기록 직전에 먼저 확인하고, 해제됐으면 기록하지 않는다', async () => {
+    let now = Date.parse('2026-12-04T10:00:00+09:00'); jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const api = service(); const { result } = renderHook(() => useAttendanceScanner(api));
+    await waitFor(() => expect(result.current.ready).toBe(true));
+    await act(async () => { await result.current.scan('A'); });
+    expect(api.scannerStatus).toHaveBeenCalledTimes(1); expect(api.scan).toHaveBeenCalledTimes(1);
+    now += SCANNER_STATUS_INTERVAL_MS;
+    await act(async () => { result.current.clearNotice(); await result.current.scan('B'); });
+    expect(api.scannerStatus).toHaveBeenCalledTimes(2); expect(api.scan).toHaveBeenCalledTimes(2);
+    expect((api.scannerStatus as jest.Mock).mock.invocationCallOrder[1]).toBeLessThan((api.scan as jest.Mock).mock.invocationCallOrder[1]);
+    now += SCANNER_STATUS_INTERVAL_MS;
+    (api.scannerStatus as jest.Mock).mockResolvedValue({ status: 'server_rejected', error: { code: 'ATTENDANCE_SCANNER_REVOKED' } });
+    await act(async () => { result.current.clearNotice(); await result.current.scan('C'); });
+    expect(api.scan).toHaveBeenCalledTimes(2); expect(result.current.state).toBe('revoked');
+  });
 });

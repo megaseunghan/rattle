@@ -154,3 +154,37 @@ test('new rule from historical view attaches proof to confirmed first month',asy
  await act(async()=>{fireEvent.press(screen.getByLabelText('비용 저장'));});
  expect(mockSave).toHaveBeenCalledTimes(1);
 });
+describe('적던 고정비가 있으면 닫기 전에 묻는다(UX 검토 2번)',()=>{
+  const {Alert}=jest.requireActual('react-native');
+  type Button={text:string;onPress?:()=>void};
+  afterEach(()=>jest.restoreAllMocks());
+  test('아무것도 안 적었으면 바로 닫는다',()=>{
+    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    render(<RecurringFixedExpensesPanel {...props()}/>);act(()=>mockEditor.current?.openNew());
+    fireEvent.press(screen.getByLabelText('고정비 입력 닫기'));
+    expect(alert).not.toHaveBeenCalled();expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+  });
+  test('적은 내용이 있으면 공통 문구로 묻고 버리기를 골라야 닫는다',()=>{
+    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    render(<RecurringFixedExpensesPanel {...props()}/>);act(()=>mockEditor.current?.openNew());fill();
+    fireEvent.press(screen.getByLabelText('고정비 입력 닫기'));
+    const [title,,buttons]=alert.mock.calls[0] as [string,string,Button[]];
+    expect(title).toBe('적은 내용을 버릴까요?');expect(buttons.map(b=>b.text)).toEqual(['계속 적기','버리기']);
+    act(()=>{buttons[0].onPress?.();});expect(screen.getByLabelText('고정비 항목명').props.value).toBe('임대료');
+    act(()=>{buttons[1].onPress?.();});expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+  });
+  test('고치기로 연 규칙은 그대로 닫으면 묻지 않는다',()=>{
+    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    mockData.rules=[{id:'r',source_expense_id:null,latest_revision:1,latest:{name:'보험',amount:100,payment_day:5,effective_month:'2020-01',end_month:null,active:true}}];
+    render(<RecurringFixedExpensesPanel {...props()}/>);fireEvent.press(screen.getByLabelText('보험 고정비 항목 수정'));
+    fireEvent.press(screen.getByLabelText('고정비 입력 닫기'));
+    expect(alert).not.toHaveBeenCalled();
+  });
+  test('저장한 뒤에는 묻지 않는다',async()=>{
+    const alert=jest.spyOn(Alert,'alert').mockImplementation(()=>{});
+    render(<RecurringFixedExpensesPanel {...props()}/>);act(()=>mockEditor.current?.openNew());fill();
+    await act(async()=>{fireEvent.press(screen.getByLabelText('비용 저장'));});
+    fireEvent.press(screen.getByLabelText('고정비 입력 닫기'));
+    expect(alert).not.toHaveBeenCalled();expect(screen.queryByLabelText('고정비 항목명')).toBeNull();
+  });
+});

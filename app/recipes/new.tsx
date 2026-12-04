@@ -3,7 +3,7 @@ import { useStorePermissions } from '../../lib/hooks/useStorePermissions';
 import { AppBar } from '../../lib/components/ui';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { ErrorMessage } from '../../lib/components/ErrorMessage';
-import { getErrorMessage } from '../../lib/utils/error';
+import { getErrorMessage, UserFacingError } from '../../lib/utils/error';
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   View,
@@ -126,6 +126,8 @@ function NewRecipeScreenForm() {
   const savedPhoto = useRecipePhotoUrls(useMemo(() => [savedDetails.photoPath], [savedDetails.photoPath]));
   const detailsDirty = recipeDetailsChanged(details, savedDetails);
   const [loading, setLoading] = useState(isEdit);
+  /** 고칠 레시피를 불러오지 못했을 때 안내. 화면을 닫지 않고 다시 불러오게 한다(UX 검토 6번). */
+  const [loadError, setLoadError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // 새 재료를 등록하는 동안에는 레시피 저장을 막는다(새 재료가 빠진 채 저장되지 않게).
   const [savingIngredient, setSavingIngredient] = useState(false);
@@ -140,7 +142,7 @@ function NewRecipeScreenForm() {
     if (!volumeTarget) return;
     const v = parseFloat(volInput);
     if (!v || v <= 0) {
-      Alert.alert('입력 오류', '개당 용량을 올바르게 입력해주세요.');
+      Alert.alert('개당 용량을 확인해 주세요', '0보다 큰 숫자로 적어 주세요.');
       return;
     }
     setSavingVol(true);
@@ -154,7 +156,7 @@ function NewRecipeScreenForm() {
       setVolumeTarget(null);
       setVolInput('');
     } catch (e: any) {
-      Alert.alert('오류', getErrorMessage(e));
+      Alert.alert('용량을 저장하지 못했어요', getErrorMessage(e, '인터넷 연결을 확인하고 다시 저장해 주세요.'));
     } finally {
       setSavingVol(false);
     }
@@ -181,9 +183,11 @@ function NewRecipeScreenForm() {
 
   async function loadOriginalRecipe() {
     if (!id) return;
+    setLoadError(null);
+    setLoading(true);
     try {
       const data = await getRecipeById(id);
-      if (data.store_id !== store?.id) throw new Error('현재 매장의 레시피가 아니에요.');
+      if (data.store_id !== store?.id) throw new UserFacingError('지금 매장의 레시피가 아니에요. 레시피 목록에서 다시 골라 주세요.');
       setOriginalStoreId(data.store_id);
       setName(data.name);
       setCategory(data.category);
@@ -201,10 +205,12 @@ function NewRecipeScreenForm() {
         name: data.name, category: data.category,
         sellingPrice: String(data.selling_price), itemsKey: itemsKey(loadedItems),
       });
-    } catch (e: any) {
-      Alert.alert('오류', '레시피 정보를 불러오는데 실패했습니다.');
-      bypassLeaveGuard();
-      router.back();
+    } catch (e: unknown) {
+      // 다른 매장의 레시피(UserFacingError)는 다시 불러와도 같으니 다시 시도 버튼을 두지 않는다.
+      setLoadError({
+        message: getErrorMessage(e, '레시피를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.'),
+        retryable: !(e instanceof UserFacingError),
+      });
     } finally {
       setLoading(false);
     }
@@ -255,7 +261,7 @@ function NewRecipeScreenForm() {
       quantityInputs.focusNext(created.id);
       return true;
     } catch (e: any) {
-      Alert.alert('오류', getErrorMessage(e));
+      Alert.alert('재료를 추가하지 못했어요', getErrorMessage(e, '인터넷 연결을 확인하고 다시 추가해 주세요.'));
       return false;
     } finally {
       setSavingIngredient(false);
@@ -362,7 +368,8 @@ function NewRecipeScreenForm() {
       bypassLeaveGuard();
       router.back();
     } catch (e: any) {
-      Alert.alert('오류', getErrorMessage(e, '작업에 실패했습니다.'));
+      // 화면을 닫지 않으니 적은 내용은 그대로 남는다(UX 검토 6번).
+      Alert.alert('레시피를 저장하지 못했어요', getErrorMessage(e, '적은 내용은 그대로 있어요. 인터넷 연결을 확인하고 다시 저장해 주세요.'));
     } finally {
       savingLock.current = false;
       setSubmitting(false);
@@ -372,6 +379,15 @@ function NewRecipeScreenForm() {
   const addedIngredientIds = useMemo(() => new Set(items.map(row => row.ingredient.id)), [items]);
 
   const screenTitle = isEdit ? '레시피 고치기' : '레시피 추가';
+
+  if (loadError) {
+    return (
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <PurchaseAppBar title={screenTitle} storeName={store?.name} onBack={() => router.back()} />
+        <ErrorMessage message={loadError.message} onRetry={loadError.retryable ? () => { void loadOriginalRecipe(); } : undefined} />
+      </SafeAreaView>
+    );
+  }
 
   if (loading) {
     return (
@@ -652,7 +668,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.tinted,
   },
   costPreview: { marginTop: 12, marginBottom: 4, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 14, backgroundColor: Colors.gray50 },
-  costCaption: { fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.gray400, marginBottom: 6 },
+  costCaption: { fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.gray500, marginBottom: 6 },
   costGrid: { flexDirection: 'row', gap: 8 },
   costItem: { flex: 1, minWidth: 0 },
   costLabel: { fontFamily: Fonts.wantedRegular, fontSize: 12, color: Colors.gray500, marginBottom: 2 },

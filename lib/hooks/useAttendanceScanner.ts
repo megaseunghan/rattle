@@ -14,12 +14,20 @@ export interface ScannerUiService extends AttendanceScannerEnrollmentService {
   scan(qr: string, previousOutcome?: 'unknown'): Promise<AttendancePunchResult>;
 }
 const defaultService: ScannerUiService = Enrollment;
+/**
+ * 매장폰 등록 상태 확인 주기(아키텍처 검토 A4, 2026-12-04). 매장폰은 하루 종일 켜 두므로 15초 주기는
+ * 매장 수만큼 서버 요청을 쌓는다. 해제된 매장폰은 출퇴근 기록 때 서버가 토큰을 다시 확인해 거절하므로,
+ * 주기 확인은 5분으로 늘리고 앱이 앞으로 올 때와 확인이 오래된 채 스캔할 때만 바로 확인한다.
+ */
+export const SCANNER_STATUS_INTERVAL_MS = 5 * 60_000;
 const waiting = () => ({ state: 'waiting', title: '', body: '', time: '' });
 const feedbackStates = ['saved', 'registered', 'scanFailed', 'wrongQr', 'repeatQr', 'unknown', 'revoked'];
 export function useAttendanceScanner(service: ScannerUiService = defaultService, onRecognized?: () => void) {
   const mounted = useRef(false), busy = useRef(false);
   const setupState = useRef<'unregistered' | 'revokedSetup' | null>(null);
   const registration = useRef<AttendanceScannerRegistration | null>(null);
+  /** 마지막으로 서버가 등록 상태에 답한 시각(성공·해제). 실패하면 바꾸지 않아 다음 스캔 전에 다시 확인한다. */
+  const statusCheckedAt = useRef(0);
   // Memory only. Resolving B or replacing a revoked scanner must never erase A.
   const unresolved = useRef(new Map<string, number>());
   const uncertainPairings = useRef(new Set<string>());
@@ -70,6 +78,7 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
       }
       const status = await service.scannerStatus();
       if (!mounted.current) return;
+      if (isAttendanceScannerRevoked(status) || status.status === 'success') statusCheckedAt.current = Date.now();
       if (isAttendanceScannerRevoked(status)) revoked();
       else if (status.status === 'success') {
         if (pairingUnknown.current) registered(saved);
@@ -85,7 +94,7 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
   useEffect(() => {
     mounted.current = true; void refresh();
     const listener = AppState.addEventListener('change', next => { if (next === 'active') void refresh(); });
-    const timer = setInterval(() => { if (AppState.currentState === 'active' && registration.current) void refresh(); }, 15000);
+    const timer = setInterval(() => { if (AppState.currentState === 'active' && registration.current) void refresh(); }, SCANNER_STATUS_INTERVAL_MS);
     return () => { mounted.current = false; registration.current = null; unresolved.current.clear(); clearInterval(timer); listener.remove(); };
   }, [refresh]);
   const scan = useCallback(async (qr: string) => {
@@ -124,6 +133,11 @@ export function useAttendanceScanner(service: ScannerUiService = defaultService,
       return;
     }
     if (previous) return;
+    // 주기 확인이 밀렸으면(타이머가 멈춘 채 오래 켜 둔 경우 등) 출퇴근 기록 직전에 등록 상태를 먼저 확인한다.
+    if (isPunch && Date.now() - statusCheckedAt.current >= SCANNER_STATUS_INTERVAL_MS) {
+      await refresh();
+      if (!mounted.current || !registration.current || holdingResult.current) return;
+    }
     recognize();
     processed.current.set(key, 'seen');
     busy.current = true;

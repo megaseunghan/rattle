@@ -11,6 +11,7 @@ import { getManualSalesTotals, getManualSalesInRange, sumManualSales } from './m
 import { accruedRegularPayroll, koreanDate } from '../utils/regularWages';
 import { UserFacingError } from '../utils/error';
 import { estimateEmployerInsurance, industrialAccidentTotalRate, type IndustrialAccidentRate } from '../payroll';
+import { sumPosOrderRows, type PosOrderRow, type PosOrderTotals } from './posOrderTotals';
 
 function nextMonthStart(yearMonth: string): string {
   const [year, month] = yearMonth.split('-').map(Number);
@@ -71,16 +72,39 @@ function monthLastDay(yearMonth: string): string {
   return `${yearMonth}-${String(lastDay).padStart(2, '0')}`;
 }
 
-/** 이 달 POS 주문(마감 시각 기준 영업일 범위). 경계 처리는 서버 조회 그대로 둔다. */
-function readMonthOrders(storeId: string, yearMonth: string, closingTime: string, asOf: Date) {
-  const { from, to } = getMonthRevenueRange(yearMonth, closingTime, asOf);
-  return readAllRows<{ total_amount: number | null; card_amount: number | null; cash_amount: number | null }>((start, end) => supabase
+/** 이 달 POS 주문 원본(마감 시각 기준 영업일 범위). 합계 함수가 없는 서버에서만 쓴다. 경계 처리는 서버 조회 그대로 둔다. */
+function readMonthOrders(storeId: string, from: Date, to: Date) {
+  return readAllRows<PosOrderRow>((start, end) => supabase
     .from('toss_orders')
     .select('total_amount, card_amount, cash_amount')
     .eq('store_id', storeId)
     .eq('status', 'COMPLETED')
     .gte('order_at', from.toISOString())
     .lte('order_at', to.toISOString()).order('id').range(start, end));
+}
+
+function totalsNumber(value: unknown): number {
+  const amount = Number(value);
+  // 합계를 읽지 못한 응답을 0원으로 바꾸지 않는다.
+  if (value == null || !Number.isFinite(amount)) throw new Error('POS 매출 합계를 확인하지 못했어요.');
+  return amount;
+}
+
+/**
+ * 이 달 POS 주문 합계(아키텍처 A6 ①, 2026-12-04). 예전에는 주문 원본을 500행씩 모두 받아 앱에서 더했다.
+ * 서버 합계 함수(get_pos_order_totals)가 아직 없는 서버(PGRST202)에서만 원본 행 조회로 같은 식을 계산한다.
+ */
+async function getMonthOrderTotals(storeId: string, yearMonth: string, closingTime: string, asOf: Date): Promise<PosOrderTotals> {
+  const { from, to } = getMonthRevenueRange(yearMonth, closingTime, asOf);
+  const { data, error } = await supabase.rpc('get_pos_order_totals', { p_store_id: storeId, p_from: from.toISOString(), p_to: to.toISOString() });
+  if (error) {
+    if (error.code === 'PGRST202') return sumPosOrderRows(await readMonthOrders(storeId, from, to));
+    throw error;
+  }
+  const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null | undefined;
+  if (!row) throw new Error('POS 매출 합계를 확인하지 못했어요.');
+  return { cardAmount: totalsNumber(row.card_amount), cashAmount: totalsNumber(row.cash_amount),
+    revenue: totalsNumber(row.revenue), orderCount: totalsNumber(row.order_count) };
 }
 
 /**
@@ -121,13 +145,13 @@ export async function getYearlyProfitLoss(
   const results: { month: number; data: ProfitLossDetail }[] = [];
   for (let i = 0; i < yearMonths.length; i += 2) {
     const batch = await Promise.all(yearMonths.slice(i, i + 2).map(async (yearMonth) => {
-      const [orders, effectiveFixed] = await Promise.all([
-        readMonthOrders(storeId, yearMonth, closingTime, asOf),
+      const [orderTotals, effectiveFixed] = await Promise.all([
+        getMonthOrderTotals(storeId, yearMonth, closingTime, asOf),
         getEffectiveFixedExpenses(storeId, yearMonth),
       ]);
       const monthManualSales = manualSales.filter(r => r.date.slice(0, 7) === yearMonth);
       const data = computeProfitLoss(yearMonth, asOf, {
-        orders,
+        orderTotals,
         manualSalesTotals: sumManualSales(monthManualSales),
         manualSalesCount: monthManualSales.length,
         purchases: purchases.filter(p => p.date.slice(0, 7) === yearMonth),
@@ -166,8 +190,8 @@ export async function getProfitLossByMonth(
   const { error: accessError } = await supabase.rpc('assert_store_finance_access', { p_store_id: storeId });
   if (accessError) throw accessError;
 
-  const [orders, manualSalesTotals, purchases, expenses, effectiveFixed, payrolls, wageHistory, employees, dailyLaborRows, accidentRate] = await Promise.all([
-    readMonthOrders(storeId, yearMonth, closingTime, asOf),
+  const [orderTotals, manualSalesTotals, purchases, expenses, effectiveFixed, payrolls, wageHistory, employees, dailyLaborRows, accidentRate] = await Promise.all([
+    getMonthOrderTotals(storeId, yearMonth, closingTime, asOf),
     getManualSalesTotals(storeId, yearMonth),
     getPurchasesByMonth(storeId, yearMonth),
     getExpensesByMonth(storeId, yearMonth),
@@ -192,11 +216,12 @@ export async function getProfitLossByMonth(
       .gte('work_date', `${yearMonth}-01`).lt('work_date', nextMonthStart(yearMonth)).order('id').range(start, end)),
     getStoreIndustrialAccidentRate(storeId, yearMonth),
   ]);
-  return computeProfitLoss(yearMonth, asOf, { orders, manualSalesTotals, purchases, expenses, effectiveFixed, payrolls, wageHistory, employees, dailyLaborRows, accidentRate });
+  return computeProfitLoss(yearMonth, asOf, { orderTotals, manualSalesTotals, purchases, expenses, effectiveFixed, payrolls, wageHistory, employees, dailyLaborRows, accidentRate });
 }
 
 interface MonthSources {
-  orders: { total_amount: number | null; card_amount: number | null; cash_amount: number | null }[];
+  /** POS 주문 합계(서버 get_pos_order_totals 또는 대체 경로 sumPosOrderRows). */
+  orderTotals: PosOrderTotals;
   manualSalesTotals: { cardRevenue: number; cashRevenue: number; total: number };
   /** 직접 입력 매출 행 수. 모르면(월 합계만 받은 경우) 합계가 0이 아닌지로 기록 여부를 본다. */
   manualSalesCount?: number;
@@ -217,15 +242,11 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
   const month = Number(yearMonth.slice(5, 7));
 
   // 1. 매출 (카드/현금 분리) — Toss POS 동기화분 + 수기 등록분 합산
-  const orders = src.orders;
-  const cardRevenue = orders.reduce((s, r) => s + Number(r.card_amount ?? 0), 0) + manualSalesTotals.cardRevenue;
-  const cashRevenue = orders.reduce((s, r) => s + Number(r.cash_amount ?? 0), 0) + manualSalesTotals.cashRevenue;
-  // card+cash가 0이면 total_amount를 카드로 처리 (구 데이터 호환)
-  const revenue = orders.reduce((s, r) => {
-    const card = Number(r.card_amount ?? 0);
-    const cash = Number(r.cash_amount ?? 0);
-    return s + (card + cash > 0 ? card + cash : Number(r.total_amount ?? 0));
-  }, 0) + manualSalesTotals.total;
+  const { orderTotals } = src;
+  const cardRevenue = orderTotals.cardAmount + manualSalesTotals.cardRevenue;
+  const cashRevenue = orderTotals.cashAmount + manualSalesTotals.cashRevenue;
+  // card+cash가 0이면 total_amount를 매출로 본다(구 데이터 호환, 규칙은 posOrderTotals.ts·서버 함수에 있음).
+  const revenue = orderTotals.revenue + manualSalesTotals.total;
 
   const purchaseByCategory: Partial<Record<PurchaseCategory, number>> = Object.create(null);
   const purchaseByCategorySupplier: Record<string, Record<string, number>> = Object.create(null);
@@ -363,7 +384,7 @@ function computeProfitLoss(yearMonth: string, asOf: Date, src: MonthSources): Pr
     operatingProfit,
     taxReserve: 0,
     netProfit,
-    hasRevenueRecords: orders.length > 0 || (src.manualSalesCount ?? (manualSalesTotals.total !== 0 ? 1 : 0)) > 0,
+    hasRevenueRecords: orderTotals.orderCount > 0 || (src.manualSalesCount ?? (manualSalesTotals.total !== 0 ? 1 : 0)) > 0,
     manualRevenue: { ...manualSalesTotals },
     purchaseByCategorySupplier,
     regularHeadcount: regularPeople.size,

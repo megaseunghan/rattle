@@ -201,15 +201,15 @@ describe('매출 하루 시트', () => {
     await act(async () => { finish(row('2026-11-06', 1000, 0)); });
   });
 
-  it('작성 중에 닫으면 확인하고, 계속 작성을 고르면 입력값이 남는다', () => {
+  it('작성 중에 닫으면 공통 문구로 확인하고, 계속 적기를 고르면 입력값이 남는다', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
     renderView({ canEdit: true });
     fireEvent.press(screen.getByRole('button', { name: '11월 5일 매출 3,000원' }));
     fireEvent.changeText(screen.getByLabelText('현금 금액, 원'), '4000');
     fireEvent.press(screen.getByRole('button', { name: '시트 닫기' }));
     const [title, , buttons] = alert.mock.calls[0] as [string, string, { text: string; onPress?: () => void }[]];
-    expect(title).toBe('작성 내용을 버릴까요?');
-    expect(buttons.map(b => b.text)).toEqual(['계속 작성', '버리기']);
+    expect(title).toBe('적은 내용을 버릴까요?');
+    expect(buttons.map(b => b.text)).toEqual(['계속 적기', '버리기']);
     buttons[0].onPress?.();
     expect(screen.getByTestId('day-sheet')).toBeTruthy();
     expect(screen.getByLabelText('현금 금액, 원').props.value).toBe('4,000');

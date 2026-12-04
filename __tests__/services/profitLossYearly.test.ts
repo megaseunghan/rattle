@@ -13,6 +13,20 @@ let mockActiveMonthly = 0;
 let mockMaxActiveMonthly = 0;
 let mockAccessError: unknown = null;
 let mockTableErrors: Record<string, unknown> = {};
+/** 서버 합계 함수 흉내: 'ok'(정상), 'missing'(함수 없음, PGRST202), 그 밖의 오류 객체, 'empty'(빈 응답). */
+let mockTotalsMode: 'ok' | 'missing' | 'empty' | { code: string; message: string } = 'ok';
+/** get_pos_order_totals의 SQL 식을 그대로 옮긴 가짜 서버 계산(앱 계산 함수와 따로 쓴다). */
+function mockServerOrderTotals(args: { p_store_id: string; p_from: string; p_to: string }) {
+  const rows = (mockTables.toss_orders ?? []).filter(o => o.store_id === args.p_store_id && o.status === 'COMPLETED'
+    && o.order_at >= args.p_from && o.order_at <= args.p_to);
+  const n = (v: unknown) => Number(v ?? 0);
+  return [{
+    card_amount: rows.reduce((t, o) => t + n(o.card_amount), 0),
+    cash_amount: rows.reduce((t, o) => t + n(o.cash_amount), 0),
+    revenue: rows.reduce((t, o) => t + (n(o.card_amount) + n(o.cash_amount) > 0 ? n(o.card_amount) + n(o.cash_amount) : n(o.total_amount)), 0),
+    order_count: rows.length,
+  }];
+}
 
 function query(table: string) {
   const filters: ((row: Row) => boolean)[] = [];
@@ -31,7 +45,7 @@ function query(table: string) {
     limit: (n: number) => { to = from + n - 1; return builder; },
     maybeSingle: () => { single = true; return builder; },
     then: (resolve: (v: unknown) => unknown, reject?: (e: unknown) => unknown) => {
-      const isMonthly = table === 'toss_orders';
+      const isMonthly = false;
       if (isMonthly) { mockActiveMonthly += 1; mockMaxActiveMonthly = Math.max(mockMaxActiveMonthly, mockActiveMonthly); }
       return Promise.resolve().then(() => {
         if (isMonthly) mockActiveMonthly -= 1;
@@ -119,10 +133,20 @@ beforeEach(() => {
   mockMaxActiveMonthly = 0;
   mockAccessError = null;
   mockTableErrors = {};
+  mockTotalsMode = 'ok';
   (supabase.from as jest.Mock).mockImplementation((table: string) => { mockCalls.push(table); return query(table); });
-  (supabase.rpc as jest.Mock).mockImplementation(async (name: string, args: { p_year_month?: string }) => {
+  (supabase.rpc as jest.Mock).mockImplementation(async (name: string, args: { p_year_month?: string; p_store_id: string; p_from: string; p_to: string }) => {
     mockCalls.push(`rpc:${name}`);
     if (name === 'assert_store_finance_access') return { data: null, error: mockAccessError };
+    if (name === 'get_pos_order_totals') {
+      mockActiveMonthly += 1; mockMaxActiveMonthly = Math.max(mockMaxActiveMonthly, mockActiveMonthly);
+      await Promise.resolve();
+      mockActiveMonthly -= 1;
+      if (mockTotalsMode === 'missing') return { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.get_pos_order_totals' } };
+      if (mockTotalsMode === 'empty') return { data: [], error: null };
+      if (typeof mockTotalsMode === 'object') return { data: null, error: mockTotalsMode };
+      return { data: mockServerOrderTotals(args), error: null };
+    }
     if (name === 'get_effective_expense_rows') {
       // 서버 계산 결과를 흉내 낸다: 5월 월세를 6월부터 이어받는다.
       const month = args.p_year_month!;
@@ -170,8 +194,9 @@ it('연간 손익은 권한 확인·직원·급여 이력·매입·비용·급�
   for (const table of ['employees', 'employee_wage_history', 'manual_sales', 'purchases', 'expenses', 'payroll', 'daily_labor_entries', 'stores', 'industrial_accident_rates']) {
     expect([table, count(table)]).toEqual([table, 1]);
   }
-  // 영업일 경계가 있는 POS 주문과 서버 계산 유효 고정비만 달마다 묻는다.
-  expect(count('toss_orders')).toBe(11);
+  // 영업일 경계가 있는 POS 주문 합계와 서버 계산 유효 고정비만 달마다 묻는다. 주문 원본 행은 받지 않는다(A6).
+  expect(count('rpc:get_pos_order_totals')).toBe(11);
+  expect(count('toss_orders')).toBe(0);
   expect(count('rpc:get_effective_expense_rows')).toBe(11);
   expect(mockCalls).toHaveLength(1 + 9 + 22);
   expect(mockMaxActiveMonthly).toBeLessThanOrEqual(2);
@@ -190,4 +215,30 @@ it('지난 해는 12달 모두 계산하고 산재 업종이 없으면 요율 �
   expect(mockCalls.includes('industrial_accident_rates')).toBe(false);
   expect(yearly[11].data.revenue).toBe(5000 + 999999);
   await expect(getProfitLossByMonth('store', '2025-12', '23:00', asOf)).resolves.toEqual(yearly[11].data);
+});
+
+it('서버 합계 함수가 없는 서버(PGRST202)에서만 주문 원본으로 계산하고, 결과는 서버 합계와 같다', async () => {
+  const viaServer = await getYearlyProfitLoss('store', 2026, '23:00', asOf);
+  mockTotalsMode = 'missing'; mockCalls = [];
+  const viaRows = await getYearlyProfitLoss('store', 2026, '23:00', asOf);
+  expect(viaRows).toEqual(viaServer);
+  expect(mockCalls.filter(c => c === 'toss_orders')).toHaveLength(11);
+  // 월별도 같다(영업일 경계·다른 매장·취소 주문·카드/현금 칸 없는 예전 주문 포함).
+  await expect(getProfitLossByMonth('store', '2026-01', '23:00', asOf)).resolves.toEqual(viaServer[0].data);
+  expect(viaServer[0].data).toMatchObject({ cardRevenue: 10000 + 100000, cashRevenue: 20000 + 5000, hasRevenueRecords: true });
+});
+
+it('합계 함수의 권한·연결 오류는 원본 조회로 우회하지 않고, 빈 응답을 0원으로 채우지 않는다', async () => {
+  mockTotalsMode = { code: '42501', message: 'FINANCIAL_SHARING_DENIED' };
+  await expect(getProfitLossByMonth('store', '2026-01', '23:00', asOf)).rejects.toEqual({ code: '42501', message: 'FINANCIAL_SHARING_DENIED' });
+  expect(mockCalls.includes('toss_orders')).toBe(false);
+  mockTotalsMode = 'empty';
+  await expect(getProfitLossByMonth('store', '2026-01', '23:00', asOf)).rejects.toThrow('POS 매출 합계');
+});
+
+it('합계 함수는 앱의 기존 조회와 같은 영업일 범위(마감 시각 기준, 끝 포함)로 묻는다', async () => {
+  await getProfitLossByMonth('store', '2026-02', '23:00', asOf);
+  expect(supabase.rpc).toHaveBeenCalledWith('get_pos_order_totals', {
+    p_store_id: 'store', p_from: new Date('2026-02-01T23:00:00+09:00').toISOString(), p_to: new Date('2026-03-01T23:00:00+09:00').toISOString(),
+  });
 });

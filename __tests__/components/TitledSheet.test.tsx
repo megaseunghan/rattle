@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { KeyboardAvoidingView, Text } from 'react-native';
+import { Alert, KeyboardAvoidingView, Text } from 'react-native';
 import { TitledSheet } from '../../lib/components/ui/TitledSheet';
 
 // 작은 화면(iPhone SE 375×667)에서 키보드가 뜨면 시트 제목·닫기가 상태 표시줄 위·화면 밖으로 밀리던 문제(2026-12-02 시뮬레이터 확인).
@@ -82,6 +82,58 @@ describe('제목 있는 아래 시트', () => {
       mockSheetModalProps.mock.lastCall[0].onRequestClose();
       expect(onBack).toHaveBeenCalledTimes(3);
       expect(onClose).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('적던 내용이 있을 때(dirty) 닫기 확인 — UX 검토 2·3번', () => {
+    type Button = { text: string; onPress?: () => void };
+    afterEach(() => jest.restoreAllMocks());
+    function renderDirty(onClose = jest.fn()) {
+      render(<TitledSheet visible dirty title="소득세" onClose={onClose}><Text>본문</Text></TitledSheet>);
+      return onClose;
+    }
+
+    it('닫기·덮개 누르기·Android 뒤로 단추 모두 공통 문구로 먼저 묻는다', () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const onClose = renderDirty();
+      const [backdrop, closeButton] = screen.getAllByRole('button', { name: '닫기' });
+      fireEvent.press(closeButton);
+      fireEvent.press(backdrop);
+      mockSheetModalProps.mock.lastCall[0].onRequestClose();
+      expect(alert).toHaveBeenCalledTimes(3);
+      const [title, message, buttons] = alert.mock.calls[0] as [string, string, Button[]];
+      expect(title).toBe('적은 내용을 버릴까요?');
+      expect(message).toBe('저장하지 않은 내용은 사라져요.');
+      expect(buttons.map(b => b.text)).toEqual(['계속 적기', '버리기']);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('계속 적기는 시트를 그대로 두고, 버리기를 골라야 닫는다', () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const onClose = renderDirty();
+      fireEvent.press(screen.getAllByRole('button', { name: '닫기' })[1]);
+      const buttons = alert.mock.calls[0][2] as Button[];
+      buttons[0].onPress?.();
+      expect(onClose).not.toHaveBeenCalled();
+      buttons[1].onPress?.();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('dirty를 넘기지 않은 기존 시트는 묻지 않고 바로 닫는다', () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const onClose = renderSheet();
+      fireEvent.press(screen.getAllByRole('button', { name: '닫기' })[0]);
+      expect(alert).not.toHaveBeenCalled();
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it('onBack(같은 시트 안 앞 단계)은 dirty여도 묻지 않는다', () => {
+      const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const onBack = jest.fn();
+      render(<TitledSheet visible dirty title="2단계" onClose={jest.fn()} onBack={onBack}><Text>본문</Text></TitledSheet>);
+      fireEvent.press(screen.getAllByRole('button', { name: '뒤로' })[0]);
+      expect(alert).not.toHaveBeenCalled();
+      expect(onBack).toHaveBeenCalledTimes(1);
     });
   });
 });

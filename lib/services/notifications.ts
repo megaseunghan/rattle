@@ -32,7 +32,14 @@ export function preferenceKeyOf(notification: Pick<AppNotification, 'category'>)
 }
 
 /** 근태 알림은 서버가 만드는 종류만 보여 준다(기기 바뀜은 2026-12-03 권한 표: 사장·점장에게 알림). */
-const SHOWN_ATTENDANCE_TYPES = new Set(['attendance_missing_checkout', 'attendance_labor_failed', 'attendance_device_changed']);
+const SHOWN_ATTENDANCE_TYPES = ['attendance_missing_checkout', 'attendance_labor_failed', 'attendance_device_changed'] as const;
+const SHOWN_ATTENDANCE_TYPE_SET = new Set<string>(SHOWN_ATTENDANCE_TYPES);
+
+/**
+ * 알림 목록 한 번에 받는 개수(아키텍처 A3·RN P8, 2026-12-04). 예전에는 매장 알림 전체를 받아 매분 다시 읽었다.
+ * 화면 한 장에 보이는 소식은 수십 건이므로 최근 50건을 받고 나머지는 '더 보기'로 이어 받는다.
+ */
+export const NOTIFICATION_PAGE_SIZE = 50;
 
 type NotificationError = { code?: string; message?: string; details?: string; hint?: string };
 const DISMISSAL_UPDATE_MESSAGE = '알림 삭제를 위한 서버 업데이트가 필요해요.';
@@ -44,14 +51,68 @@ function missingDismissals(error: NotificationError): boolean {
     || (error.code === 'PGRST200' && description.includes('notifications'));
 }
 
-export async function getNotifications(storeId: string, category?: NotificationCategory, allowFinancial = true): Promise<AppNotification[]> {
+/** 이 사람이 볼 알림의 범위. 목록·안 읽은 수가 같은 조건을 서버 필터로 건다. */
+export interface NotificationAudience {
+  allowFinancial: boolean;
+  canManageStore: boolean;
+  preferences: NotificationPreferences;
+}
+
+export interface NotificationPage {
+  items: AppNotification[];
+  hasMore: boolean;
+  /** 다음 '더 보기'가 시작할 서버 순번. 본인이 지운 알림은 서버 목록에서도 빠지므로 지울 때마다 하나씩 줄인다. */
+  nextOffset: number;
+}
+
+const CATEGORY_BY_PREFERENCE: Record<NotificationPreferenceKey, NotificationCategory> = {
+  stock_low: 'stock', attendance: 'attendance', member_requests: 'members',
+};
+
+/** 손익 권한이 있어야 보이는 종류. 'profit'은 서버 정책(financial_notification_gate)에만 남은 예전 종류다. */
+const FINANCIAL_CATEGORIES = ['sales', 'profit'] as const;
+
+/** 이 사람에게 보이지 않는 종류. 손익 권한·관리자 여부·내가 꺼 둔 알림. */
+function hiddenCategories(audience: NotificationAudience): string[] {
+  const hidden = new Set<string>();
+  if (!audience.allowFinancial) FINANCIAL_CATEGORIES.forEach(category => hidden.add(category));
+  if (!audience.canManageStore) hidden.add('members');
+  for (const [key, category] of Object.entries(CATEGORY_BY_PREFERENCE) as [NotificationPreferenceKey, NotificationCategory][]) {
+    if (!audience.preferences[key]) hidden.add(category);
+  }
+  return [...hidden].sort();
+}
+
+/** 서버 필터로 거르지만 같은 조건을 한 번 더 건다(목록에 다른 종류가 섞이지 않게). */
+function isVisible(notification: Pick<AppNotification, 'category' | 'type'>, hidden: readonly string[]): boolean {
+  if (hidden.includes(notification.category)) return false;
+  return notification.category !== 'attendance' || SHOWN_ATTENDANCE_TYPE_SET.has(notification.type);
+}
+
+// supabase-js 필터 빌더의 공통 부분만 쓴다(목록·개수 조회가 같은 조건을 건다).
+interface AudienceFilterable<T> {
+  not(column: string, operator: string, value: string): T;
+  or(filters: string): T;
+}
+function filterAudience<T extends AudienceFilterable<T>>(query: T, hidden: readonly string[]): T {
+  const scoped = hidden.length ? query.not('category', 'in', `(${hidden.join(',')})`) : query;
+  return scoped.or(`category.neq.attendance,type.in.(${SHOWN_ATTENDANCE_TYPES.join(',')})`);
+}
+
+/**
+ * 알림 목록 한 쪽(최근 순 50건). 본인이 지운 알림·숨긴 근태 종류·볼 수 없는 종류는 서버에서 뺀다.
+ * offset은 이전 쪽의 nextOffset. 51건을 물어 다음 쪽이 있는지 본다.
+ */
+export async function getNotificationPage(storeId: string, audience: NotificationAudience, offset = 0): Promise<NotificationPage> {
+  const hidden = hiddenCategories(audience);
   const load = (includeDismissals: boolean) => {
-    let query = supabase.from('notifications')
+    let query = filterAudience(supabase.from('notifications')
       .select(includeDismissals ? '*, notification_dismissals(notification_id)' : '*')
-      .eq('store_id', storeId).order('created_at', { ascending: false });
-    if (!allowFinancial) query = query.neq('category', 'sales').neq('category', 'profit');
-    if (category) query = query.eq('category', category);
-    return query;
+      .eq('store_id', storeId), hidden);
+    // 본인 숨김 표식(RLS로 내 것만 보임)이 없는 알림만.
+    if (includeDismissals) query = query.is('notification_dismissals', null);
+    return query.order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(offset, offset + NOTIFICATION_PAGE_SIZE);
   };
   let result = await load(true);
   // An older server keeps its readable list until the additive migration is applied.
@@ -59,8 +120,25 @@ export async function getNotifications(storeId: string, category?: NotificationC
   if (result.error && missingDismissals(result.error)) result = await load(false);
   if (result.error) throw new Error(result.error.message);
   const rows = (result.data ?? []) as unknown as (AppNotification & { notification_dismissals?: { notification_id: string }[] })[];
-  return rows.filter(row => !row.notification_dismissals?.length
-    && (row.category !== 'attendance' || SHOWN_ATTENDANCE_TYPES.has(row.type))).map(({ notification_dismissals: _dismissals, ...notification }) => notification);
+  const page = rows.slice(0, NOTIFICATION_PAGE_SIZE);
+  return {
+    items: page.filter(row => !row.notification_dismissals?.length && isVisible(row, hidden))
+      .map(({ notification_dismissals: _dismissals, ...notification }) => notification),
+    hasMore: rows.length > NOTIFICATION_PAGE_SIZE,
+    nextOffset: offset + page.length,
+  };
+}
+
+/** 탭 배지의 안 읽은 알림 수. 행은 받지 않고 개수만 센다(목록과 같은 조건). */
+export async function countUnreadNotifications(storeId: string, audience: NotificationAudience): Promise<number> {
+  const query = filterAudience(supabase.from('notifications')
+    .select('id, notification_dismissals(notification_id)', { count: 'exact', head: true })
+    .eq('store_id', storeId).eq('is_read', false), hiddenCategories(audience));
+  const { count, error } = await query.is('notification_dismissals', null);
+  if (error) throw new Error(error.message || '알림 개수를 확인하지 못했어요.');
+  // 개수를 받지 못한 응답을 '알림 없음(0)'으로 바꾸지 않는다.
+  if (typeof count !== 'number') throw new Error('알림 개수를 확인하지 못했어요.');
+  return count;
 }
 
 /** Permanently hides an event for the authenticated user; the shared event is preserved. */
@@ -123,24 +201,10 @@ export async function setNotificationPreference(storeId: string, userId: string,
   if (error) throw missingPreferences(error) ? new UserFacingError(PREFERENCES_UPDATE_MESSAGE) : new Error(error.message);
 }
 
-/** 내가 꺼 둔 알림을 뺀 목록. 목록과 안 읽은 수가 같은 결과를 쓴다. */
-export function filterByPreferences(notifications: AppNotification[], preferences: NotificationPreferences): AppNotification[] {
-  return notifications.filter(notification => {
-    const key = preferenceKeyOf(notification);
-    return key === null || preferences[key];
-  });
-}
-
-/** 알림 화면·탭 배지가 읽는 목록. 사람별 설정 표가 아직 없는 서버면 모두 켜짐으로 보여 준다(그 밖의 오류는 그대로 실패). */
-export async function getMyNotifications(storeId: string, userId: string, allowFinancial: boolean): Promise<AppNotification[]> {
-  const [notifications, preferences] = await Promise.all([
-    getNotifications(storeId, undefined, allowFinancial),
-    getNotificationPreferences(storeId, userId).catch((error: unknown) => {
-      if (error instanceof UserFacingError && error.message === PREFERENCES_UPDATE_MESSAGE) return defaultPreferences();
-      throw error;
-    }),
-  ]);
-  return filterByPreferences(notifications, preferences);
+/** 설정 읽기 실패가 '설정 표가 아직 없는 서버'면 모두 켜짐으로 본다. 그 밖의 오류(권한·연결)는 그대로 던진다. */
+export function preferencesOrDefault(error: unknown): NotificationPreferences {
+  if (error instanceof UserFacingError && error.message === PREFERENCES_UPDATE_MESSAGE) return defaultPreferences();
+  throw error;
 }
 
 /**
