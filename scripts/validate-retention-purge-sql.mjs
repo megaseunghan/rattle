@@ -515,6 +515,21 @@ await db.exec('DROP TRIGGER qa_block_member ON public.store_members');
 await one('SELECT private.run_retention_purge()');
 check([await one('SELECT user_id, name FROM public.employees WHERE id = $1', [id(39)]), await exists('public.store_members', id(415))],
   [{ user_id: null, name: '(퇴사 직원)' }, false], 'next run deletes member row then unlinks');
+// 남은 명세가 있는 퇴사 6년 직원의 멤버 행은 지우지 않고 연결도 끊지 않는다. 같은 계정의 대기 재신청 행은 연결 끊기를 막지 않는다.
+await db.exec("SET qa.is_admin = 'on'");
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상명세남음', false), ($4, $2, $5, '가상재신청6년', false)`,
+  [id(43), store, id(44), id(45), id(46)]);
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name) VALUES ($1, $2, $3, 'approved', '가상명세남음'), ($4, $2, $5, 'pending', '가상재신청6년')`,
+  [id(417), store, id(44), id(418), id(46)]);
+await db.query(`INSERT INTO public.payroll(id, store_id, employee_id, year_month) VALUES ($1, $2, $3, ${m(1)})`, [id(118), store, id(43)]);
+await db.exec(`SET qa.is_admin = 'off';
+  ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
+  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id IN ('${id(43)}', '${id(45)}');
+  ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;`);
+await one('SELECT private.run_retention_purge()');
+check([await exists('public.store_members', id(417)), (await one('SELECT user_id IS NOT NULL AS l FROM public.employees WHERE id = $1', [id(43)])).l,
+  await exists('public.store_members', id(418)), (await one('SELECT user_id FROM public.employees WHERE id = $1', [id(45)])).user_id],
+  [true, true, true, null], 'payroll remains: member kept and linked; pending reapply kept and does not block unlink');
 // 관리자 멤버 행(신청 이름·연락처·신청서 사본 있음, 빠진 시각 없음) + 6년 전 퇴사한 연결 직원: 한 번 실행으로 멤버 행을 비우고(빠진 시각은 그대로)
 // 신청서 사본을 지운 뒤 직원 행 계정 연결을 끊는다(조용히 영원히 미뤄지지 않음).
 await db.exec("SET qa.is_admin = 'on'");
