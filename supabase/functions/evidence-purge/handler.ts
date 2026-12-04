@@ -1,7 +1,11 @@
 type Authentication = { verify(token: string): Promise<boolean> } | { token: string };
+/** 매장 파기 때 함께 지울 다른 버킷의 파일(지금은 레시피 사진, 20261204221000). */
+export type StoreFile = { bucket_id: string; path: string };
 type Dependencies = Authentication & {
   claim(): Promise<string[]>;
   remove(paths: string[]): Promise<void>;
+  claimStoreFiles?(): Promise<StoreFile[]>;
+  removeStoreFiles?(files: StoreFile[]): Promise<void>;
 }
 
 export async function verifyPurgeSignature(token: string, secret: string | undefined, now = Date.now()) {
@@ -25,8 +29,19 @@ export function createEvidencePurgeHandler(deps: Dependencies) {
       if (!token || !('verify' in deps ? await deps.verify(token) : token === deps.token)) {
         return new Response(null, { status: 401 });
       }
-      const paths = await deps.claim();
-      if (paths.length) await deps.remove(paths);
+      // 증빙과 레시피 사진은 서로 막지 않게 둘 다 시도하고, 하나라도 실패하면 503으로 알린다(다음 날 다시 시도).
+      const results = await Promise.allSettled([
+        (async () => {
+          const paths = await deps.claim();
+          if (paths.length) await deps.remove(paths);
+        })(),
+        (async () => {
+          if (!deps.claimStoreFiles || !deps.removeStoreFiles) return;
+          const files = await deps.claimStoreFiles();
+          if (files.length) await deps.removeStoreFiles(files);
+        })(),
+      ]);
+      if (results.some(r => r.status === 'rejected')) return new Response(null, { status: 503 });
       return new Response(null, { status: 204 });
     } catch { return new Response(null, { status: 503 }); }
   };
