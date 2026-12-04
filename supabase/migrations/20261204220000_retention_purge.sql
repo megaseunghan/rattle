@@ -411,6 +411,12 @@ DECLARE
   -- 정정 요청의 날짜 = 고치려는 줄의 근무일 → 요청한 시각의 날짜 → 요청을 만든 날짜
   req_date CONSTANT text := 'coalesce((SELECT p.work_date FROM public.attendance_punches p WHERE p.id = %1$s.target_punch_id),'
     || ' (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date, (%1$s.created_at AT TIME ZONE ''Asia/Seoul'')::date) < $2';
+  -- 지울 정정 요청 = 날짜가 경계 전이고, 반영 실패한 날과 이어지지 않은 요청. 반영 실패한 날의 승인된 요청은 다시 반영할 때
+  -- 출근·퇴근 짝(attendance_shift_partner)의 근거라 남긴다(고치려는 줄·반영된 줄의 근무일 또는 요청한 시각의 날짜로 본다).
+  req_old CONSTANT text := '(' || req_date || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync fw WHERE fw.employee_id = %1$s.employee_id'
+    || ' AND fw.state = ''failed'' AND (fw.work_date = (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date'
+    || ' OR fw.work_date IN (SELECT fp.work_date FROM public.attendance_punches fp'
+    || ' WHERE fp.id IN (%1$s.target_punch_id, %1$s.applied_punch_id, %1$s.paired_applied_punch_id)))))';
   emp_gone text; result jsonb;
   ready text;
   -- 출퇴근 알림의 가린 문구(20261119131000 refresh_attendance_notifications와 같은 모양, 이름만 '(퇴사 직원)').
@@ -448,13 +454,15 @@ BEGIN
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work', 'public.payroll_daily_work',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work t WHERE t.work_date < $2'
       -- 반영 실패 때 실제 함수는 daily_work_id를 비우므로(20261119130000) 실패한 날은 직원·근무일로도 지킨다.
-      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id'
-      ||   ' OR (w.employee_id = t.employee_id AND w.work_date = t.work_date AND w.state = ''failed''))'
+      -- 두 조건을 나눠야 각각 인덱스·해시 반조인을 쓴다.
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.daily_work_id = t.id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w'
+      ||   ' WHERE w.employee_id = t.employee_id AND w.work_date = t.work_date AND w.state = ''failed'')'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_daily_work_history', 'public.payroll_daily_work_history',
       'SELECT t.ctid AS row_ref FROM public.payroll_daily_work_history t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_correction_requests', 'public.attendance_correction_requests',
-      'SELECT t.ctid AS row_ref FROM public.attendance_correction_requests t WHERE ' || format(req_date, 't') || live, NULL, v_dry, v_lim, ct, cd);
+      'SELECT t.ctid AS row_ref FROM public.attendance_correction_requests t WHERE ' || format(req_old, 't') || live, NULL, v_dry, v_lim, ct, cd);
     -- 출퇴근 원장: 원래 줄과 정정·무효 줄을 함께 지운다. 남는 줄은
     --   기간 안 줄이 가리키는 조상 줄, 남는 정정 요청이 가리키는 줄, 처리 안 된 출퇴근 알림이 가리키는 줄(지우면 알림이 CASCADE로
     --   같이 사라진다)과 그 줄들의 조상 줄이다(supersedes_id가 ON DELETE CASCADE라 조상을 지우면 남긴 줄도 지워진다).
@@ -464,7 +472,7 @@ BEGIN
       ||   'SELECT c.supersedes_id FROM public.attendance_punches c WHERE c.supersedes_id IS NOT NULL AND c.work_date >= $2'
       ||   ' UNION SELECT v.x FROM public.attendance_correction_requests r'
       ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id)) v(x)'
-      ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_date, 'r')
+      ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_old, 'r')
       ||   ' UNION SELECT n.attendance_punch_id FROM public.notifications n WHERE n.attendance_punch_id IS NOT NULL AND n.resolved_at IS NULL'
       -- 반영 실패한 날의 출퇴근 줄은 모두 남긴다(다시 반영할 때 출근·퇴근 짝이 필요하다).
       ||   ' UNION SELECT q.id FROM public.attendance_punches q JOIN private.attendance_work_sync w'
@@ -487,10 +495,13 @@ BEGIN
       ||   ' AND n.effective_date > t.effective_date AND n.effective_date <= $2)'
       || ' AND NOT (EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.employee_id AND e.is_active)'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history o WHERE o.employee_id = t.employee_id AND o.effective_date < t.effective_date))'
-      -- 반영 실패한 날에 적용되던 조건 줄은 남긴다(다시 반영할 때 그날 시급이 필요하다).
+      -- 반영 실패한 날에 적용되던 조건 줄은 남긴다(다시 반영할 때 그날 시급이 필요하다). 실제 선택(20261119130000)처럼
+      -- 그날 이전 조건이 없으면 가장 이른 줄을 쓰므로 그 줄도 남긴다.
       || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.employee_id = t.employee_id AND w.state = ''failed'''
-      ||   ' AND t.effective_date <= w.work_date AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history n2'
+      ||   ' AND ((t.effective_date <= w.work_date AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history n2'
       ||   ' WHERE n2.employee_id = t.employee_id AND n2.effective_date > t.effective_date AND n2.effective_date <= w.work_date))'
+      ||   ' OR (NOT EXISTS (SELECT 1 FROM public.employee_wage_history o2 WHERE o2.employee_id = t.employee_id AND o2.effective_date <= w.work_date)'
+      ||     ' AND NOT EXISTS (SELECT 1 FROM public.employee_wage_history o3 WHERE o3.employee_id = t.employee_id AND o3.effective_date < t.effective_date))))'
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'daily_labor_entries', 'public.daily_labor_entries',
       'SELECT t.ctid AS row_ref FROM public.daily_labor_entries t WHERE t.work_date < $2'

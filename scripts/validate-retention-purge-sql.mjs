@@ -182,7 +182,9 @@ await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, 
   ('${id(291)}', '${store}', '${emp.active}', ${y(6)} + 2, 'scan', NULL), ('${id(292)}', '${store}', '${emp.active}', ${y(6)} + 2, 'scan', NULL);
   INSERT INTO public.attendance_correction_requests(id, store_id, employee_id, target_punch_id, requested_time, created_at) VALUES
   ('${id(211)}', '${store}', '${emp.active}', '${id(201)}', ${ts(6)}, ${ts(6)}),
-  ('${id(212)}', '${store}', '${emp.active}', NULL, ${ts(1)}, ${ts(1)});
+  ('${id(212)}', '${store}', '${emp.active}', NULL, ${ts(1)}, ${ts(1)}),
+  -- 반영 실패한 날(y(6)+2)의 오래된 정정 요청은 다시 반영할 때 짝의 근거라 남는다.
+  ('${id(213)}', '${store}', '${emp.active}', NULL, (${y(6)} + 2)::timestamp AT TIME ZONE 'Asia/Seoul' + interval '9 hours', ${ts(6)});
   UPDATE public.attendance_correction_requests SET applied_punch_id = '${id(206)}' WHERE id = '${id(212)}';
   INSERT INTO public.attendance(id, store_id, employee_id, "timestamp", latitude, longitude) VALUES
   ('${id(221)}', '${store}', '${emp.active}', ${ts(6)}, 37.5, 127.0), ('${id(222)}', '${store}', '${emp.active}', ${ts(1)}, 37.5, 127.0);
@@ -434,7 +436,8 @@ check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209), i
 // 반영 실패한 날(291·292)의 출퇴근 줄은 다시 반영할 수 있게 모두 남는다.
 // 처리 안 된 출퇴근 알림이 가리키는 정정 줄(209)과 그 조상 줄(208)은 남고, 알림도 남는다.
 check(await exists('public.notifications', id(506)), true, 'open attendance notification not cascaded away');
-check([await exists('public.attendance_correction_requests', id(211)), await exists('public.attendance_correction_requests', id(212))], [false, true], 'correction request by original date');
+check([await exists('public.attendance_correction_requests', id(211)), await exists('public.attendance_correction_requests', id(212)),
+  await exists('public.attendance_correction_requests', id(213))], [false, true, true], 'correction request by original date; failed-date request kept');
 check((await one('SELECT applied_punch_id FROM public.attendance_correction_requests WHERE id = $1', [id(212)])).applied_punch_id, id(206), 'kept request still points at its punch');
 check([await exists('public.attendance', id(221)), await exists('public.attendance', id(222))], [false, true], 'legacy GPS attendance purged by date');
 check([await exists('public.attendance_corrections', id(231)), await exists('public.schedule_requests', id(241)), await exists('public.schedule_requests', id(242))],
@@ -601,7 +604,8 @@ await db.exec(`SET qa.is_admin = 'off';
   ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
   UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(47)}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
-  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${id(47)}', '${store}', '2020-03-09', 'failed');
+  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${id(47)}', '${store}', '2020-03-09', 'failed'),
+  ('${id(47)}', '${store}', '2017-05-01', 'failed');
   INSERT INTO public.employee_wage_history(id, store_id, employee_id, effective_date) VALUES
   ('${id(264)}', '${store}', '${id(47)}', '2018-01-01'), ('${id(265)}', '${store}', '${id(47)}', '2020-01-01'), ('${id(266)}', '${store}', '${id(47)}', '2021-01-01');
   INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_work_date) VALUES
@@ -612,10 +616,11 @@ const failedState = async () => [await one('SELECT name, user_id IS NOT NULL AS 
 await one('SELECT private.run_retention_purge()');
 check(await failedState(), [{ name: '가상반영실패', linked: true, wage: true }, true, { masked: false, resolved: false }], 'failed sync left: resigned 5y step waits entirely');
 const wageIds = async () => (await db.query('SELECT id FROM public.employee_wage_history WHERE employee_id = $1 ORDER BY effective_date', [id(47)])).rows.map(r => r.id);
-check(await wageIds(), [id(265), id(266)], 'wage row in effect on the failed date kept (older replaced row deleted)');
+check(await wageIds(), [id(264), id(265), id(266)], 'wage rows used on failed dates kept (in effect on 2020-03-09; earliest for 2017 date before any row)');
 await db.exec(`UPDATE private.attendance_work_sync SET state = 'completed' WHERE employee_id = '${id(47)}'`);
 await one('SELECT private.run_retention_purge()');
 check(await failedState(), [{ name: '(퇴사 직원)', linked: false, wage: false }, false, { masked: true, resolved: true }], 'after failed sync handled: next run masks, deletes member, unlinks, resolves notice');
+await one('SELECT private.run_retention_purge()');  // batch_limit = 1 (위 부분 실행 검사)이라 한 번 더
 check(await wageIds(), [], 'after failed sync handled: remaining wage rows deleted');
 
 // 경계: 모든 근무 기록은 그 날짜가 속한 달이 끝난 날이 기준 날짜(서울 오늘 - 5년) 전일 때만 지운다(사용자 결정 12-04).
