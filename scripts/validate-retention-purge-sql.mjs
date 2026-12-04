@@ -27,7 +27,7 @@ const count = async (table, where = 'true', params = []) => (await one(`SELECT c
 const exists = async (table, rowId) => (await count(table, 'id = $1', [rowId])) === 1;
 
 const store = id(1), deletedStore = id(2), purgeStore = id(3);
-const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15), left: id(16), stale: id(17), fresh: id(18), stale2: id(19), resignedDel: id(20), noEmp: id(35) };
+const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15), left: id(16), stale: id(17), fresh: id(18), stale2: id(19), resignedDel: id(20), noEmp: id(35), resigned6y: id(36), exOwner: id(37) };
 const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id(24), deletedStoreEmp: id(25), reapply4y: id(26), leftEmp: id(27), resigned6y: id(31), resigned6yPay: id(32) };
 
 // 날짜는 실행 시점 기준. y(n) = n년 전(서울 날짜), m(n) = n년 전 달의 'YYYY-MM'.
@@ -68,7 +68,7 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE TABLE public.payroll_daily_work_history(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL, employee_id uuid NOT NULL,
     work_date date NOT NULL, changed_at timestamptz NOT NULL DEFAULT now());
   CREATE TABLE private.attendance_work_sync(employee_id uuid NOT NULL, store_id uuid NOT NULL, work_date date NOT NULL,
-    daily_work_id uuid REFERENCES public.payroll_daily_work(id) ON DELETE SET NULL, updated_at timestamptz NOT NULL DEFAULT now(),
+    daily_work_id uuid REFERENCES public.payroll_daily_work(id) ON DELETE SET NULL, state text NOT NULL DEFAULT 'completed', updated_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY(employee_id, work_date));
   -- SET NULL로 동기화 행이 바뀌면 실제로는 알림 갱신 트리거가 돈다. 파기가 이 UPDATE를 만들지 않는지 본다.
   CREATE TABLE private.qa_sync_updates(n int);
@@ -89,7 +89,7 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
     requested_at timestamptz NOT NULL DEFAULT now(), reviewed_at timestamptz);
   CREATE TABLE public.employee_wage_history(id uuid PRIMARY KEY, store_id uuid NOT NULL, employee_id uuid NOT NULL, effective_date date NOT NULL);
   CREATE TABLE public.daily_laborers(id uuid PRIMARY KEY, store_id uuid NOT NULL, name text NOT NULL, phone text, bank_name text, account_number text,
-    weekday_wage integer, weekend_wage integer, memo text, created_at timestamptz NOT NULL DEFAULT now());
+    weekday_wage integer, weekend_wage integer, memo text, is_active boolean NOT NULL DEFAULT true, created_at timestamptz NOT NULL DEFAULT now());
   CREATE TABLE public.daily_labor_payments(id uuid PRIMARY KEY, store_id uuid NOT NULL, laborer_id uuid NOT NULL REFERENCES public.daily_laborers(id) ON DELETE RESTRICT,
     paid_on date NOT NULL);
   CREATE TABLE public.daily_labor_entries(id uuid PRIMARY KEY, store_id uuid NOT NULL, laborer_id uuid NOT NULL REFERENCES public.daily_laborers(id) ON DELETE RESTRICT,
@@ -98,7 +98,7 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
     created_by uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
   CREATE FUNCTION private.guard_daily_labor_entry() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN coalesce(NEW, OLD); END $$;
   CREATE TABLE public.store_members(id uuid PRIMARY KEY, store_id uuid NOT NULL, user_id uuid NOT NULL, status text NOT NULL,
-    applicant_name text, phone text, user_email text, UNIQUE(store_id, user_id));
+    applicant_name text, phone text, user_email text, role text NOT NULL DEFAULT 'member', UNIQUE(store_id, user_id));
   CREATE TABLE public.store_join_profiles(member_id uuid PRIMARY KEY REFERENCES public.store_members(id) ON DELETE CASCADE, store_id uuid NOT NULL,
     applicant_user_id uuid NOT NULL, bank_name text NOT NULL, account_number text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
   CREATE TABLE public.notifications(id uuid PRIMARY KEY, store_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
@@ -130,10 +130,10 @@ await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_act
   ($5, $10, NULL, '가상삭제매장', true, '01000000005', '가상은행', 'enc:v1:5555:e'),
   ($11, $6, $12, '가상재신청', false, NULL, NULL, NULL),
   ($13, $6, $14, '가상빠짐', true, NULL, NULL, NULL),
-  ($15, $6, NULL, '가상퇴사6년', false, '01000000031', '가상은행', 'enc:v1:3131:f'),
+  ($15, $6, $17, '가상퇴사6년', false, '01000000031', '가상은행', 'enc:v1:3131:f'),
   ($16, $6, NULL, '가상퇴사6년명세', false, '01000000032', NULL, NULL)`,
   [emp.active, emp.resigned4y, emp.resigned1y, emp.legacy, emp.deletedStoreEmp, store, user.active, user.e2, user.e3, deletedStore, emp.reapply4y, user.reapply,
-   emp.leftEmp, user.left, emp.resigned6y, emp.resigned6yPay]);
+   emp.leftEmp, user.left, emp.resigned6y, emp.resigned6yPay, user.resigned6y]);
 await db.query(`UPDATE public.employees SET base_salary = 2000000, non_taxable = 100000 WHERE id = $1`, [emp.resigned6y]);
 await db.query(`UPDATE public.employees SET hourly_wage = 10000 WHERE id = $1`, [emp.resigned6yPay]);
 
@@ -150,11 +150,13 @@ await db.exec(`INSERT INTO public.payroll_work_submissions(id, store_id, employe
   ('${store}', '${emp.active}', ${m(6)}, 'UPDATE', ${ts(6)}), ('${store}', '${emp.active}', ${m(1)}, 'UPDATE', ${ts(1)});
   INSERT INTO public.payroll_daily_work(id, store_id, employee_id, work_date) VALUES
   ('${id(121)}', '${store}', '${emp.active}', ${y(6)}), ('${id(122)}', '${store}', '${emp.active}', ${y(6)} + 1),
-  ('${id(123)}', '${store}', '${emp.active}', ${y(1)});
+  ('${id(123)}', '${store}', '${emp.active}', ${y(1)}), ('${id(124)}', '${store}', '${emp.active}', ${y(6)} + 2);
   INSERT INTO public.payroll_daily_work_history(store_id, employee_id, work_date) VALUES
   ('${store}', '${emp.active}', ${y(6)}), ('${store}', '${emp.active}', ${y(1)});
   INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, daily_work_id) VALUES
-  ('${emp.active}', '${store}', ${y(6)}, '${id(121)}'), ('${emp.active}', '${store}', ${y(1)}, '${id(122)}');`);
+  ('${emp.active}', '${store}', ${y(6)}, '${id(121)}'), ('${emp.active}', '${store}', ${y(1)}, '${id(122)}');
+  -- 반영 실패 기록(처리 안 된 '인건비 반영 실패' 알림의 근거)은 기간이 지나도 남고, 가리키는 일별 근무도 남는다.
+  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, daily_work_id, state) VALUES ('${emp.active}', '${store}', ${y(6)} + 2, '${id(124)}', 'failed');`);
 
 // 출퇴근: 같은 날 정정 묶음(원래 줄 + 정정 줄) / 기간 안 정정 줄이 가리키는 옛 줄 / 남는 정정 요청이 가리키는 옛 줄 / 최근 줄
 await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source, supersedes_id) VALUES
@@ -210,9 +212,12 @@ await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, 
   ($10, $3, $11, 'pending', '가상재신청', '01000000006', 'qa-reapply@example.invalid'),
   ($12, $3, $13, 'approved', '가상빠짐', '01000000007', 'qa-left@example.invalid'), ($14, $3, $15, 'pending', '가상오래대기', '01000000008', 'qa-stale@example.invalid'),
   ($16, $3, $17, 'pending', '가상대기수정', '01000000010', 'qa-stale2@example.invalid'),
-  ($18, $3, $19, 'approved', '가상직원없는멤버', '01000000011', NULL)`,
+  ($18, $3, $19, 'approved', '가상직원없는멤버', '01000000011', NULL), ($20, $3, $21, 'approved', '가상퇴사6년', '01000000036', 'qa-r6@example.invalid')`,
   [id(401), id(402), store, user.e2, user.e3, id(403), id(404), user.active, user.owner, id(405), user.reapply, id(406), user.left, id(407), user.stale,
-   id(409), user.stale2, id(411), user.noEmp]);
+   id(409), user.stale2, id(411), user.noEmp, id(412), user.resigned6y]);
+// 소유권을 넘긴 이전 사장(관리자 멤버 행, 직원 행 없음)
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, role, applicant_name, phone) VALUES ($1, $2, $3, 'approved', 'admin', '가상이전사장', '01000000037')`,
+  [id(413), store, user.exOwner]);
 await db.query(`INSERT INTO public.store_join_profiles(member_id, store_id, applicant_user_id, bank_name, account_number) VALUES
   ($1, $3, $4, '가상은행', 'enc:v1:2222:b'), ($2, $3, $5, '가상은행', 'enc:v1:3333:c')`, [id(401), id(402), store, user.e2, user.e3]);
 // 대기 신청서: 4년 전 신청·수정 없음(행 전체 삭제) / 4년 전 신청·최근 신청서 수정(남음)
@@ -282,6 +287,7 @@ await db.query('DELETE FROM public.employees WHERE id = $1', [id(29)]);
 // 기존에 직원 행 없이 남은 승인 멤버는 적용 시각으로 채우고(추정 안 함), 소유자 본인 행은 비워 둔다.
 check(await one('SELECT (SELECT left_at = (SELECT legacy_resigned_basis FROM private.retention_settings) FROM public.store_members WHERE id = $1) AS a,'
   + ' (SELECT left_at IS NULL FROM public.store_members WHERE id = $2) AS b', [id(411), id(404)]), { a: true, b: true }, 'backfill left_at = apply time; owner row skipped');
+check((await one('SELECT left_at FROM public.store_members WHERE id = $1', [id(413)])).left_at, null, 'previous owner (admin member) not treated as left');
 // 이미 퇴사 처리된 직원 행을 나중에 지우면 빠진 시각은 삭제 시각이 아니라 퇴사 시각이다.
 await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name, phone, user_email)
   VALUES ($1, $2, $3, 'approved', '가상퇴사뒤삭제', '01000000012', 'qa-resdel@example.invalid')`, [id(410), store, user.resignedDel]);
@@ -353,8 +359,8 @@ check(matched, {
   attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 0, payroll_daily_work: 0, payroll_daily_work_history: 1,
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
-  employees: 3, store_members: 1, store_members_left: 2, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
-  employee_wage_history_resigned: 2, employees_identity: 2, daily_laborers_identity: 1,
+  employees: 3, store_members: 2, store_members_left: 2, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
+  employee_wage_history_resigned: 2, employees_identity: 1, daily_laborers_identity: 1, store_members_identity: 1,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -378,7 +384,8 @@ check([await exists('public.payroll_work_submissions', id(101)), await exists('p
 check([await exists('public.payroll_daily_work', id(121)), await exists('public.payroll_daily_work', id(122)), await exists('public.payroll_daily_work', id(123))],
   [false, true, true], 'daily work by work_date, referenced by live sync kept');
 check(await count('private.qa_sync_updates'), 0, 'no SET NULL updates on sync rows');
-check(await count('private.attendance_work_sync'), 1, 'old sync row deleted');
+check(await count('private.attendance_work_sync'), 2, 'old sync row deleted; failed sync kept');
+check(await exists('public.payroll_daily_work', id(124)), true, 'daily work behind a failed sync kept');
 check(await count('public.payroll_daily_work_history'), 1, 'old daily work history deleted');
 // 출퇴근: 같은 날 정정 묶음은 함께 지우고, 기간 안 정정 줄의 조상과 남는 정정 요청이 가리키는 줄은 남긴다.
 const punches = (await db.query('SELECT id FROM public.attendance_punches ORDER BY id')).rows.map(r => r.id);
@@ -400,18 +407,18 @@ check([await exists('public.daily_labor_entries', id(321)), await exists('public
 const contacts = (await db.query(`SELECT name, phone, bank_name, account_number, account_last4 FROM public.employees WHERE store_id = $1 ORDER BY id`, [store])).rows;
 check(contacts.map(r => [r.name, r.phone === null, r.account_number === null, r.account_last4 === null]), [
   ['가상재직', false, false, false], ['가상퇴사4년', true, true, true], ['가상퇴사1년', false, false, false], ['가상예전퇴사', false, false, false],
-  ['가상재신청', true, true, true], ['(퇴사 직원)', true, true, true], ['(퇴사 직원)', true, true, true]], 'employee contacts');
+  ['가상재신청', true, true, true], ['(퇴사 직원)', true, true, true], ['가상퇴사6년명세', true, true, true]], 'employee contacts');
 // 퇴사 5년: 이름 가림·급여 값 비움. 4년 전 퇴사자는 그대로.
 check((await db.query('SELECT id, name, base_salary::int AS b, non_taxable::int AS n, hourly_wage FROM public.employees WHERE id = ANY($1) ORDER BY id',
-  [[emp.resigned4y, emp.resigned6y, emp.resigned6yPay]])).rows.map(r => [r.name, r.b, r.n, r.hourly_wage]),
-  [['가상퇴사4년', 0, 0, null], ['(퇴사 직원)', 0, 0, null], ['(퇴사 직원)', 0, 0, null]], 'resigned 5y: name masked, pay values cleared');
+  [[emp.resigned4y, emp.resigned6y, emp.resigned6yPay]])).rows.map(r => [r.name, r.b, r.n, r.hourly_wage === null ? null : Number(r.hourly_wage)]),
+  [['가상퇴사4년', 0, 0, null], ['(퇴사 직원)', 0, 0, null], ['가상퇴사6년명세', 0, 0, 10000]], 'resigned 5y: name masked, pay values cleared; kept while payroll remains');
 // 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자·4년 전 매장에서 빠진 멤버·4년 된 대기 신청만 비운다. 이름은 남는다.
 //   최근 대기 재신청·재직자·1년 전 퇴사자·빠진 시각을 모르는 멤버(적용 시각 기준)는 그대로.
 const members = (await db.query('SELECT id, applicant_name, phone, user_email FROM public.store_members ORDER BY id')).rows;
 check(members.map(r => [r.id, r.applicant_name, r.phone === null, r.user_email === null]), [
   [id(401), '가상퇴사4년', true, true], [id(402), '가상퇴사1년', false, false], [id(403), '가상재직', false, false],
   [id(404), null, true, false], [id(405), '가상재신청', false, false], [id(406), '가상빠짐', true, true], [id(409), '가상대기수정', false, false],
-  [id(410), '가상퇴사뒤삭제', true, true], [id(411), '가상직원없는멤버', false, true]],
+  [id(410), '가상퇴사뒤삭제', true, true], [id(411), '가상직원없는멤버', false, true], [id(412), null, true, true], [id(413), '가상이전사장', false, true]],
   'store member contacts of resigned staff and left members; stale pending request deleted, recently edited one kept');
 check([await count('public.store_join_profiles', 'member_id = $1', [id(407)]), await count('public.store_join_profiles', 'member_id = $1', [id(409)])], [0, 1],
   'stale pending join profile deleted with its request');
@@ -420,8 +427,8 @@ check([await count('public.store_join_profiles', 'member_id = $1', [id(401)]), a
 const laborers = (await db.query('SELECT name, phone IS NULL AS gone FROM public.daily_laborers ORDER BY id')).rows;
 check(laborers.map(r => [r.name, r.gone]), [['(일용근로자)', true], ['가상일용최근', false], ['가상일용무근무옛', true], ['가상일용무근무새', false], ['가상일용4년', true]],
   'laborer contacts by last work date');
-check((await db.query('SELECT memo, weekday_wage, weekend_wage FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(301), id(302)]])).rows,
-  [{ memo: null, weekday_wage: null, weekend_wage: null }, { memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000 }], 'laborer 5y after last work: memo and wages cleared');
+check((await db.query('SELECT memo, weekday_wage, weekend_wage, is_active FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(301), id(302)]])).rows,
+  [{ memo: null, weekday_wage: null, weekend_wage: null, is_active: false }, { memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true }], 'laborer 5y after last work: memo and wages cleared');
 check((await db.query('SELECT id FROM public.notifications ORDER BY id')).rows.map(r => r.id), [id(502), id(503), id(504), id(506)], 'notifications 1y, open attendance task and deleted store kept');
 check(await count('public.personal_info_access_logs'), 2, 'access logs past retain_until deleted (deleted store too)');
 const toss = (await db.query('SELECT toss_merchant_id, owner_name, phone_number, raw_payload FROM public.toss_pending_installations ORDER BY toss_merchant_id')).rows;
@@ -515,5 +522,20 @@ check((await one('SELECT outcome FROM private.store_file_purge_attempts WHERE pa
 await rejects(db.query("SELECT public.record_store_file_purge_result('recipe-photos', 'x', 'bogus')"), /STORE_FILE_PURGE_OUTCOME_INVALID/, 'outcome validated');
 check((await one('SELECT public.purge_expired_deleted_stores() AS n')).n, 1, 'store purged after confirmed photo deletion');
 check([await count('public.stores', 'id = $1', [purgeStore]), await count('storage.objects', "bucket_id = 'recipe-photos'")], [0, 1], 'other store photo untouched');
+// 매장 없이 남은 사진은 경보(orphan)에 보인다.
+await db.query("INSERT INTO storage.objects(bucket_id, name) VALUES ('recipe-photos', $1)", [`${id(9)}/x/orphan.jpg`]);
+check((await db.query('SELECT issue FROM private.store_file_purge_alerts')).rows, [{ issue: 'orphan' }], 'orphan photo shows in alerts');
+await db.query("DELETE FROM storage.objects WHERE name = $1", [`${id(9)}/x/orphan.jpg`]);
+// 확인으로 적혔는데 파일이 남은 경로: 경보에 보이고, 다음 실행에서 다시 빌려 가며 '확인 안 됨'으로 되돌린다.
+const purgeStore2 = id(4), photoD = `${id(4)}/${id(603)}/dddddddd-dddd-4ddd-8ddd-dddddddddddd.jpg`;
+await db.query("INSERT INTO public.stores(id, owner_id, deleted_at, purge_after) VALUES ($1, $2, now() - interval '8 days', now() - interval '1 day')", [purgeStore2, user.owner]);
+await db.query("INSERT INTO storage.objects(bucket_id, name) VALUES ('recipe-photos', $1)", [photoD]);
+check((await db.query('SELECT path FROM public.claim_expired_store_file_paths()')).rows, [{ path: photoD }], 'claim new store photo');
+await db.query("SELECT public.record_store_file_purge_result('recipe-photos', $1, 'confirmed')", [photoD]);
+await db.query("UPDATE private.store_file_purge_attempts SET attempted_at = now() - interval '10 minutes' WHERE path = $1", [photoD]);
+check((await db.query('SELECT issue FROM private.store_file_purge_alerts')).rows, [{ issue: 'confirmed_but_present' }], 'confirmed but present shows in alerts');
+check((await one('SELECT public.purge_expired_deleted_stores() AS n')).n, 0, 'store purge waits while confirmed photo still exists');
+check((await db.query('SELECT path FROM public.claim_expired_store_file_paths()')).rows, [{ path: photoD }], 'confirmed-but-present photo re-claimed');
+check((await one('SELECT outcome FROM private.store_file_purge_attempts WHERE path = $1', [photoD])).outcome, 'unknown', 're-claim resets confirmation');
 
 console.log(`retention purge SQL checks passed (${checks})`);

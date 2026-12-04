@@ -51,12 +51,19 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
    SELECT a.bucket_id, a.path, a.store_id, a.object_id, a.attempted_at + interval '5 minutes' FROM private.store_file_purge_attempts a
    JOIN locked d ON d.id = a.store_id
    WHERE a.outcome <> 'confirmed' AND a.attempted_at <= clock_timestamp() - interval '5 minutes'
+   UNION ALL
+   -- 확인으로 적혔는데 파일이 아직 남은 경로는 다시 빌려준다(확인을 '확인 안 됨'으로 되돌림). 그대로 두면 그 매장 파기가 영영 멈춘다.
+   SELECT a.bucket_id, a.path, a.store_id, a.object_id, a.attempted_at + interval '5 minutes' FROM private.store_file_purge_attempts a
+   JOIN locked d ON d.id = a.store_id
+   WHERE a.outcome = 'confirmed' AND a.attempted_at <= clock_timestamp() - interval '5 minutes'
+     AND EXISTS (SELECT 1 FROM storage.objects o WHERE o.bucket_id = a.bucket_id AND o.name = a.path)
  ), batch AS (
    SELECT bucket_id, path, store_id, object_id FROM candidates ORDER BY eligible_at, path LIMIT 100
  )
  INSERT INTO private.store_file_purge_attempts(bucket_id, path, store_id, object_id, attempted_at)
  SELECT bucket_id, path, store_id, object_id, clock_timestamp() FROM batch
- ON CONFLICT (bucket_id, path) DO UPDATE SET attempted_at = excluded.attempted_at
+ ON CONFLICT (bucket_id, path) DO UPDATE SET attempted_at = excluded.attempted_at,
+   outcome = CASE WHEN store_file_purge_attempts.outcome = 'confirmed' THEN 'unknown' ELSE store_file_purge_attempts.outcome END
  RETURNING store_file_purge_attempts.bucket_id, store_file_purge_attempts.path;
 $$;
 

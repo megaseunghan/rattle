@@ -182,7 +182,7 @@ BEGIN
     PERFORM set_config('rattle.member_left_stamp', 'on', true);
     UPDATE public.store_members SET left_at = CASE WHEN OLD.is_active THEN clock_timestamp()
         ELSE coalesce(OLD.resigned_at, (SELECT r.legacy_resigned_basis FROM private.retention_settings r WHERE r.singleton), clock_timestamp()) END
-      WHERE store_id = OLD.store_id AND user_id = OLD.user_id AND status = 'approved';
+      WHERE store_id = OLD.store_id AND user_id = OLD.user_id AND status = 'approved' AND role IS DISTINCT FROM 'admin';
     PERFORM set_config('rattle.member_left_stamp', 'off', true);
   END IF;
   RETURN OLD;
@@ -200,6 +200,7 @@ DO $$BEGIN
   UPDATE public.store_members m SET left_at = (SELECT r.legacy_resigned_basis FROM private.retention_settings r WHERE r.singleton)
   WHERE m.status = 'approved' AND m.left_at IS NULL
     AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = m.store_id AND e.user_id = m.user_id)
+    AND m.role IS DISTINCT FROM 'admin'  -- 소유권을 넘긴 이전 사장 등 관리자 멤버 행은 매장을 떠난 것이 아니다
     AND EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.deleted_at IS NULL AND s.owner_id IS DISTINCT FROM m.user_id);
   PERFORM set_config('rattle.member_left_stamp', 'off', true);
 END $$;
@@ -381,7 +382,9 @@ BEGIN
     cd := date_trunc('month', today - keep)::date;
     ct := cd::timestamp AT TIME ZONE 'Asia/Seoul';
     PERFORM private.retention_apply(v_run, 'work_records', 'attendance_work_sync', 'private.attendance_work_sync',
-      'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.work_date < $2' || live, NULL, v_dry, v_lim, ct, cd);
+      'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.work_date < $2'
+      -- 반영 실패 기록은 처리 안 된 '인건비 반영 실패' 알림의 근거다. 지우면 처리 없이 해결로 바뀌므로 남긴다(가리키는 일별 근무도 함께 남음).
+      || ' AND t.state IS DISTINCT FROM ''failed''' || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll', 'public.payroll',
       'SELECT t.ctid AS row_ref FROM public.payroll t WHERE ' || format(month_end, 't.year_month') || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'work_records', 'payroll_work_history', 'public.payroll_work_history',
@@ -460,7 +463,7 @@ BEGIN
       'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND (t.phone IS NOT NULL OR t.user_email IS NOT NULL)'
       || ' AND t.left_at < $1'
       || ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)'
-      || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id) AND t.role IS DISTINCT FROM ''admin'''
       || live, 'phone = NULL, user_email = NULL', v_dry, v_lim, ct, cd);
     -- 오래 처리 안 된 합류 대기 신청: 신청·재신청 시각(requested_at, 모르면 적용 시각)과 신청서 수정 시각 중 늦은 것부터 3년 뒤
     --   신청서 행 전체를 지운다. store_join_profiles(계좌 사본·급여 조건)는 외래키 CASCADE로 함께 지워진다.
@@ -498,14 +501,27 @@ BEGIN
       || live, NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'employees_identity', 'public.employees',
       'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.base_salary <> 0 OR t.non_taxable <> 0 OR t.hourly_wage IS NOT NULL)'
-      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')' || live,
+      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')'
+      -- 남은 급여 명세·일별 근무가 있으면 그 기록이 지워질 때까지 이름과 급여 값을 둔다(보관 중인 명세가 '(퇴사 직원)'으로 보이지 않게).
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)' || live,
       'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL', v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
       'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
       || ' OR t.weekday_wage IS NOT NULL OR t.weekend_wage IS NOT NULL)'
       || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id AND e.work_date >= $2)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_payments p WHERE p.laborer_id = t.id AND p.paid_on >= $2)'
       || ' AND (t.created_at < $1 OR EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id))'
-      || live, 'name = ''(일용근로자)'', memo = NULL, weekday_wage = NULL, weekend_wage = NULL', v_dry, v_lim, ct, cd);
+      -- 가린 사람은 활성 명단에서 뺀다.
+      || live, 'name = ''(일용근로자)'', memo = NULL, weekday_wage = NULL, weekend_wage = NULL, is_active = false', v_dry, v_lim, ct, cd);
+    -- 매장 멤버 행의 신청 때 이름: 같은 매장·계정의 직원이 모두 퇴사 5년을 넘겼거나, 직원 행 없이 매장에서 빠진 지 5년이 지나면 비운다.
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_identity', 'public.store_members',
+      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.applicant_name IS NOT NULL'
+      || ' AND t.role IS DISTINCT FROM ''admin'' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
+      || ' AND ((EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone || ')'
+      ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || ')))'
+      ||   ' OR (t.left_at < $1 AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)))'
+      || live, 'applicant_name = NULL', v_dry, v_lim, ct, cd);
   END IF;
 
   -- ③ 앱 알림(삭제). 아직 처리 안 된 출퇴근 알림(할 일)은 남긴다.

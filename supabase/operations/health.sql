@@ -9,7 +9,8 @@ SELECT max(processed_at) AS last_completed_webhook FROM public.toss_webhook_even
 -- 이벤트가 없다는 사실만으로 장애로 판정하지 않는다. 설치/해제 이벤트는 매출 수집과 별개다.
 -- 보유 기간 파기(20261204220000): 실패·남은 대상·실행 없음. 레시피 사진 삭제 미확인(20261204221000)은 그 매장 파기를 멈춘다.
 SELECT issue, count(*) AS targets, min(since) AS since FROM private.retention_purge_alerts GROUP BY issue;
-SELECT count(*) AS store_file_purge_unresolved, min(since) AS oldest_unresolved FROM private.store_file_purge_alerts;
+-- issue: unknown·failed(24시간 넘게 미확인) / orphan(매장 없이 남은 사진, Storage에서 직접 정리) / confirmed_but_present(다음 실행에서 다시 삭제)
+SELECT issue, count(*) AS store_file_purge_alerts, min(since) AS since FROM private.store_file_purge_alerts GROUP BY issue;
 -- 복구 기한이 이틀 넘게 지났는데 남아 있는 삭제 매장(증빙·레시피 사진 삭제 단계가 안 돌거나 멈춤. 예: evidence-purge 재배포 누락).
 SELECT count(*) AS overdue_deleted_stores, min(purge_after) AS oldest_purge_after
 FROM public.stores WHERE deleted_at IS NOT NULL AND purge_after < now() - interval '2 days';
