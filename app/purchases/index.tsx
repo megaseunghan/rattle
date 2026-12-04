@@ -122,7 +122,7 @@ export function PurchasesScreen({ active = true }: { active?: boolean }) {
         blockedReason={!canWrite ? READ_ONLY_NOTE : ledger.loading ? '매입을 불러오는 중이에요.' : null} onAdd={addOn} onClose={() => setOpenDate(null)} />
       <SupplierFilterSheet visible={supplierSheet} suppliers={ledger.suppliers} selected={ledger.filter.supplier}
         onSelect={next => { setSupplier(next); setSupplierSheet(false); }} onClose={() => setSupplierSheet(false)} />
-      <CategoryManageModal visible={categoryModal} onClose={() => setCategoryModal(false)} title="매입 카테고리 관리" removeConfirmHint="이 분류의 기존 매입은 기타로 이동해요." categories={category.categories} loading={category.loading} add={category.add}
+      <CategoryManageModal visible={categoryModal} onClose={() => setCategoryModal(false)} title="매입 카테고리" removeConfirmHint="이 카테고리의 기존 매입은 기타로 이동해요." categories={category.categories} loading={category.loading} add={category.add}
         rename={async (oldName, newName) => { await category.rename(oldName, newName); if (ledger.filter.category === oldName) ledger.setCategory(newName); await ledger.refetch(); }}
         remove={async name => { await category.remove(name); if (ledger.filter.category === name) ledger.setCategory(null); await ledger.refetch(); }} />
     </SafeAreaView>

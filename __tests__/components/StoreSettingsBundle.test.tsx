@@ -3,7 +3,6 @@ import { Alert } from 'react-native';
 import VisibilitySettingsScreen from '../../app/settings/store-visibility';
 import StoreManagerScreen from '../../app/settings/store-manager';
 import { CategoryManageModal } from '../../lib/components/CategoryManageModal';
-import { categorySheetCopy } from '../../lib/components/categoryCopy';
 import { closingHourLabel, closingRowLabel, closingTimeValue, hourFrom12, hourTo12, parseClosingHour } from '../../lib/components/store-settings/closingTime';
 import { visibilitySheetTitle, visibilitySummary } from '../../lib/components/store-settings/visibilityCopy';
 
@@ -54,10 +53,6 @@ describe('문구 도우미', () => {
     expect(visibilitySheetTitle('손익')).toBe('손익은 누가 볼까요?');
     expect(visibilitySheetTitle('급여')).toBe('급여는 누가 볼까요?');
     expect(visibilitySummary(visibility as any)).toEqual({ value: '손익 공유 안 함', detail: '근태 직원과 파트타이머 · 급여 직원만' });
-  });
-  it('카테고리 시트 제목·확인 문구를 "카테고리"로 맞춘다', () => {
-    expect(categorySheetCopy('재고 분류 고치기', "이 분류의 품목은 '기타'로 옮겨져요.")).toEqual({ title: '재고 카테고리', removeHint: "이 카테고리의 품목은 '기타'로 옮겨져요." });
-    expect(categorySheetCopy('매입 카테고리 관리', '이 분류의 기존 매입은 기타로 이동해요.').title).toBe('매입 카테고리');
   });
 });
 
@@ -130,7 +125,7 @@ describe('S47 점장 지정', () => {
 
 describe('M07 카테고리', () => {
   const setup = (overrides: Partial<React.ComponentProps<typeof CategoryManageModal>> = {}) => {
-    const props = { visible: true, onClose: jest.fn(), title: '재고 분류 고치기', removeConfirmHint: "이 분류의 품목은 '기타'로 옮겨져요.", categories: ['채소', '기타'], loading: false,
+    const props = { visible: true, onClose: jest.fn(), title: '재고 카테고리', removeConfirmHint: "이 카테고리의 품목은 '기타'로 옮겨져요.", categories: ['채소', '기타'], loading: false,
       add: jest.fn().mockResolvedValue(undefined), rename: jest.fn().mockResolvedValue(undefined), remove: jest.fn().mockResolvedValue(undefined), ...overrides };
     render(<CategoryManageModal {...props} />);
     return props;
