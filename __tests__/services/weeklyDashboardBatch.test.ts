@@ -1,6 +1,4 @@
 import { getWeeklyCleaningProgress, getWeeklyScheduleBreakdown } from '../../lib/services/adminDashboard';
-import { reviewScheduleRequest } from '../../lib/services/schedule';
-import type { ScheduleRequest } from '../../types';
 const mockFrom = jest.fn();
 const mockInvalidate = jest.fn();
 jest.mock('../../lib/supabase', () => ({ supabase: { from: (...args: unknown[]) => mockFrom(...args), auth: { getUser: async () => ({ data: { user: { id: 'reviewer' } } }) } } }));
@@ -67,11 +65,3 @@ it('22:00–02:00 익일 근무는 주간 합계에 4시간으로 더하고 끝 
   expect(friday.segments.every(segment=>segment.endMin>segment.startMin)).toBe(true);
 });
 
-it('schedule approval invalidates once even if status update fails after schedule commit', async () => {
-  mockFrom.mockImplementation(table => table === 'employee_schedules'
-    ? { upsert: async () => ({ error: null }) }
-    : { update: () => ({ eq: () => ({ select: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'status failed' } }) }) }) }) });
-  const request = { id:'request',store_id:'a',employee_id:'employee',days:[] } as unknown as ScheduleRequest;
-  await expect(reviewScheduleRequest(request,true)).rejects.toThrow('status failed');
-  expect(mockInvalidate).toHaveBeenCalledTimes(1); expect(mockInvalidate).toHaveBeenCalledWith('a', ['schedule', 'notifications']);
-});

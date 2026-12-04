@@ -8,7 +8,6 @@ jest.mock('react-native-safe-area-context', () => ({
   ...jest.requireActual('react-native-safe-area-context'),
   useSafeAreaInsets: () => ({ top: 59, bottom: 34, left: 0, right: 0 }),
 }));
-jest.mock('../../lib/components/GlassCard', () => ({ GlassCard: ({ children }: any) => children }));
 jest.mock('../../lib/components/GlassBackdrop', () => ({ GlassBackdrop: () => null }));
 function renderTabs() {
   const view = render(<TabsLayout />);

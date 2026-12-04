@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react-native';
 import { StoreAppBar } from '../../lib/components/StoreAppBar';
 import { Colors } from '../../constants/colors';
 
-jest.mock('expo-blur', () => ({ BlurView: (props: any) => require('react').createElement(require('react-native').View, { ...props, testID: 'toolbar-blur' }) }));
 
 it('홈은 로고·매장명을 하나로 읽고 ≡ 메뉴 버튼이 없다(2026-11-30)', () => {
   const onNotifications = jest.fn();
