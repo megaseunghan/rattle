@@ -30,8 +30,9 @@ export function NoRecordWork({ active }: { active: boolean }) {
   const rows: ShortcutRow[] = [
     { key: 'schedule', label: '근무표 편집', badge: scheduleRequests.count ? `신청 ${scheduleRequests.count}건` : null,
       hint: '직원 근무표를 고치고 스케줄 변경 신청을 확인해요', onPress: () => router.push('/schedule-edit') },
-    { key: 'corrections', label: '출퇴근 정정 요청', badge: corrections.count ? `${corrections.count}건` : null,
-      hint: '정정 요청을 확인하고 승인하거나 반려해요', onPress: corrections.open },
+    { key: 'corrections', label: '출퇴근 정정 요청', badge: corrections.failed ? '불러오지 못했어요' : corrections.count ? `${corrections.count}건` : null,
+      hint: corrections.failed ? '정정 요청을 다시 불러와요' : '정정 요청을 확인하고 승인하거나 반려해요',
+      onPress: corrections.failed ? () => { void refetchCorrections(); } : corrections.open },
     { key: 'payroll', label: '인건비', badge: null, hint: '인건비 화면을 열어요', onPress: () => openSection('payroll') },
     { key: 'scanner', label: '매장폰', badge: null, hint: '출퇴근 QR을 읽는 매장폰을 연결해요', onPress: () => router.push('/settings/scanner-pairing') },
   ];

@@ -15,3 +15,11 @@ export function correctionRequestCards(count: number, names: readonly string[], 
     actionHint: '정정 요청을 확인하고 승인하거나 반려해요', onPress: onOpen,
   }];
 }
+
+/** 정정 요청을 불러오지 못하면 '없음'으로 보이지 않게 다시 불러오기 카드를 둔다. */
+export function correctionFailureCards(onRetry: () => void): AlertCardItem[] {
+  return [{
+    key: 'attendance-corrections-failed', title: '출퇴근 정정 요청을 불러오지 못했어요', description: '정정 요청 · 다시 불러오기',
+    actionHint: '정정 요청을 다시 불러와요', onPress: onRetry,
+  }];
+}

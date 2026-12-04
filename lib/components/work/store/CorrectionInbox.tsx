@@ -10,9 +10,9 @@ import { useCorrectionReview, usePendingCorrections } from '../../../hooks/useSt
 import { invalidateStoreData } from '../../../query';
 import { kstDate } from '../../../work/dates';
 import { CorrectionSheet } from './CorrectionSheet';
-import { correctionRequestCards } from './correctionCards';
+import { correctionFailureCards, correctionRequestCards } from './correctionCards';
 
-export { correctionNames, correctionRequestCards } from './correctionCards';
+export { correctionFailureCards, correctionNames, correctionRequestCards } from './correctionCards';
 
 export function useCorrectionInbox(active: boolean) {
   const { store, access } = useAuth();
@@ -25,13 +25,17 @@ export function useCorrectionInbox(active: boolean) {
   const review = useCorrectionReview(refresh);
   const { reset } = review;
   const open = useCallback(() => { reset(); setVisible(true); }, [reset]);
-  const count = corrections.query.isError ? 0 : corrections.pending.length;
-  const cards = useMemo(() => correctionRequestCards(count, corrections.names, open), [count, corrections.names, open]);
+  // 처음 불러오기가 실패했을 때만 실패로 본다(이전 목록이 있으면 그 목록을 그대로 보인다).
+  const failed = corrections.query.isError && !corrections.query.data;
+  const count = corrections.pending.length;
+  const retry = useCallback(() => { void refetch(); }, [refetch]);
+  const cards = useMemo(() => failed ? correctionFailureCards(retry) : correctionRequestCards(count, corrections.names, open),
+    [failed, retry, count, corrections.names, open]);
   const sheet = <CorrectionSheet visible={visible} rows={corrections.pending} managerEmployeeId={access?.manager_employee_id ?? null} isOwner={corrections.isOwner}
     outcome={review} onReview={(id, approve, note) => { void review.review(id, approve, note); }} onClose={() => setVisible(false)} />;
   return {
     /** 모르면(불러오는 중·실패) null */
-    count: corrections.query.data && !corrections.query.isError ? count : null,
-    cards, open, sheet, refetch,
+    count: corrections.query.data ? count : null,
+    failed, cards, open, sheet, refetch,
   };
 }

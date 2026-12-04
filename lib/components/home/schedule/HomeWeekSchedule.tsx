@@ -23,7 +23,7 @@ import { NumericText } from '../../ui/NumericText';
 import { PersonDaySheet } from '../../work/store/StoreBoardViews';
 import { HomeSectionHeader } from '../HomeSectionHeader';
 import { SwipePages } from '../SwipePages';
-import { crewRowKey, managerDay, type BarTone, type ChipTone, type CrewStatusInfo } from './crewStatus';
+import { crewRowKey, managerDay, type BarTone, type CrewStatusInfo } from './crewStatus';
 import { WeekRecordSheet } from './WeekRecordSheet';
 import {
   axisRange, axisTicks, carryoverForToday, crewForDay, kstNow, position, previousDate, shiftState, weekDays,
@@ -73,7 +73,7 @@ export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) 
   useEffect(() => { setSelected(now.date); setType('staff'); setExpanded(false); setPersonDay(null); setWeekSheet(false); }, [now.date, store?.id, user?.id]);
   const day = days.find(item => item.date === selected) ?? days.find(item => item.kind === 'today')!;
   const schedules = query.data ?? [];
-  const range = useMemo(() => axisRange(days.flatMap(item => crewForDay(schedules, item.dow))), [days, schedules]);
+  const weekRows = useMemo(() => days.flatMap(item => crewForDay(schedules, item.dow)), [days, schedules]);
   const isToday = day.kind === 'today';
   const isYesterday = day.date === previousDate(now.date);
   const crew = useMemo(() => [
@@ -87,6 +87,9 @@ export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) 
     typeOf: id => staff.employmentOf.get(id) === 'part_time' ? 'part' : 'staff',
   }), [managing, staff.loading, staff.failed, staff.people, staff.records, staff.tracks, staff.employmentOf, crew, day.date, day.kind, now.date, now.minutes]);
   const rows = managed ? [...crew, ...managed.extras] : crew;
+  // 근무표 없이 출근한 시각이 근무표 시간 밖이어도 막대가 사라지지 않게 그날 추가 줄까지 넣어 시간축을 정한다.
+  const extras = managed?.extras;
+  const range = useMemo(() => axisRange(extras?.length ? [...weekRows, ...extras] : weekRows), [weekRows, extras]);
   const ready = !!query.data;
   const counts = ready ? { staff: headcount(rows.filter(row => row.type === 'staff')), part: headcount(rows.filter(row => row.type === 'part')) } : null;
   const list = rows.filter(row => row.type === type);
@@ -198,7 +201,7 @@ function CrewBar({ row, range, state, managing, statusPending, info, onOpen }: C
     {row.unknown ? <View style={[styles.track, styles.unknownTrack]}><Text style={styles.unknownText} numberOfLines={1}>{row.label}</Text></View>
       : <View style={styles.track}>
         <View style={[styles.bar, BAR_STYLE[tone], { left: `${left * 100}%`, width: `${width * 100}%` }]}>
-          <NumericText style={[styles.barText, BAR_TEXT[tone]]} numberOfLines={1}>{row.label}</NumericText>
+          <NumericText style={[styles.barText, BAR_TEXT[tone]]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{row.label}</NumericText>
         </View>
       </View>}
     {managing && <View style={styles.chipBox}>
@@ -237,7 +240,8 @@ const styles = StyleSheet.create({
   crewName: { width: NAME_WIDTH, paddingRight: 6, fontFamily: Fonts.wantedSemiBold, fontSize: Type.sm, color: Colors.black },
   crewNameBox: { width: NAME_WIDTH },
   track: { flex: 1, height: 30, marginRight: 14 },
-  bar: { position: 'absolute', top: 2, bottom: 2, borderRadius: 6, justifyContent: 'center', paddingHorizontal: 6, overflow: 'hidden' },
+  // 상태 칩 자리만큼 막대가 짧아져도 시간 글자가 잘리지 않게 좁으면 글자를 조금 줄인다(최대 80%).
+  bar: { position: 'absolute', top: 2, bottom: 2, borderRadius: 6, justifyContent: 'center', paddingHorizontal: 5, overflow: 'hidden' },
   barText: { fontSize: Type.xs, fontWeight: '600' },
   chipBox: { width: CHIP_WIDTH, alignItems: 'flex-end', justifyContent: 'center' },
   chip: { fontFamily: Fonts.wantedSemiBold, fontSize: 12, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 4, overflow: 'hidden' },

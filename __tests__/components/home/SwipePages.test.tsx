@@ -84,3 +84,13 @@ it('동작 줄이기가 켜져 있으면 탭을 눌렀을 때 미끄러지지 �
   expect(view.onChange).toHaveBeenCalledWith('a');
   scrollTo.mockRestore();
 });
+
+it('탭으로 옮기는 중 손으로 잡아 되돌리면 멈춘 자리로 탭을 맞춘다', () => {
+  const view = renderPages('a');
+  layout(300);
+  rerenderTo(view, 'c');
+  fireEvent(screen.getByTestId('pages'), 'scrollBeginDrag');
+  scroll(140);
+  fireEvent(screen.getByTestId('pages'), 'momentumScrollEnd', { nativeEvent: { contentOffset: { x: 0, y: 0 } } });
+  expect(view.onChange).toHaveBeenLastCalledWith('a');
+});

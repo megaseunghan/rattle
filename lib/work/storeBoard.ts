@@ -85,7 +85,6 @@ function shiftEnded(planned: PlannedShift | null, nowMinutes: number): boolean {
 
 // ─── 오늘 탭 ─────────────────────────────────────────────
 export type CrewStatus = 'working' | 'planned' | 'notYet' | 'left' | 'noOut' | 'onShift' | 'shiftOver';
-export const CREW_STATUS_TEXT: Record<CrewStatus, string> = { working: '근무 중', planned: '예정', notYet: '출근 전', left: '퇴근했어요', noOut: '퇴근 기록 없음', onShift: '근무 시간', shiftOver: '근무 끝' };
 
 export interface TodayCrewRow {
   person: Person;

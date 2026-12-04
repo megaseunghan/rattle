@@ -17,11 +17,11 @@ function today(nowKst: string, punches: any[]) {
     records: groupRecords(punches, nowMs), tracks: true, typeOf: () => 'staff' }) };
 }
 
-it('어제 시작한 익일 근무 줄은 지금 근무 중이면 근무 중, 출근하지 않았으면 빠짐으로 보인다', () => {
+it('어제 시작한 익일 근무 줄은 지금 근무 중이면 근무 중, 아직 끝나지 않았는데 출근하지 않았으면 출근 전으로 보인다', () => {
   const working = today('2026-11-27T01:00', [punch('b', 'clock_in', '2026-11-26T21:58')]);
   expect(working.day.status.get(crewRowKey({ employeeId: 'b', carry: true }))?.text).toBe('근무 중');
   const missed = today('2026-11-27T01:00', []);
-  expect(missed.day.status.get(crewRowKey({ employeeId: 'b', carry: true }))?.text).toBe('빠짐');
+  expect(missed.day.status.get(crewRowKey({ employeeId: 'b', carry: true }))).toMatchObject({ text: '출근 전', bar: 'late' });
   // 오늘 밤 근무는 아직 시작 전
   expect(missed.day.status.get(crewRowKey({ employeeId: 'b' }))?.text).toBe('예정');
 });
@@ -39,4 +39,20 @@ it('앞날은 칩 없이 예정 막대로 두지만 누르면 근무표를 볼 �
     records: new Map(), tracks: true, typeOf: () => 'staff' });
   expect(day.status.get('b')).toMatchObject({ text: null, bar: 'plan', day: { date: '2026-11-27' } });
   expect(day.extras).toEqual([]);
+});
+
+it('어제 익일 근무에 자정 넘어 늦게 출근하면 어제 줄 근무 중으로 보이고 따로 초록 줄을 만들지 않는다', () => {
+  // 서버는 00:10 출근을 오늘 날짜로 묶는다
+  const late = today('2026-11-27T01:00', [punch('b', 'clock_in', '2026-11-27T00:10')]);
+  expect(late.day.status.get(crewRowKey({ employeeId: 'b', carry: true }))?.text).toBe('근무 중');
+  expect(late.day.status.get(crewRowKey({ employeeId: 'b' }))?.text).toBe('예정');
+  expect(late.day.extras).toEqual([]);
+});
+
+it('출퇴근 기록을 쓰지 않는 매장에서 아직 끝나지 않은 어제 익일 근무는 근무 시간으로 보인다', () => {
+  const nowMs = Date.parse('2026-11-27T01:00:00+09:00');
+  const crew = [...carryoverForToday(crewRows as any, 5, 60), ...crewForDay(crewRows as any, 5)];
+  const day = managerDay({ people: [person], crew, date: '2026-11-27', kind: 'today', today: '2026-11-27', nowMinutes: 60,
+    records: groupRecords([], nowMs), tracks: false, typeOf: () => 'staff' });
+  expect(day.status.get(crewRowKey({ employeeId: 'b', carry: true }))).toMatchObject({ text: '근무 시간', bar: 'on' });
 });

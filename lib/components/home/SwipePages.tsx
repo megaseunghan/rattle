@@ -49,20 +49,34 @@ export function SwipePages<T extends string>({ pages, selected, onChange, render
     ref.current?.scrollTo({ x: index * width, animated });
   }, [index, width, reduceMotion]);
 
-  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+  const follow = (x: number) => {
     if (!width) return;
-    const page = Math.round(event.nativeEvent.contentOffset.x / width);
-    if (target.current != null) { if (page === target.current) target.current = null; return; }
+    const page = Math.round(x / width);
     if (page === shown.current || page < 0 || page >= pages.length) return;
     shown.current = page;
     onChange(pages[page]);
   };
-  const settle = () => { target.current = null; lock.off(); };
+  const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (target.current != null) {
+      if (width && Math.round(event.nativeEvent.contentOffset.x / width) === target.current) target.current = null;
+      return;
+    }
+    follow(event.nativeEvent.contentOffset.x);
+  };
+  // 탭으로 옮기는 중에 손으로 잡으면 그때부터는 손가락을 따른다.
+  const begin = () => { target.current = null; lock.on(); };
+  // 멈춘 자리로 머리 탭을 맞춘다(옮기는 중 끊겼어도 탭과 보이는 쪽이 어긋나지 않게).
+  const settle = (event?: NativeSyntheticEvent<NativeScrollEvent>) => {
+    target.current = null;
+    lock.off();
+    const x = event?.nativeEvent?.contentOffset?.x;
+    if (typeof x === 'number') follow(x);
+  };
 
   return <ScrollView ref={ref} horizontal pagingEnabled showsHorizontalScrollIndicator={false} scrollEventThrottle={16}
     keyboardShouldPersistTaps="handled" testID={testID} accessibilityLabel={accessibilityLabel}
     onLayout={event => setWidth(event.nativeEvent.layout.width)} onScroll={onScroll}
-    onScrollBeginDrag={lock.on} onScrollEndDrag={lock.off} onMomentumScrollEnd={settle} onTouchEnd={lock.off} onTouchCancel={lock.off}>
+    onScrollBeginDrag={begin} onScrollEndDrag={lock.off} onMomentumScrollEnd={settle} onTouchEnd={lock.off} onTouchCancel={lock.off}>
     {pages.map((id, page) => <View key={id} style={{ width: width || undefined }}
       accessibilityElementsHidden={page !== index} importantForAccessibility={page !== index ? 'no-hide-descendants' : 'auto'}>
       {renderPage(id)}

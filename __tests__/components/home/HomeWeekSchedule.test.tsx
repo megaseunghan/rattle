@@ -162,6 +162,15 @@ describe('사장·점장', () => {
     expect(screen.getByRole('button', { name: 'd, 직원, 12:04부터 13:30까지, 퇴근' })).toBeTruthy();
   });
 
+  it('근무표 시간 밖에 출근했어도 시간축을 넓혀 초록 막대를 보인다', () => {
+    mockCrew = crewWith([person('b', 4, '10:00:00', '18:00:00'), person('d', 4, null, null)],
+      [punch('d', 'clock_in', '2026-11-26T07:30'), punch('d', 'clock_out', '2026-11-26T09:45')], '2026-11-26T14:20');
+    render(<HomeWeekSchedule active refreshKey={0} />);
+    expect(screen.getByRole('button', { name: 'd, 직원, 07:30부터 09:45까지, 퇴근' })).toBeTruthy();
+    // 눈금이 7시에서 시작한다(근무표만이면 10시)
+    expect(screen.getByText('7', { includeHiddenElements: true })).toBeTruthy();
+  });
+
   it('지난 요일은 근무함·빠짐·퇴근 없음으로 보인다', () => {
     mockQuery = { data: [row('b', 3, '10:00:00', '18:00:00'), row('a', 3, '10:00:00', '18:00:00'), row('c', 3, '10:00:00', '18:00:00')], isError: false, refetch: jest.fn() };
     mockCrew = crewWith([person('b', 3, '10:00:00', '18:00:00'), person('a', 3, '10:00:00', '18:00:00'), person('c', 3, '10:00:00', '18:00:00')], [

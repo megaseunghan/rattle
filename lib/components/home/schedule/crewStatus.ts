@@ -4,7 +4,9 @@
  * 근무표 없이 출근한 사람은 초록 막대 줄로 더한다. 금액은 다루지 않는다.
  */
 import { addDays, kstTime } from '../../../work/dates';
-import type { DayRecord } from '../../../work/records';
+import { recordKey, type DayRecord } from '../../../work/records';
+import { plannedShiftFor } from '../../../work/schedule';
+import { clockMinutes } from '../../../utils/overnightShift';
 import {
   boardCell, todayCrew, type BoardState, type CrewStatus, type Person, type PersonDay,
 } from '../../../work/storeBoard';
@@ -63,6 +65,34 @@ export function extraRow(person: Person, type: CrewType, record: DayRecord, carr
   return { employeeId: person.employeeId, name: person.name, type, start, end: Math.max(end, start + 30), label: carry ? `어제 ${range}` : range, carry: carry || undefined };
 }
 
+/**
+ * 서버는 출근을 출근 시각의 날짜로 묶는다. 어제 익일 근무(예: 22:00–02:00)에 자정 넘어 늦게 출근하면 기록이 오늘에 붙으므로,
+ * 그날 근무표가 없거나 아직 시작 전이고 출근 시각이 어제 근무 끝 전이면 그 기록을 어제 근무로 옮겨 본다(새 Map, 원본 그대로).
+ */
+export function withLateOvernight(people: readonly Person[], records: ReadonlyMap<string, DayRecord>, today: string): ReadonlyMap<string, DayRecord> {
+  let moved: Map<string, DayRecord> | null = null;
+  for (const record of records.values()) {
+    if (!record.clockIn) continue;
+    const person = people.find(item => item.employeeId === record.employeeId);
+    if (!person) continue;
+    const previous = addDays(record.date, -1);
+    const context = { today, joinedAt: person.joinedAt };
+    const overnight = plannedShiftFor(person.schedules, previous, context);
+    if (!overnight?.overnight) continue;
+    const prior = records.get(recordKey(person.employeeId, previous));
+    if (prior?.clockIn || prior?.clockOut) continue;
+    const inMinutes = clockMinutes(kstTime(record.clockIn.punched_at));
+    const end = clockMinutes(overnight.end);
+    const ownPlan = plannedShiftFor(person.schedules, record.date, context);
+    const ownStart = ownPlan ? clockMinutes(ownPlan.start) : null;
+    if (inMinutes == null || end == null || inMinutes >= end || (ownStart != null && inMinutes >= ownStart)) continue;
+    moved ??= new Map(records);
+    moved.delete(recordKey(person.employeeId, record.date));
+    moved.set(recordKey(person.employeeId, previous), { ...record, date: previous });
+  }
+  return moved ?? records;
+}
+
 export interface ManagerDayInput {
   people: readonly Person[];
   /** 그날 근무표 줄(오늘이면 어제부터 이어진 줄 포함) */
@@ -77,7 +107,8 @@ export interface ManagerDayInput {
 }
 
 /** 오늘은 todayCrew, 다른 날은 boardCell로 사람마다 상태를 정한다. */
-export function managerDay({ people, crew, date, kind, today, nowMinutes, records, tracks, typeOf }: ManagerDayInput): ManagerDay {
+export function managerDay({ people, crew, date, kind, today, nowMinutes, records: rawRecords, tracks, typeOf }: ManagerDayInput): ManagerDay {
+  const records = withLateOvernight(people, rawRecords, today);
   const keys = new Set(crew.map(crewRowKey));
   const status = new Map<string, CrewStatusInfo>();
   const extras: CrewRow[] = [];
@@ -95,14 +126,17 @@ export function managerDay({ people, crew, date, kind, today, nowMinutes, record
       }
       status.set(key, { ...TODAY_STATUS[row.status], day });
     }
-    // 어제 시작한 익일 근무 줄인데 지금 근무 중이 아니면(퇴근했거나 출근하지 않음) 어제 칸 판정으로 보인다.
+    // 어제 시작한 익일 근무 줄인데 지금 근무 중이 아니면(퇴근했거나 아직 출근하지 않음) 어제 기록으로 판정한다.
     const yesterday = addDays(today, -1);
     for (const row of crew) {
       const key = crewRowKey(row);
       const person = row.carry && !status.has(key) ? people.find(item => item.employeeId === row.employeeId) : undefined;
       if (!person) continue;
       const cell = boardCell(person, yesterday, today, records, tracks);
-      if (cell.state !== 'off') status.set(key, { ...DAY_STATUS[cell.state], day: { person, date: yesterday, planned: cell.planned, record: cell.record, minutes: cell.minutes } });
+      if (cell.state === 'off') continue;
+      const day: PersonDay = { person, date: yesterday, planned: cell.planned, record: cell.record, minutes: cell.minutes };
+      // 아직 끝나지 않은 근무(이 줄은 끝나면 빠진다)라 기록이 없으면 빠짐이 아니라 오늘 줄과 같은 '출근 전'·'근무 시간'으로 본다.
+      status.set(key, { ...(cell.record ? DAY_STATUS[cell.state] : TODAY_STATUS[tracks ? 'notYet' : 'onShift']), day });
     }
   } else {
     for (const person of people) {
