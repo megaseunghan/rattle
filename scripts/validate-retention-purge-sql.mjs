@@ -104,7 +104,11 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE TABLE public.store_join_profiles(member_id uuid PRIMARY KEY REFERENCES public.store_members(id) ON DELETE CASCADE, store_id uuid NOT NULL,
     applicant_user_id uuid NOT NULL, bank_name text NOT NULL, account_number text NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
   CREATE TABLE public.notifications(id uuid PRIMARY KEY, store_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
-    attendance_employee_id uuid, attendance_punch_id uuid REFERENCES public.attendance_punches(id) ON DELETE CASCADE, resolved_at timestamptz);
+    attendance_employee_id uuid, attendance_punch_id uuid REFERENCES public.attendance_punches(id) ON DELETE CASCADE, resolved_at timestamptz,
+    category text NOT NULL DEFAULT 'general', type text, message text, is_read boolean NOT NULL DEFAULT false, attendance_work_date date);
+  CREATE TABLE private.store_manager_events(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, store_id uuid NOT NULL, revision bigint NOT NULL,
+    event text NOT NULL, previous_member_id uuid, previous_employee_id uuid, previous_user_id uuid, member_id uuid, employee_id uuid, user_id uuid,
+    actor_id uuid, occurred_at timestamptz NOT NULL DEFAULT now(), UNIQUE(store_id, revision));
   CREATE TABLE public.personal_info_access_logs(id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, store_id uuid NOT NULL,
     occurred_at timestamptz NOT NULL DEFAULT now(), retain_until date);
   CREATE TABLE public.toss_pending_installations(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), toss_merchant_id text NOT NULL UNIQUE,
@@ -238,6 +242,24 @@ await db.exec(`INSERT INTO public.notifications(id, store_id, created_at, attend
   ('${id(505)}', '${store}', ${ts(3)}, NULL, NULL);
   INSERT INTO public.notifications(id, store_id, created_at, attendance_employee_id, attendance_punch_id, resolved_at) VALUES
   ('${id(506)}', '${store}', ${ts(2)}, '${emp.active}', '${id(209)}', NULL);
+  -- 퇴사 5년 직원의 처리 안 된 출퇴근 알림(문구에 실명): 가린 뒤 해결. 명세가 남은 직원의 알림은 그대로.
+  INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_work_date, resolved_at) VALUES
+  ('${id(520)}', '${store}', now(), 'attendance', 'attendance_missing_checkout', '가상퇴사6년님 · 3월 5일 · 출퇴근 기록을 확인하고 정정을 요청해주세요',
+   '${emp.resigned6y}', '2020-03-05', NULL),
+  ('${id(521)}', '${store}', now(), 'attendance', 'attendance_missing_checkout', '가상퇴사6년명세님 · 3월 6일 · 출퇴근 기록을 확인하고 정정을 요청해주세요',
+   '${emp.resigned6yPay}', '2020-03-06', NULL),
+  -- 인건비 반영 실패 기록이 남은 알림은 문구만 가리고 열어 둔다. 실패 기록이 없는 오래된 알림은 가리고 해결한다.
+  ('${id(522)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상퇴사6년님 · 3월 7일 · 퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요',
+   '${emp.resigned6y}', '2020-03-07', NULL),
+  ('${id(523)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상퇴사6년님 · 3월 8일 · 퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요',
+   '${emp.resigned6y}', '2020-03-08', NULL);
+  INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${emp.resigned6y}', '${store}', '2020-03-07', 'failed');
+  -- 점장 지정 이력: 퇴사 5년 직원 줄(지정·해제)의 계정·멤버 ID만 비운다. 재직자 줄은 그대로.
+  INSERT INTO private.store_manager_events(store_id, revision, event, member_id, employee_id, user_id, actor_id) VALUES
+  ('${store}', 1, 'assigned', '${id(412)}', '${emp.resigned6y}', '${user.resigned6y}', '${user.owner}'),
+  ('${store}', 3, 'assigned', '${id(401)}', '${emp.active}', '${user.active}', '${user.owner}');
+  INSERT INTO private.store_manager_events(store_id, revision, event, previous_member_id, previous_employee_id, previous_user_id, actor_id) VALUES
+  ('${store}', 2, 'cleared', '${id(412)}', '${emp.resigned6y}', '${user.resigned6y}', '${user.owner}');
   INSERT INTO public.personal_info_access_logs(store_id, occurred_at) VALUES ('${store}', ${ts(3)}), ('${deletedStore}', ${ts(3)}), ('${store}', ${ts(1)});
   INSERT INTO public.toss_pending_installations(toss_merchant_id, business_number, merchant_name, owner_name, phone_number, address, raw_payload, status, created_at) VALUES
   ('qa-old-pending', '1234567890', '가상가맹점', '가상대표', '01099990001', '가상주소', '{"x":1}', 'pending', now() - interval '40 days'),
@@ -349,7 +371,8 @@ await rejects(db.transaction(async tx => { await tx.exec('SET LOCAL ROLE authent
 const TABLES = ['public.payroll', 'public.payroll_work_history', 'public.payroll_work_submissions', 'public.payroll_daily_work', 'public.payroll_daily_work_history',
   'private.attendance_work_sync', 'public.attendance_punches', 'public.attendance_correction_requests', 'public.attendance', 'public.attendance_corrections',
   'public.schedule_requests', 'public.employee_wage_history', 'public.daily_labor_entries', 'public.daily_labor_payments', 'public.store_join_profiles',
-  'public.notifications', 'public.personal_info_access_logs', 'public.toss_pending_installations', 'public.employees', 'public.daily_laborers', 'public.store_members'];
+  'public.notifications', 'public.personal_info_access_logs', 'public.toss_pending_installations', 'public.employees', 'public.daily_laborers', 'public.store_members',
+  'private.store_manager_events'];
 const snapshot = async () => {
   const out = {};
   for (const t of TABLES) out[t] = (await db.query(`SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS h, count(*)::int AS c FROM ${t} x`)).rows[0];
@@ -371,6 +394,7 @@ check(matched, {
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
   employee_wage_history_resigned: 2, employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 1, store_members_resigned: 1,
+  store_manager_events: 2, notifications_identity: 3,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -397,7 +421,7 @@ check([await exists('public.payroll_work_submissions', id(101)), await exists('p
 check([await exists('public.payroll_daily_work', id(121)), await exists('public.payroll_daily_work', id(122)), await exists('public.payroll_daily_work', id(123))],
   [false, true, true], 'daily work by work_date, referenced by live sync kept');
 check(await count('private.qa_sync_updates'), 0, 'no SET NULL updates on sync rows');
-check(await count('private.attendance_work_sync'), 2, 'old sync row deleted; failed sync kept');
+check(await count('private.attendance_work_sync'), 3, 'old sync row deleted; failed syncs kept (active + resigned 6y)');
 check(await exists('public.payroll_daily_work', id(124)), true, 'daily work behind a failed sync kept');
 check(await count('public.payroll_daily_work_history'), 1, 'old daily work history deleted');
 // 출퇴근: 같은 날 정정 묶음은 함께 지우고, 기간 안 정정 줄의 조상과 남는 정정 요청이 가리키는 줄은 남긴다.
@@ -430,6 +454,19 @@ check((await db.query('SELECT id, name, base_salary::int AS b, non_taxable::int 
 check((await db.query('SELECT user_id FROM public.employees WHERE id = ANY($1) ORDER BY id', [[emp.resigned4y, emp.resigned6y]])).rows.map(r => r.user_id),
   [user.e2, null], 'resigned 5y: account link removed');
 check(await exists('public.store_members', id(412)), false, 'member row of resigned 5y staff deleted before unlink');
+// 남는 연결 단서: 점장 지정 이력의 계정·멤버 ID 비움(직원 ID·순서·지정한 사람은 남김), 출퇴근 알림 문구 가림·해결.
+check((await db.query(`SELECT revision::int AS r, member_id, employee_id, user_id, previous_member_id, previous_employee_id, previous_user_id, actor_id
+  FROM private.store_manager_events ORDER BY revision`)).rows, [
+  { r: 1, member_id: null, employee_id: emp.resigned6y, user_id: null, previous_member_id: null, previous_employee_id: null, previous_user_id: null, actor_id: user.owner },
+  { r: 2, member_id: null, employee_id: null, user_id: null, previous_member_id: null, previous_employee_id: emp.resigned6y, previous_user_id: null, actor_id: user.owner },
+  { r: 3, member_id: id(401), employee_id: emp.active, user_id: user.active, previous_member_id: null, previous_employee_id: null, previous_user_id: null, actor_id: user.owner },
+], 'manager events: account and member ids cleared for resigned 5y staff only');
+check((await db.query('SELECT message, resolved_at IS NOT NULL AS resolved, is_read FROM public.notifications WHERE id = ANY($1) ORDER BY id', [[id(520), id(521), id(522), id(523)]])).rows, [
+  { message: '(퇴사 직원)님 · 3월 5일 · 출퇴근 기록을 확인하고 정정을 요청해주세요', resolved: true, is_read: true },
+  { message: '가상퇴사6년명세님 · 3월 6일 · 출퇴근 기록을 확인하고 정정을 요청해주세요', resolved: false, is_read: false },
+  { message: '(퇴사 직원)님 · 3월 7일 · 퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요', resolved: false, is_read: false },
+  { message: '(퇴사 직원)님 · 3월 8일 · 퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요', resolved: true, is_read: true },
+], 'attendance notification: name masked and resolved; kept while payroll remains');
 // 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자·4년 전 매장에서 빠진 멤버·4년 된 대기 신청만 비운다. 이름은 남는다.
 //   최근 대기 재신청·재직자·1년 전 퇴사자·빠진 시각을 모르는 멤버(적용 시각 기준)는 그대로.
 const members = (await db.query('SELECT id, applicant_name, phone, user_email FROM public.store_members ORDER BY id')).rows;
@@ -447,7 +484,8 @@ check(laborers.map(r => [r.name, r.gone]), [['(일용근로자)', true], ['가�
   'laborer contacts by last work date');
 check((await db.query('SELECT memo, weekday_wage, weekend_wage, is_active FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(301), id(302)]])).rows,
   [{ memo: null, weekday_wage: null, weekend_wage: null, is_active: false }, { memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true }], 'laborer 5y after last work: memo and wages cleared');
-check((await db.query('SELECT id FROM public.notifications ORDER BY id')).rows.map(r => r.id), [id(502), id(503), id(504), id(506)], 'notifications 1y, open attendance task and deleted store kept');
+check((await db.query('SELECT id FROM public.notifications ORDER BY id')).rows.map(r => r.id), [id(502), id(503), id(504), id(506), id(520), id(521), id(522), id(523)],
+  'notifications 1y, open attendance task and deleted store kept (520 resolved but under 1 year)');
 check(await count('public.personal_info_access_logs'), 2, 'access logs past retain_until deleted (deleted store too)');
 const toss = (await db.query('SELECT toss_merchant_id, owner_name, phone_number, raw_payload FROM public.toss_pending_installations ORDER BY toss_merchant_id')).rows;
 check(toss, [{ toss_merchant_id: 'qa-matched', owner_name: null, phone_number: null, raw_payload: null },

@@ -20,6 +20,12 @@
 --        사용자 결정 12-04 밤 ㉠). 남은 멤버 행의 계정·시각으로 가린 직원 행을 다시 이을 수 없게 하려는 것이다.
 --        사장·관리자 멤버 행은 남기고 신청 이름·연락처·신청서 사본만 비운다. 멤버 행 처리가 밀린 날은 연결도 끊지 않고 다음 실행에 한다.
 --        계정 연결이 끊기면 기존 트리거가 출퇴근 기기 해제·점장 해제를 한다(계정 탈퇴 때 user_id가 비는 것과 같은 상태).
+--        남는 연결 단서도 지운다(사용자 결정 12-04 밤): 점장 지정 이력(private.store_manager_events)에서 그 직원 줄의
+--        계정 ID·멤버 ID를 비운다(직원 ID·순서·시각·지정한 사람은 남김). 출퇴근 알림('퇴근 기록이 없어요'·'인건비를 확인해주세요')은
+--        문구의 이름을 '(퇴사 직원)'으로 바꾸고 해결 처리한다. 인건비 반영 실패 기록이 남은 알림은 문구만 바꾸고 열어 둔다.
+--        해결된 알림과 그 출퇴근 줄은 일반 기간 규칙으로 지워진다. 퇴사 때 '퇴근 기록이 없어요'를 해결하는 경로는 없다
+--        (퇴사 자동 해결은 휴대폰 변경 알림뿐). 그 직원의 출퇴근·정정이 다시 들어오면 알림이 다시 열릴 수 있으나 문구는 가린 채이고
+--        다음 실행이 다시 해결한다. 두 처리는 직원 ID로 찾으므로 계정 연결을 끊은 뒤에도 다음 실행이 이어서 한다.
 --      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
 --      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성.
 --      남은 급여 명세·일별 근무·일용 지급이 있으면 그 기록이 지워진 뒤에 가린다. 급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다.
@@ -80,7 +86,7 @@ CREATE TABLE IF NOT EXISTS private.retention_policies (
 INSERT INTO private.retention_policies(item, keep_for, basis, note) VALUES
   ('work_records', interval '5 years', '기록의 날짜가 속한 달이 끝난 날(급여=대상 월, 근무·출퇴근=근무일, 정정=원래 근무일, 근무표 변경 신청=신청·처리일, 일용 지급=지급일, 급여 조건=다음 조건 시작일)', '임시 — 노무·세무 전문가 확인 필요'),
   ('staff_contacts', interval '3 years', '직원=퇴사 시각(resigned_at), 직원 행 없는 멤버=빠진 시각(left_at), 대기 신청=신청·재신청 시각(requested_at, 신청서 수정 시각), 모르면 적용 시각. 일용근로자=마지막 근무일', '임시 — 전문가 확인 필요'),
-  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=마지막 근무일이 속한 달)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 이름 가림·급여 값·계정 연결 비움, 관리자 아닌 멤버 행 삭제. 관리자 멤버 행이 있으면 staff_contacts(3년)가 먼저 비워야 연결을 끊는다. 전문가 확인 필요'),
+  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=마지막 근무일이 속한 달)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 이름 가림·급여 값·계정 연결 비움, 관리자 아닌 멤버 행 삭제, 점장 지정 이력의 계정·멤버 ID 비움, 출퇴근 알림 문구 가림·해결. 관리자 멤버 행이 있으면 staff_contacts(3년)가 먼저 비워야 연결을 끊는다. 전문가 확인 필요'),
   ('notifications', interval '1 year', '알림을 만든 시각', '임시'),
   ('access_logs', interval '2 years', '열람 시각(retain_until에 미리 적음)', '검토 의견 2년 — 전문가 확인 필요'),
   ('toss_pending', interval '30 days', '연결 안 된 대기 정보를 받은(다시 받은) 시각. 연결·해제되면 바로 비움', '임시')
@@ -402,6 +408,11 @@ DECLARE
   req_date CONSTANT text := 'coalesce((SELECT p.work_date FROM public.attendance_punches p WHERE p.id = %1$s.target_punch_id),'
     || ' (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date, (%1$s.created_at AT TIME ZONE ''Asia/Seoul'')::date) < $2';
   emp_gone text; result jsonb;
+  ready text; failed text;
+  -- 출퇴근 알림의 가린 문구(20261119131000 refresh_attendance_notifications와 같은 모양, 이름만 '(퇴사 직원)').
+  masked_msg CONSTANT text := '(''(퇴사 직원)님 · '' || coalesce(to_char(%1$s.attendance_work_date, ''FMMM월 FMDD일'') || '' · '', '''')'
+    || ' || CASE WHEN %1$s.type = ''attendance_missing_checkout'' THEN ''출퇴근 기록을 확인하고 정정을 요청해주세요'''
+    || ' ELSE ''퇴근 기록의 인건비를 반영하지 못했어요. 급여 탭에서 확인해주세요'' END)';
 BEGIN
   SELECT * INTO s FROM private.retention_settings WHERE singleton;
   v_dry := coalesce(NOT s.delete_enabled, true) OR coalesce(p_dry_run, false);
@@ -565,6 +576,30 @@ BEGIN
       ||   ' OR (t.left_at < $1 AND t.role IS DISTINCT FROM ''admin'''
       ||     ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id)))'
       || live, 'applicant_name = NULL', v_dry, v_lim, ct, cd);
+    -- 남는 연결 단서: 이름을 가릴 수 있는 직원(퇴사 5년, 남은 명세·일별 근무 없음)을 직원 ID로 찾는다.
+    ready := 'EXISTS (SELECT 1 FROM public.employees e WHERE e.id = %s AND ' || emp_gone
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = e.id)'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id))';
+    -- 점장 지정 이력: 그 직원 줄의 계정 ID·멤버 ID만 비운다(직원 ID·순서·시각·지정한 사람은 남김).
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_manager_events', 'private.store_manager_events',
+      'SELECT t.ctid AS row_ref FROM private.store_manager_events t WHERE ((t.user_id IS NOT NULL OR t.member_id IS NOT NULL) AND '
+      || format(ready, 't.employee_id') || ') OR ((t.previous_user_id IS NOT NULL OR t.previous_member_id IS NOT NULL) AND '
+      || format(ready, 't.previous_employee_id') || ')',
+      format('user_id = CASE WHEN %1$s THEN NULL ELSE x.user_id END, member_id = CASE WHEN %1$s THEN NULL ELSE x.member_id END,'
+        || ' previous_user_id = CASE WHEN %2$s THEN NULL ELSE x.previous_user_id END,'
+        || ' previous_member_id = CASE WHEN %2$s THEN NULL ELSE x.previous_member_id END',
+        format(ready, 'x.employee_id'), format(ready, 'x.previous_employee_id')), v_dry, v_lim, ct, cd);
+    -- 출퇴근 알림: 문구의 이름을 가리고 해결 처리한다. 인건비 반영 실패 기록이 남은 알림은 문구만 가리고 열어 둔다.
+    failed := 'EXISTS (SELECT 1 FROM private.attendance_work_sync w WHERE w.employee_id = %1$s.attendance_employee_id'
+      || ' AND w.work_date = %1$s.attendance_work_date AND w.state = ''failed'')';
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'notifications_identity', 'public.notifications',
+      'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.type IN (''attendance_missing_checkout'', ''attendance_labor_failed'')'
+      || ' AND ' || format(ready, 't.attendance_employee_id')
+      || ' AND (t.message IS DISTINCT FROM ' || format(masked_msg, 't')
+      ||   ' OR (t.resolved_at IS NULL AND (t.type = ''attendance_missing_checkout'' OR NOT ' || format(failed, 't') || ')))' || live,
+      format('message = %1$s, resolved_at = CASE WHEN %2$s THEN x.resolved_at ELSE coalesce(x.resolved_at, clock_timestamp()) END,'
+        || ' is_read = CASE WHEN %2$s THEN x.is_read ELSE true END',
+        format(masked_msg, 'x'), '(x.type = ''attendance_labor_failed'' AND ' || format(failed, 'x') || ')'), v_dry, v_lim, ct, cd);
     -- 직원 행: 이름 가림·급여 값 비움·계정 연결 끊기. 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다.
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'employees_identity', 'public.employees',
       'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.base_salary <> 0 OR t.non_taxable <> 0'
