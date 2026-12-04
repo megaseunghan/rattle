@@ -6,6 +6,7 @@ import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { SheetModal } from '../ui/SheetModal';
 import { PURCHASE_UNITS } from '../PurchaseReceiptRows';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 
 /** 매입 단위에 재고에서만 쓰는 ml를 더한다. 단위 이름이 화면마다 달라지지 않게 매입 목록을 기준으로 둔다. */
 const STOCK_UNITS: string[] = [...PURCHASE_UNITS, 'ml'];
@@ -23,11 +24,17 @@ export function QuickIngredientSheet({ visible, initialName, initialUnit, catego
   const [category, setCategory] = useState(firstCategory);
   const [unit, setUnit] = useState(firstUnit);
   useEffect(() => { if (visible) { setName(initialName); setCategory(firstCategory); setUnit(firstUnit); } }, [visible, initialName, firstCategory, firstUnit]);
-  return <SheetModal visible={visible} onRequestClose={() => { if (!adding) onCancel(); }}>
+  const dirty = name !== initialName || category !== firstCategory || unit !== firstUnit;
+  function requestCancel() {
+    if (adding) return;
+    if (dirty) { confirmDiscard(onCancel); return; }
+    onCancel();
+  }
+  return <SheetModal visible={visible} onRequestClose={requestCancel}>
     <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <SafeAreaView edges={['bottom']} style={styles.sheet}>
         <View style={styles.header}>
-          <TouchableOpacity accessibilityRole="button" style={styles.headerButton} disabled={adding} onPress={onCancel}><Text style={styles.cancel}>취소</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" style={styles.headerButton} disabled={adding} onPress={requestCancel}><Text style={styles.cancel}>취소</Text></TouchableOpacity>
           <Text style={styles.title}>새 품목 등록</Text>
           <TouchableOpacity accessibilityRole="button" style={styles.headerButton} disabled={adding} onPress={() => onSubmit({ name, category, unit })}><Text style={styles.confirm}>추가</Text></TouchableOpacity>
         </View>

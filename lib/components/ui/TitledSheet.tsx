@@ -2,6 +2,7 @@
  * 제목 있는 아래 시트(시안 WORK v2·S25 하루 시트 공통): 흰 시트, 왼쪽 큰 제목 + 오른쪽 닫기, 길면 안에서 스크롤.
  * `onBack`을 주면 같은 시트 안 다음 단계로 본다(시안 ATT v1 S50 고치기): 제목 왼쪽에 뒤로(‹)를 두고 닫기는 숨기며,
  * 덮개 누르기·Android 뒤로 단추도 뒤로로 처리한다.
+ * `dirty`가 true면 닫기·덮개 누르기·Android 뒤로 단추로 닫을 때 '적은 내용을 버릴까요?'를 먼저 묻는다(UX 검토 2번).
  */
 import { ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
@@ -11,6 +12,7 @@ import { Fonts } from '../../../constants/fonts';
 import { Spacing } from '../../../constants/designTokens';
 import { AppIcon } from '../../icons/AppIcon';
 import { SheetModal } from './SheetModal';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 
 /** 시트 최대 높이(창 높이 대비). 키보드가 뜨면 이보다 더 줄어든다. */
 const MAX_SHEET_RATIO = 0.88;
@@ -25,6 +27,11 @@ export interface TitledSheetProps {
   onBack?: () => void;
   /** 시트가 완전히 닫힌 뒤(iOS는 모달이 내려간 뒤) 한 번. 닫자마자 다른 시트를 열면 iOS가 새 모달을 띄우지 못하므로 그때 연다. */
   onDismiss?: () => void;
+  /**
+   * 적던 내용이 있는지. true면 닫기 전에 버릴지 묻고 '버리기'를 고를 때만 onClose를 부른다.
+   * 저장 중이거나 저장 뒤 닫을 때는 false로 넘긴다. onBack(같은 시트 안 앞 단계로)에는 묻지 않는다.
+   */
+  dirty?: boolean;
   /** 본문 아래 고정(스크롤 밖) — 긴 목록에서도 주 버튼이 보이게(S07 재고 확인 시트). */
   footer?: ReactNode;
   children: ReactNode;
@@ -34,10 +41,11 @@ export interface TitledSheetProps {
  * 키보드 회피 뷰가 덮개 전체를 맡고(위쪽은 상태 표시줄만큼 비움) 시트는 남은 공간에 맞춰 줄어든다.
  * 예전에는 시트 높이를 창의 88%로 고정한 채 키보드 높이만큼 밀어 올려, 작은 화면(SE 667pt)에서 제목·닫기가 화면 밖으로 나갔다.
  */
-export function TitledSheet({ visible, title, onClose, onBack, onDismiss, footer, children }: TitledSheetProps) {
+export function TitledSheet({ visible, title, onClose, onBack, onDismiss, dirty = false, footer, children }: TitledSheetProps) {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
-  const dismiss = onBack ?? onClose;
+  const requestClose = () => { if (dirty) confirmDiscard(onClose); else onClose(); };
+  const dismiss = onBack ?? requestClose;
   return <SheetModal visible={visible} onRequestClose={dismiss} onDismiss={onDismiss}>
     <KeyboardAvoidingView testID="titled-sheet-overlay" style={[s.overlay, { paddingTop: insets.top + TOP_GAP }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -49,7 +57,7 @@ export function TitledSheet({ visible, title, onClose, onBack, onDismiss, footer
             <AppIcon name="chevron-back" size={24} color={Colors.black} />
           </Pressable>}
           {title ? <Text style={s.title} accessibilityRole="header" numberOfLines={2}>{title}</Text> : <View style={s.spacer} />}
-          {!onBack && <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="닫기" style={s.close} hitSlop={8}>
+          {!onBack && <Pressable onPress={requestClose} accessibilityRole="button" accessibilityLabel="닫기" style={s.close} hitSlop={8}>
             <AppIcon name="close" size={24} color={Colors.black} />
           </Pressable>}
         </View>

@@ -1,10 +1,11 @@
 /* design-system: S22 급여 마감 v4 · 공제 고치기 시트('OOO 님 소득세')와 정산 확인 시트('n명을 정산 완료로 바꿀까요?'). */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { TitledSheet } from '../ui/TitledSheet';
 import { amountText, parseAmount, won } from '../daily-labor/format';
 import { GrayNote } from './parts';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 
 export interface DeductionEditTarget {
   payrollId: string;
@@ -28,16 +29,25 @@ interface DeductionSheetProps {
 }
 
 export function DeductionSheet({ target, saving, onClose, onSave }: DeductionSheetProps) {
+  const [edited, setEdited] = useState(false);
+  useEffect(() => { if (!target) setEdited(false); }, [target]);
+  // 저장 중에는 묻지 않는다(닫아도 저장은 이어진다). 저장이 끝나면 화면이 시트를 닫는다.
+  const dirty = edited && !saving;
+  const requestClose = () => { if (dirty) confirmDiscard(onClose); else onClose(); };
   return (
-    <TitledSheet visible={!!target} title={target ? `${target.name} 님 ${target.label}` : ''} onClose={onClose}>
-      {target && <DeductionForm key={`${target.payrollId}:${target.label}:${target.saved}`} target={target} saving={saving} onClose={onClose} onSave={onSave} />}
+    <TitledSheet visible={!!target} title={target ? `${target.name} 님 ${target.label}` : ''} onClose={onClose} dirty={dirty}>
+      {target && <DeductionForm key={`${target.payrollId}:${target.label}:${target.saved}`} target={target} saving={saving}
+        onClose={requestClose} onSave={onSave} onDirtyChange={setEdited} />}
     </TitledSheet>
   );
 }
 
-function DeductionForm({ target, saving, onClose, onSave }: Omit<DeductionSheetProps, 'target'> & { target: DeductionEditTarget }) {
+function DeductionForm({ target, saving, onClose, onSave, onDirtyChange }: Omit<DeductionSheetProps, 'target'> & {
+  target: DeductionEditTarget; onDirtyChange: (dirty: boolean) => void;
+}) {
   const [value, setValue] = useState<number | null>(target.saved);
   const [error, setError] = useState<string | null>(null);
+  useEffect(() => { onDirtyChange(value !== target.saved); }, [value, target.saved, onDirtyChange]);
   const edited = target.expected != null && target.saved !== target.expected;
   const submit = (next: number | null) => {
     if (saving) return;

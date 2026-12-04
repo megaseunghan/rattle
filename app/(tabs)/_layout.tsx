@@ -240,7 +240,8 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.primary,
   },
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 3 },
-  label: { fontSize: 13, fontWeight: '500', color: Colors.gray400 },
+  // 꺼진 탭 이름도 읽어야 하는 글자라 gray500(흰 바탕 대비 4.8:1). 꺼진 아이콘은 이름이 함께 있어 gray400 유지(UX 검토 11번).
+  label: { fontSize: 13, fontWeight: '500', color: Colors.gray500 },
   labelActive: { color: Colors.action, fontWeight: '700' },
   badge: {
     minWidth: 16,

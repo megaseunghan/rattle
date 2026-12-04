@@ -1,15 +1,19 @@
 /* design-system: S07 v2 확정(2026-11-30) + 묶음 단위(2026-12-03 RQ-25·26: 묶음 품목은 정수 묶음 수로 입력, '1팩 = 1,000ml') — 분류 확인 시트: '마지막 확인 12일 전 · 이도윤', 품목마다 수량 입력(고치면 연파랑),
  * '품목 추가하기'(정규직 이상)·'분류 고치기'(사장·점장), 아래 고정 '○○ 다 확인했어요'. */
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { TitledSheet } from '../ui/TitledSheet';
 import { getErrorMessage } from '../../utils/error';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 import {
   changedCounts, draftToQuantity, formatMinStock, formatQuantity, initialCountText, lastCheckLine, openedPackNotice, stockStatus, type CategoryCheck, type StockItem,
 } from '../../utils/stockCheck';
 import { packOf } from '../../utils/pack';
+
+/** 버리면 생기는 일(공통 확인창 제목·버튼에 붙는 설명) */
+const STOCK_DISCARD_MESSAGE = '고친 수량이 저장되지 않아요.';
 
 export interface StockCheckSheetProps {
   category: string | null;
@@ -63,10 +67,7 @@ export function StockCheckSheet(props: StockCheckSheetProps) {
   function close() {
     if (saving) return;
     if (!dirty) { reset(); onClose(); return; }
-    Alert.alert('저장하지 않고 닫을까요?', '고친 수량이 저장되지 않아요.', [
-      { text: '계속 적기', style: 'cancel' },
-      { text: '닫기', style: 'destructive', onPress: () => { reset(); onClose(); } },
-    ]);
+    confirmDiscard(() => { reset(); onClose(); }, STOCK_DISCARD_MESSAGE);
   }
   async function confirm() {
     if (!category || saving) return;
@@ -87,10 +88,7 @@ export function StockCheckSheet(props: StockCheckSheetProps) {
   }
   function leaveFor(action: () => void) {
     if (dirty) {
-      Alert.alert('저장하지 않고 닫을까요?', '고친 수량이 저장되지 않아요.', [
-        { text: '계속 적기', style: 'cancel' },
-        { text: '닫기', style: 'destructive', onPress: () => { reset(); action(); } },
-      ]);
+      confirmDiscard(() => { reset(); action(); }, STOCK_DISCARD_MESSAGE);
       return;
     }
     action();

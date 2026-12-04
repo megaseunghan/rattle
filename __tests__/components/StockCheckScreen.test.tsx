@@ -92,7 +92,7 @@ it('고친 수량이 있으면 닫기 전에 묻는다', () => {
   fireEvent.press(screen.getAllByLabelText('비품 확인하기')[0]);
   fireEvent.changeText(screen.getByLabelText('휴지 남은 양, 롤'), '7');
   fireEvent.press(screen.getAllByLabelText('닫기').at(-1)!);
-  expect(alert).toHaveBeenCalledWith('저장하지 않고 닫을까요?', expect.any(String), expect.any(Array));
+  expect(alert).toHaveBeenCalledWith('적은 내용을 버릴까요?', '고친 수량이 저장되지 않아요.', expect.any(Array));
   alert.mockRestore();
 });
 

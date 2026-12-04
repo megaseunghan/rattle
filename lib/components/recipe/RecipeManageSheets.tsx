@@ -88,7 +88,9 @@ export function RecipeCategorySheet(props: RecipeCategorySheetProps) {
     ]);
   }
 
-  return <TitledSheet visible={visible} title="카테고리 정리하기" onClose={() => { if (!busy) { setEditing(null); onClose(); } }} onDismiss={onDismiss}>
+  // 이름을 바꾸던 중이면 닫을 때 버릴지 묻는다(UX 검토 2번).
+  const dirty = editing !== null && !busy && draft.trim() !== editing;
+  return <TitledSheet visible={visible} title="카테고리 정리하기" dirty={dirty} onClose={() => { if (!busy) { setEditing(null); onClose(); } }} onDismiss={onDismiss}>
     {unclassifiedCount > 0 && <Pressable onPress={onOpenUnclassified} disabled={loadingUnclassified || busy} accessibilityRole="button"
       style={({ pressed }) => [s.unclassified, pressed && s.pressed]}>
       <Text style={s.unclassifiedText}>미분류 {unclassifiedCount}개</Text>

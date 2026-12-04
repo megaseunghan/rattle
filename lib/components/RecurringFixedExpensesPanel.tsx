@@ -10,6 +10,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useStorePermissions } from '../hooks/useStorePermissions';
 import type { useRecurringFixedExpenses } from '../hooks/useRecurringFixedExpenses';
 import { getErrorMessage, UserFacingError } from '../utils/error';
+import { confirmDiscard } from '../utils/confirmDiscard';
 import { koreaExpenseMonth, nextExpenseMonth, recurringExpenseDate, validateRecurringExpense } from '../utils/recurringExpense';
 import type { DatedExpense } from '../types/expenses';
 import type { RecurringFixedExpenseRule, SaveRecurringFixedExpense } from '../types/recurringExpenses';
@@ -38,6 +39,9 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
   const [savedRuleId, setSavedRuleId] = useState<string>();
   const [savedEvidenceMonth, setSavedEvidenceMonth] = useState(yearMonth);
   const [draft, setDraft] = useState<Draft | null>(null);
+  /** 편집기를 연 순간의 입력값. 지금 값과 다르면 닫을 때 버릴지 묻는다(UX 검토 2번). */
+  const openedDraft = useRef('');
+  function start(next: Draft) { openedDraft.current = JSON.stringify(next); setDraft(next); }
   const [formError, setFormError] = useState('');
   const [monthPicker, setMonthPicker] = useState<'effective' | 'end' | null>(null);
   const [pickerYear, setPickerYear] = useState(Number(koreaExpenseMonth().slice(0, 4)));
@@ -47,7 +51,7 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
   function open(rule?: RecurringFixedExpenseRule) {
     if (saving.current || loading || error) return;
     setFormError('');
-    setDraft(rule ? {
+    start(rule ? {
       id: rule.id, expectedRevision: rule.latest_revision, sourceId: rule.source_expense_id,
       name: rule.latest.name, amount: rule.latest.amount.toLocaleString('ko-KR'), day: String(rule.latest.payment_day),
       effective: [nextExpenseMonth(koreaExpenseMonth()), rule.latest.effective_month].sort().at(-1)!, end: rule.latest.end_month ?? '', active: rule.latest.active, finite: !!rule.latest.end_month,
@@ -61,7 +65,7 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
     if (rule) { open(rule); return; }
     if (saving.current || loading || error) return;
     setFormError('');
-    setDraft({ id: randomUUID(), expectedRevision: null, sourceId: source.id,
+    start({ id: randomUUID(), expectedRevision: null, sourceId: source.id,
       name: source.name, amount: source.amount.toLocaleString('ko-KR'), day: source.occurred_on?.slice(8, 10) ?? '',
       effective: [nextExpenseMonth(source.year_month), koreaExpenseMonth()].sort().at(-1)!, end: '', active: true, finite: false });
   }
@@ -145,6 +149,14 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
     : `${nextVersion.effective_month}부터 발생 중단` : null;
   const canDeleteSource = !!onDeleteSource && draftSource?.year_month === yearMonth && !data?.adoptedSourceIds.includes(draftSource.id);
 
+  /** 저장한 뒤(증빙 붙이기 단계)에는 묻지 않는다. */
+  const dirty = !!draft && !savedRuleId && JSON.stringify(draft) !== openedDraft.current;
+  function requestClose() {
+    if (saving.current) return;
+    if (dirty) { confirmDiscard(() => setDraft(null)); return; }
+    setDraft(null);
+  }
+
   if (!canWriteLedger) return null;
   return <View style={styles.section}>
     {rowsVisible && (loading ? <Text>고정비 불러오는 중</Text> : error ? <>
@@ -157,13 +169,13 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
         <Text style={styles.help}>{item ? `${item.occurred_on} · ${item.status === 'scheduled' ? '예정' : '발생'}` : `${rule.latest.effective_month}부터 · ${rule.latest.active ? '매월 ' + rule.latest.payment_day + '일' : '중단'}`}{rule.latest.end_month ? ` · ${rule.latest.end_month}까지` : ''}</Text>
       </TouchableOpacity>;
     }))}
-    <SheetModal visible={!!draft} onRequestClose={() => { if (!saving.current) setDraft(null); }}>
+    <SheetModal visible={!!draft} onRequestClose={requestClose}>
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.sheet}>
           <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.sheetTitle} accessibilityRole="header">{editing ? '고정비 수정' : '고정비 추가'}</Text>
-            <TouchableOpacity disabled={busy} accessibilityRole="button" accessibilityLabel="고정비 입력 닫기" onPress={() => { if (!saving.current) setDraft(null); }} style={styles.close}>
+            <TouchableOpacity disabled={busy} accessibilityRole="button" accessibilityLabel="고정비 입력 닫기" onPress={requestClose} style={styles.close}>
               <AppIcon name="close" size={23} color={Colors.gray600} />
             </TouchableOpacity>
           </View>

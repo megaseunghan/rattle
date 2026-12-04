@@ -1,9 +1,10 @@
 /* design-system: DESIGN.md — S54 일용근로자 추가·고치기. 합류 없이 매장이 직접 적는다(이름·연락처·평일/주말 일당·급여 계좌). */
 import { useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Type } from '../../../constants/designTokens';
 import { AppIcon } from '../../icons/AppIcon';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 import { maskedAccount } from '../../services/accountNumbers';
 import type { DailyLaborerInput } from '../../services/dailyLaborers';
 import { BankGrid } from '../pickers';
@@ -43,10 +44,7 @@ export function LaborerSheet({ open, saving, onClose, onSave, onToggleActive }: 
   function close() {
     if (saving) return;
     if (!dirty) { onClose(); return; }
-    Alert.alert('입력한 내용을 버릴까요?', '저장하지 않은 내용은 사라져요.', [
-      { text: '계속 입력', style: 'cancel' },
-      { text: '버리기', style: 'destructive', onPress: onClose },
-    ]);
+    confirmDiscard(onClose);
   }
 
   function save() {

@@ -540,3 +540,43 @@ it('레시피 다음 쪽 받기가 실패하면 계속 다시 부르지 않고 �
   await fireEventAsync.press(screen.getByText('다시 불러오기'));
   expect(mockLoadMore).toHaveBeenCalledTimes(2);
 });
+
+describe('S32 레시피 등록 실패 안내(UX 검토 6번)', () => {
+  const services = () => require('../../lib/services/recipes');
+  const { router } = require('expo-router');
+  afterEach(() => jest.restoreAllMocks());
+
+  it('고칠 레시피를 못 불러오면 화면을 닫지 않고 다음 행동과 다시 시도를 보인다', async () => {
+    mockManage = true; mockAdmin = true; mockParams = { id: 'r' };
+    mockRecipeIngredients = [{ ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    services().getRecipeById.mockRejectedValueOnce(new Error('network'));
+    await renderAsync(<RecipeNew />);
+    expect(screen.getByText('레시피를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.')).toBeTruthy();
+    expect(router.back).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+    await fireEventAsync.press(screen.getByText('다시 시도'));
+    expect(screen.getByPlaceholderText('예) 아메리카노').props.value).toBe('라떼');
+  });
+
+  it('다른 매장의 레시피면 원문 대신 무엇을 하면 되는지 보인다', async () => {
+    mockManage = true; mockAdmin = true; mockParams = { id: 'r' }; mockItemStore = 'other';
+    await renderAsync(<RecipeNew />);
+    expect(screen.getByText('지금 매장의 레시피가 아니에요. 레시피 목록에서 다시 골라 주세요.')).toBeTruthy();
+    expect(router.back).not.toHaveBeenCalled();
+  });
+
+  it('저장에 실패하면 화면을 닫지 않고 적은 내용을 지키며 다음 행동을 알린다', async () => {
+    mockManage = true; mockAdmin = true; mockParams = { id: 'r' };
+    mockRecipeIngredients = [{ ingredient: mockIngredient(), quantity: 1, unit: 'mL' }];
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    services().updateRecipeFull.mockRejectedValueOnce(new Error('network'));
+    await renderAsync(<RecipeNew />);
+    fireEvent.changeText(screen.getByPlaceholderText('예) 아메리카노'), '고친 라떼');
+    await fireEventAsync.press(screen.getByText('저장하기'));
+    expect(services().updateRecipeFull).toHaveBeenCalled();
+    expect(alert).toHaveBeenCalledWith('레시피를 저장하지 못했어요', '적은 내용은 그대로 있어요. 인터넷 연결을 확인하고 다시 저장해 주세요.');
+    expect(router.back).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('예) 아메리카노').props.value).toBe('고친 라떼');
+  });
+});

@@ -297,3 +297,45 @@ it('하루 시트가 없을 때 분류 카드 줄은 바로 고치기 시트를 
   fireEvent.press(within(screen.getByTestId('expense-group-마케팅')).getByRole('button', { name: /^광고, / }));
   expect(screen.getByTestId('expense-editor')).toBeTruthy();
 });
+
+describe('적던 비용이 있으면 닫기 전에 묻는다(UX 검토 2번)', () => {
+  type Button = { text: string; onPress?: () => void };
+  async function openAdd() {
+    await renderScreen();
+    fireEvent.press(screen.getByLabelText('11월 5일 기록 없음'));
+    fireEvent.press(screen.getByText('비용 추가하기'));
+    expect(screen.getByTestId('expense-editor')).toBeTruthy();
+  }
+
+  it('아무것도 안 적었으면 묻지 않고 닫는다', async () => {
+    await openAdd();
+    fireEvent.press(screen.getByText('취소'));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+  });
+
+  it('금액을 적었으면 공통 문구로 묻고, 계속 적기면 적은 금액이 남는다', async () => {
+    await openAdd();
+    fireEvent.changeText(screen.getByPlaceholderText('0'), '20');
+    fireEvent.press(screen.getByText('취소'));
+    const [title, , buttons] = (Alert.alert as jest.Mock).mock.calls[0] as [string, string, Button[]];
+    expect(title).toBe('적은 내용을 버릴까요?');
+    expect(buttons.map(b => b.text)).toEqual(['계속 적기', '버리기']);
+    act(() => { buttons[0].onPress?.(); });
+    expect(screen.getByPlaceholderText('0').props.value).toBe('20');
+    act(() => { buttons[1].onPress?.(); });
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+  });
+
+  it('저장한 뒤(증빙 붙이기 단계)에는 묻지 않고 닫는다', async () => {
+    mockAdd.mockResolvedValue(expense('created', '공과금', 20, '2026-11-05'));
+    await openAdd();
+    fireEvent.press(screen.getByRole('radio', { name: '공과금' }));
+    fireEvent.changeText(screen.getByPlaceholderText('예: 인스타그램 광고, 전기 요금'), '전기');
+    fireEvent.changeText(screen.getByPlaceholderText('0'), '20');
+    await act(async () => { fireEvent.press(screen.getByLabelText('비용 저장')); });
+    fireEvent.press(screen.getByText('취소'));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('expense-editor')).toBeNull();
+  });
+});

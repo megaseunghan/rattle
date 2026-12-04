@@ -23,6 +23,7 @@ import { daysInMonth } from '../../work/dates';
 import { canEditCategory, EXPENSE_CATEGORIES, expenseIconOf, type ExpenseEntry } from '../../expenses/expenseMonth';
 import { validateExpenseDate } from '../../utils/expenseDate';
 import { getErrorMessage, UserFacingError } from '../../utils/error';
+import { confirmDiscard } from '../../utils/confirmDiscard';
 import { AppIcon } from '../../icons/AppIcon';
 import { EvidencePanel } from '../EvidencePanel';
 import { RecurringFixedExpensesPanel, type FixedExpenseEditorHandle } from '../RecurringFixedExpensesPanel';
@@ -58,6 +59,9 @@ type Mode = 'add' | 'edit' | 'copy';
 
 /** 'YYYY-MM-DD' ↔ 기기 Date(그날 정오, 시간대 경계 피하기) */
 const toDate = (value: string) => new Date(Number(value.slice(0, 4)), Number(value.slice(5, 7)) - 1, Number(value.slice(8, 10)), 12);
+/** 연 시점 입력값과 비교해 '적던 내용'이 있는지 본다(닫을 때 버릴지 묻기, UX 검토 2번). */
+const entrySnapshot = (category: ExpenseCategory | null, name: string, amount: string, date: string) => JSON.stringify([category, name, amount, date]);
+const copySnapshot = (dates: Record<string, string>) => JSON.stringify(dates);
 const fromDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorSheetProps>(function ExpenseEditorSheet(
@@ -78,6 +82,8 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
   const [savedId, setSavedId] = useState<string>();
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  /** 시트를 연 순간의 입력값. 지금 값과 다르면 닫을 때 버릴지 묻는다. */
+  const openedRef = useRef('');
 
   // 계정·매장·권한·달이 바뀌면 열린 시트를 닫는다(다른 매장에 잘못 저장하지 않게).
   const identity = `${user?.id ?? ''}:${store?.id ?? ''}:${storeRole}:${canManageStore}:${devPreviewMode}:${yearMonth}`;
@@ -93,7 +99,8 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
     openAdd: (day, preset) => {
       if (!canWrite) return;
       if (preset === '고정비') { fixedEditor.current?.openNew(); return; }
-      reset('add'); setCategory(preset ?? null); setEditing(null); setName(''); setAmount(''); setDate(day); setVisible(true);
+      reset('add'); setCategory(preset ?? null); setEditing(null); setName(''); setAmount(''); setDate(day);
+      openedRef.current = entrySnapshot(preset ?? null, '', '', day); setVisible(true);
     },
     openEntry: entry => {
       if (!canEditCategory(entry.category, canWrite)) return;
@@ -107,7 +114,8 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
       if (!item) return;
       if (item.category === '고정비') { fixedEditor.current?.openSource(item); return; }
       reset('edit'); setCategory(item.category); setEditing(item); setName(item.name); setAmount(String(item.amount));
-      setDate(item.occurred_on ?? ''); setVisible(true);
+      setDate(item.occurred_on ?? '');
+      openedRef.current = entrySnapshot(item.category, item.name, String(item.amount), item.occurred_on ?? ''); setVisible(true);
     },
     openRule: ruleId => {
       const rule = canWrite ? recurring.data?.rules.find(item => item.id === ruleId) : undefined;
@@ -115,12 +123,19 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
     },
     openCopy: () => {
       if (!canWrite || legacyCarried.length === 0) return;
-      reset('copy'); setCategory('고정비'); setEditing(null); setCopyDates(Object.fromEntries(legacyCarried.map(item => [item.id, ''])));
-      setVisible(true);
+      const empty: Record<string, string> = Object.fromEntries(legacyCarried.map(item => [item.id, '']));
+      reset('copy'); setCategory('고정비'); setEditing(null); setCopyDates(empty);
+      openedRef.current = copySnapshot(empty); setVisible(true);
     },
   }), [canWrite, recurring.data, legacyCarried]);
 
-  function close() { if (!savingRef.current) setVisible(false); }
+  /** 저장한 뒤(증빙 붙이기 단계)에는 묻지 않는다. */
+  const dirty = !savedId && (mode === 'copy' ? copySnapshot(copyDates) : entrySnapshot(category, name, amount, date)) !== openedRef.current;
+  function close() {
+    if (savingRef.current) return;
+    if (dirty) { confirmDiscard(() => setVisible(false)); return; }
+    setVisible(false);
+  }
 
   function pickCategory(next: ExpenseCategory) {
     if (next === '고정비') {
