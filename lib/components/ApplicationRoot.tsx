@@ -1,7 +1,7 @@
 import { SplashScreen, Stack, useRouter, useSegments, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useState } from 'react';
-import { Alert } from 'react-native';
+import { Alert, StyleSheet, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
@@ -12,6 +12,8 @@ import { usePosForegroundSync } from '../hooks/usePosForegroundSync';
 import { Colors } from '../../constants/colors';
 import { isBlockedFinancialRoute } from '../utils/financialSharing';
 import { RattleQueryProvider } from '../query';
+import { useAppVersionGate } from '../hooks/useAppVersionGate';
+import { UpdateRequiredScreen } from './UpdateRequiredScreen';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -25,6 +27,7 @@ function RootNavigator() {
   const [showIntro, setShowIntro] = useState(true);
   const [introReady, setIntroReady] = useState(false);
   const finishIntro = useCallback(() => setShowIntro(false), []);
+  const versionGate = useAppVersionGate();
 
   useEffect(() => {
     let mounted = true;
@@ -103,6 +106,13 @@ function RootNavigator() {
       <Stack.Screen name="legal/privacy" options={{ headerShown: false }} />
     </Stack>
     {__DEV__ && !loading && user && store && segments[0] !== '(auth)' && <DevRoleSwitcher />}
+    {/* 최소 버전보다 낮은 빌드는 앱 위를 업데이트 안내로 덮는다(묶음 1-11, 조회 실패 시에는 막지 않음).
+        Stack은 내리지 않는다: 내리면 인증 흐름의 router.replace가 마운트되지 않은 네비게이터를 가리킨다. */}
+    {versionGate.status === 'update_required' && (
+      <View style={StyleSheet.absoluteFill} accessibilityViewIsModal importantForAccessibility="yes">
+        <UpdateRequiredScreen storeUrl={versionGate.storeUrl} />
+      </View>
+    )}
     {showIntro && <SplashAnimation ready={introReady} canExit={!loading} onDone={finishIntro} />}
     </>
   );
