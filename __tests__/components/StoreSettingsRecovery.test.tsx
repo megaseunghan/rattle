@@ -225,7 +225,7 @@ it('삭제는 저장된 이름의 정확한 문구만 허용하고 연타를 막
   fireEvent.press(deleteButton()); fireEvent.press(deleteButton());
   expect(remove).toHaveBeenCalledTimes(1); expect(remove).toHaveBeenCalledWith('s');
   await act(async () => { finish(); });
-  expect(require('expo-router').router.replace).toHaveBeenCalledWith('/(auth)/select-store');
+  expect(require('expo-router').router.replace).toHaveBeenCalledWith({ pathname: '/(auth)/select-store', params: { forced: '1' } });
 });
 
 it('삭제 창을 닫고 다시 열면 문구와 버튼 상태를 처음으로 돌린다', () => {
@@ -269,5 +269,5 @@ it('기록이 있어 7일 뒤 지워지는 삭제는 되살릴 수 있는 기한
   render(<StoreInfoScreen />); openDelete();
   fireEvent.changeText(screen.getByLabelText('삭제 확인 문구'), '매장 삭제하기'); fireEvent.press(deleteButton());
   await waitFor(() => expect(Alert.alert).toHaveBeenCalledWith('매장을 삭제했어요', '11월 21일 오후 3시까지 매장 선택 화면에서 되살릴 수 있어요.'));
-  expect(require('expo-router').router.replace).toHaveBeenCalledWith('/(auth)/select-store');
+  expect(require('expo-router').router.replace).toHaveBeenCalledWith({ pathname: '/(auth)/select-store', params: { forced: '1' } });
 });

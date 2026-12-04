@@ -1,6 +1,6 @@
 /* design-system: DESIGN.md 「탭 구조·주요 화면 시안 확정 · 2026-11-30」 — 하단 '더보기' 탭.
- * 프로필 카드 → 바로가기 3×2 → 매장 관리·계정·도움 묶음 다 펼침 → 맨 아래 작은 회색 글자 약관·탈퇴.
- * 매장 바꾸기는 상단 바 매장 이름 ⌄(탭 셸이 연다). 예전 ≡ 서랍(MoreDrawer)을 대체한다. */
+ * 프로필 카드(누르면 내 정보) → 바로가기 3×2 → 매장 관리·계정·도움 묶음 다 펼침 → 맨 아래 작은 회색 글자 약관·탈퇴.
+ * 빠른 매장 바꾸기는 상단 바 매장 이름 ⌄(탭 셸이 연다), 매장 목록은 묶음 맨 위 '매장 변경'(2026-12-04). */
 import { useEffect, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
@@ -18,7 +18,7 @@ import { resolveSelfEmployee } from '../../utils/resolveSelfEmployee';
 import { SECTIONS, openSection } from '../../navigation/sections';
 import type { SectionName } from '../../contexts/TabPagerContext';
 import { LogoutSheet } from './LogoutSheet';
-import { ROLE_LABELS, accountMenuRows, shortcutRows, storeMenuRows, visibleShortcuts, type MenuRowSpec } from './moreMenu';
+import { ACCOUNT_PATH, ROLE_LABELS, accountMenuRows, shortcutRows, storeMenuRows, visibleShortcuts, type MenuRowSpec } from './moreMenu';
 
 const SUPPORT_MAIL = 'mailto:rattle.support@gmail.com';
 type IconName = keyof typeof AppIcon.glyphMap;
@@ -63,7 +63,7 @@ export function MoreTab({ active }: { active: boolean }) {
   const pending = canManageStore && !membersLoading && !membersError ? members.filter(member => member.status === 'pending').length : 0;
 
   function go(path: string) {
-    if (['/settings/password', '/settings/account'].includes(path) && !canWrite()) return;
+    if (['/settings/password', ACCOUNT_PATH].includes(path) && !canWrite()) return;
     router.push(path as never);
   }
   function openSupport() {
@@ -93,15 +93,24 @@ export function MoreTab({ active }: { active: boolean }) {
   }
 
   const storeRows = storeMenuRows(access);
-  const accountRows: MenuRowSpec[] = accountMenuRows({ isPreviewing, canChangePassword: provider === 'email' && canWrite() });
-  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} testID="more-tab">
-    <View style={styles.profile} accessible accessibilityLabel={`${displayName}, ${roleLabel}${store?.name ? `, ${store.name}` : ''}`}>
-      <View style={styles.avatar}><Text style={styles.avatarText}>{displayName.slice(0, 1)}</Text></View>
-      <View style={styles.profileText}>
-        <Text style={styles.profileName} numberOfLines={1}>{displayName}</Text>
-        <Text style={styles.profileSub} numberOfLines={1}>{[roleLabel, store?.name].filter(Boolean).join(' · ')}</Text>
-      </View>
+  const accountRows: MenuRowSpec[] = accountMenuRows({ canChangePassword: provider === 'email' && canWrite() });
+  const profileLabel = `${displayName}, ${roleLabel}${store?.name ? `, ${store.name}` : ''}`;
+  const profileBody = <>
+    <View style={styles.avatar}><Text style={styles.avatarText}>{displayName.slice(0, 1)}</Text></View>
+    <View style={styles.profileText}>
+      <Text style={styles.profileName} numberOfLines={1}>{displayName}</Text>
+      <Text style={styles.profileSub} numberOfLines={1}>{[roleLabel, store?.name].filter(Boolean).join(' · ')}</Text>
     </View>
+  </>;
+  return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} testID="more-tab">
+    {/* 역할 미리보기 중에는 내 정보로 가지 않는다(예전 '내 계정' 줄을 숨기던 것과 같음). */}
+    {isPreviewing
+      ? <View style={styles.profile} accessible accessibilityLabel={profileLabel}>{profileBody}</View>
+      : <Pressable accessibilityRole="button" accessibilityLabel={profileLabel} accessibilityHint="내 정보를 열어요" onPress={() => go(ACCOUNT_PATH)}
+        style={({ pressed }) => [styles.profile, pressed && styles.profilePressed]} testID="more-profile">
+        {profileBody}
+        <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
+      </Pressable>}
 
     <View style={styles.grid}>
       {shortcutRows(visibleShortcuts(access)).map((row, index) => <View key={index} style={styles.gridRow}>
@@ -141,6 +150,7 @@ export function MoreTab({ active }: { active: boolean }) {
 const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 16 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: Colors.white, borderRadius: 20, padding: 16 },
+  profilePressed: { backgroundColor: Colors.gray100 },
   avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.tinted, alignItems: 'center', justifyContent: 'center' },
   avatarText: { fontSize: 18, fontFamily: Fonts.wantedBold, color: Colors.action },
   profileText: { flex: 1, minWidth: 0, gap: 4 },
