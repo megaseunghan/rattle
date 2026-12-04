@@ -63,9 +63,11 @@ export function useNotificationSettings(): NotificationSettingsState {
       await setNotificationPreference(storeId, userId, key, enabled);
       setRow(forScope, key, { status: 'saved' });
       // 목록·배지는 다음에 화면이 보일 때 다시 읽는다(진행 중 응답은 버린다).
-      const listKey = queryKeys.store(scope, storeId, 'notifications');
-      await queryClient.cancelQueries({ queryKey: listKey, exact: true });
-      await queryClient.invalidateQueries({ queryKey: listKey, exact: true });
+      for (const part of ['list', 'unread'] as const) {
+        const key = queryKeys.store(scope, storeId, 'notifications', part);
+        await queryClient.cancelQueries({ queryKey: key, exact: true });
+        await queryClient.invalidateQueries({ queryKey: key, exact: true });
+      }
     } catch {
       setRow(forScope, key, { status: 'failed', enabled });
       // 저장됐는지 알 수 없으니 실제 값을 다시 읽어 스위치에 보인다.

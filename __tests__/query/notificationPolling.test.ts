@@ -1,4 +1,4 @@
-import { subscribeNotificationPolling } from '../../lib/query/notificationPolling';
+import { NOTIFICATION_POLL_INTERVAL_MS, subscribeNotificationPolling } from '../../lib/query/notificationPolling';
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => jest.useRealTimers());
 it('같은 범위 구독은 타이머 하나를 공유하고 마지막 구독 해제 시 정리한다', () => {
@@ -13,11 +13,11 @@ it('같은 범위 구독은 타이머 하나를 공유하고 마지막 구독 �
   expect(subscribeActive).toHaveBeenCalledTimes(1);
   expect(pollA).toHaveBeenCalledTimes(1);
   expect(pollB).not.toHaveBeenCalled();
-  jest.advanceTimersByTime(30_000);
+  jest.advanceTimersByTime(NOTIFICATION_POLL_INTERVAL_MS - 1);
   expect(pollA).toHaveBeenCalledTimes(1);
-  active = false; jest.advanceTimersByTime(30_000);
+  active = false; jest.advanceTimersByTime(1);
   expect(pollA).toHaveBeenCalledTimes(1);
-  stopA(); active = true; jest.advanceTimersByTime(60_000);
+  stopA(); active = true; jest.advanceTimersByTime(NOTIFICATION_POLL_INTERVAL_MS);
   expect(pollB).toHaveBeenCalledTimes(1);
   stopB();
   expect(jest.getTimerCount()).toBe(0);

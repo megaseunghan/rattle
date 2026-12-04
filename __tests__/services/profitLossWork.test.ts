@@ -5,7 +5,9 @@ const mockPurchases = jest.fn();
 const mockWageHistory = jest.fn();
 let mockDailyLabor: unknown[] = [];
 
-jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn(), rpc: jest.fn().mockResolvedValue({ error: null }) } }));
+// 주문 합계는 서버 함수(get_pos_order_totals)가 돌려준다. 이 파일은 인건비만 보므로 주문 0건으로 둔다.
+jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn(), rpc: jest.fn(async (name: string) => (name === 'get_pos_order_totals'
+  ? { data: [{ card_amount: 0, cash_amount: 0, revenue: 0, order_count: 0 }], error: null } : { error: null })) } }));
 jest.mock('../../lib/services/purchases', () => ({ getPurchasesByMonth: (...args: unknown[]) => mockPurchases(...args), getPurchaseItemsForPurchases: async () => [] }));
 jest.mock('../../lib/services/expenses', () => ({ getExpensesByMonth: async () => [], getEffectiveFixedExpenses: async () => [] }));
 jest.mock('../../lib/services/manualSales', () => ({ getManualSalesTotals: (...args: unknown[]) => mockManualTotals(...args) }));
