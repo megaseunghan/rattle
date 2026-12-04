@@ -172,14 +172,16 @@ try {
   check('열린 근무가 있으면 퇴근', bobOut.kind, 'clock_out');
   const bobRows = (await db.query('SELECT kind, work_date FROM attendance_punches WHERE employee_id=$1 ORDER BY punched_at', [e.bob])).rows;
   check('퇴근은 출근일에 귀속', bobRows[1].work_date.getTime(), bobRows[0].work_date.getTime());
-  // 야간 근무를 뒤늦게 입력: 어제 22시 출근 기록 후 오늘 02시 퇴근 → 출근일 귀속
+  // 야간 근무를 뒤늦게 입력: 사흘 전 22시 출근 기록 후 다음날 02시 퇴근 → 출근일 귀속
+  // 기준을 '오늘 자정'으로 두면 KST 00~05시 실행에서 퇴근이 미래 시각이 되거나 위 now() 기준 기록과 겹쳐 깨진다.
+  // 이틀 더 과거로 옮겨 실행 시각과 무관하게 now() 기준 기록(최대 3시간 전)보다 항상 앞서게 한다.
   await db.query("SELECT set_config('request.jwt.claim.sub', $1, false)", [u.owner]);
-  const night = (await db.query(`SELECT public.kst_date(t) d, t FROM (SELECT (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') - interval '2 hours') AT TIME ZONE 'Asia/Seoul' AS t) x`)).rows[0];
+  const night = (await db.query(`SELECT public.kst_date(t) d, t FROM (SELECT (date_trunc('day', now() AT TIME ZONE 'Asia/Seoul') - interval '2 days 2 hours') AT TIME ZONE 'Asia/Seoul' AS t) x`)).rows[0];
   await as(u.owner, "SELECT record_manual_attendance($1,$2,'clock_in', $3::timestamptz - interval '20 hours', '야간 근무 수기')", [s.main, e.bob, night.t]);
   await as(u.owner, "SELECT record_manual_attendance($1,$2,'clock_in', $3, '야간 근무 수기')", [s.main, e.bob, night.t]);
   await as(u.owner, "SELECT record_manual_attendance($1,$2,'clock_out', $3::timestamptz + interval '4 hours', '야간 근무 수기')", [s.main, e.bob, night.t]);
   const nightOut = (await db.query("SELECT work_date FROM attendance_punches WHERE employee_id=$1 AND kind='clock_out' AND punched_at=$2::timestamptz + interval '4 hours'", [e.bob, night.t])).rows[0];
-  check('자정 넘긴 퇴근은 출근일(어제)에 귀속', nightOut.work_date.getTime(), night.d.getTime());
+  check('자정 넘긴 퇴근은 출근일(전날)에 귀속', nightOut.work_date.getTime(), night.d.getTime());
 
   // 5. 권한
   check('직원은 본인 기록만 조회', (await as(u.alice, 'SELECT DISTINCT employee_id FROM attendance_punches WHERE store_id=$1', [s.main])).rows.map(r => r.employee_id), [e.alice]);
@@ -672,14 +674,16 @@ try {
 
   // 13. QA-QR-REVIEW-FIX-20261117: M1/종류 변경/명확한 add 충돌/잠금 순서 회귀.
   const exactEmp=await fixtureEmployee();
-  const exactIn=await manual(exactEmp,'clock_in','2026-11-10T01:00:00+09:00');
-  const exactOut=await manual(exactEmp,'clock_out','2026-11-10T17:00:00+09:00');
-  const exactReq=await request(exactEmp,'change',exactIn,null,'2026-11-09T23:00:00+09:00');
+  // 고정 날짜(2026-11-10)는 정정 1년 제한에 걸려 2027-11 이후 실패하므로 anchor(7일 전) 기준으로 둔다.
+  const exactIn=await manual(exactEmp,'clock_in',at(60));
+  const exactOut=await manual(exactEmp,'clock_out',at(1020));
+  const exactReq=await request(exactEmp,'change',exactIn,null,at(-60));
+  const exactPrevDay=new Date(anchor.getTime()+9*3600000-86400000).toISOString().slice(0,10);
   await review(exactReq,true);
   const exactState=await reqState(exactReq);
   ok('M1: 정확히16시간 출근 날짜 정정 시 시스템 짝 생성',exactState.paired_applied_punch_id);
   const exactRows=(await db.query('SELECT kind,work_date FROM attendance_effective_punches WHERE employee_id=$1 ORDER BY punched_at',[exactEmp])).rows;
-  check('M1: 11/10 01~17 출근을 11/9 23시로 정정하면 양쪽 11/9',exactRows.map(r=>r.work_date.toISOString().slice(0,10)),['2026-11-09','2026-11-09']);
+  check('M1: D일 01~17 출근을 전날 23시로 정정하면 양쪽 전날',exactRows.map(r=>r.work_date.toISOString().slice(0,10)),[exactPrevDay,exactPrevDay]);
   check('M1: 시스템 퇴근은 원래 정확히16h의 퇴근을 계승',(await db.query('SELECT supersedes_id FROM attendance_punches WHERE id=$1',[exactState.paired_applied_punch_id])).rows[0].supersedes_id,exactOut);
   const exactNight=await fixtureEmployee();
   await manual(exactNight,'clock_in',at(1320));
