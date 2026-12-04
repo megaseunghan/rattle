@@ -217,7 +217,6 @@ export function HomeWorkflowEditor({ visible, initialPhase, onClose, onStateChan
   return <SheetModal visible={visible} onRequestClose={requestClose}>
     <View style={styles.overlay}>
       <GestureHandlerRootView style={styles.sheet}>
-        <View style={styles.handle} />
         <View style={styles.header}>
           <Text style={styles.title} accessibilityRole="header">할 일 목록 편집</Text>
           <Pressable accessibilityRole="button" accessibilityLabel="할 일 목록 편집 닫기" accessibilityState={{ disabled: locked }} disabled={locked} onPress={requestClose} style={styles.close}><AppIcon name="close" size={22} color={Colors.gray700} /></Pressable>
@@ -251,8 +250,7 @@ export function HomeWorkflowEditor({ visible, initialPhase, onClose, onStateChan
 }
 const styles = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: Colors.overlaySheet },
-  sheet: { height: '92%', backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24 },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, marginTop: 10, alignSelf: 'center' },
+  sheet: { height: '92%', backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 12 },
   header: { paddingLeft: 20, paddingRight: 8, flexDirection: 'row', alignItems: 'center', minHeight: 56 },
   title: { flex: 1, color: Colors.black, fontSize: 19, fontFamily: Fonts.wantedBold },
   close: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },

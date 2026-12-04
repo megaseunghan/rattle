@@ -227,7 +227,6 @@ export const ExpenseEditorSheet = forwardRef<ExpenseEditorHandle, ExpenseEditorS
     <SheetModal visible={visible} onRequestClose={close} onDismiss={onSheetDismiss}>
       <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={s.sheet} testID="expense-editor">
-          <View style={s.handle} />
           <View style={s.header}>
             <TouchableOpacity onPress={close} disabled={saving} accessibilityRole="button" style={s.headerAction} hitSlop={8}>
               <Text style={s.cancel}>취소</Text>
@@ -306,8 +305,7 @@ function DatePicker({ value, min, max, onChange, onDone }: { value: Date; min: D
 
 const s = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: Colors.overlay },
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingTop: 12, paddingBottom: 36 },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, alignSelf: 'center', marginBottom: 12 },
+  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingTop: 22, paddingBottom: 36 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: Colors.hairline },
   headerAction: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignItems: 'center' },
   title: { fontFamily: Fonts.wantedBold, fontSize: 17, color: Colors.black },

@@ -92,6 +92,11 @@ it('계좌는 끝 4자리로 보이고 계좌 보기로 전체 번호를 연다'
   fireEvent.press(screen.getByRole('button', { name: '계좌 숨기기' }));
   expect(row(/^급여 계좌/).props.accessibilityLabel).not.toContain('123456123456');
 });
+it('계좌 보기 권한이 없으면(점장이 다른 직원) 끝 4자리만 보이고 계좌 보기 단추가 없다(질문함 #49)', () => {
+  setup(regular, { onReveal: undefined });
+  expect(row(/^급여 계좌/).props.accessibilityLabel).toContain('국민 ····3456');
+  expect(screen.queryByRole('button', { name: '계좌 보기' })).toBeNull();
+});
 it('은행만 바꾸면 지금 계좌번호를 그대로 둔다', async () => {
   const props = setup(regular);
   fireEvent.press(row(/^급여 계좌/));

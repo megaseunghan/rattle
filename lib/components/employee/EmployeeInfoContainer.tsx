@@ -5,6 +5,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useContactViewLog } from '../../hooks/useContactViewLog';
 import { changeEmployeeWage } from '../../services/employees';
 import { UserFacingError } from '../../utils/error';
+import { canRevealAccount } from '../../utils/accountReveal';
 import { EmployeeInfoModal, type EmployeeStoreDefaults } from './EmployeeInfoModal';
 import type { EmployeePatch } from './employeeInfoValues';
 
@@ -23,7 +24,7 @@ export interface EmployeeInfoContainerProps {
 
 export function EmployeeInfoContainer({ employee, store, canDeactivate, update, deactivate, refresh, onClose, contactOnly = false }: EmployeeInfoContainerProps) {
   const part = employee.employment_type === 'part_time';
-  const { canManageStore } = useAuth();
+  const { canManageStore, storeRole, user } = useAuth();
   // 관리자가 직원 정보(연락처·계좌 끝자리)를 열면 접근 기록을 남긴다(묶음 1-9). 서버도 관리자만 받는다.
   useContactViewLog({ storeId: employee.store_id, targetKind: 'employee', targetId: employee.id, enabled: canManageStore });
   return <EmployeeInfoModal employee={employee} store={store} onClose={onClose} contactOnly={contactOnly}
@@ -34,6 +35,6 @@ export function EmployeeInfoContainer({ employee, store, canDeactivate, update, 
         baseSalary: part ? 0 : amount, hourlyWage: part ? amount : null, nonTaxable: Number(employee.non_taxable) || 0 });
       try { await refresh(); } catch { /* 변경은 저장됐다. 목록은 다음 조회 때 맞춰진다. */ }
     }}
-    onReveal={() => revealAccountNumber('employee', employee.id)}
+    onReveal={canRevealAccount(storeRole, employee.user_id, user?.id) ? () => revealAccountNumber('employee', employee.id) : undefined}
     onDeactivate={canDeactivate ? () => deactivate(employee.id) : undefined} />;
 }

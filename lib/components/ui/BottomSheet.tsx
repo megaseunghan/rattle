@@ -15,7 +15,6 @@ export function BottomSheet({ visible, onClose, title, children }: BottomSheetPr
     <SheetModal visible={visible} onRequestClose={onClose}>
       <Pressable style={styles.overlay} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
-          <View style={styles.handle} />
           {title && <Text style={styles.title}>{title}</Text>}
           {children}
         </Pressable>
@@ -34,17 +33,9 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.homeCanvas,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingTop: 10,
+    paddingTop: 24,
     paddingHorizontal: Spacing.screenX,
     paddingBottom: 24,
-  },
-  handle: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: Colors.gray200,
-    alignSelf: 'center',
-    marginBottom: 16,
   },
   title: {
     fontSize: Type.lg,

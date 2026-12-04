@@ -172,7 +172,6 @@ export const RecurringFixedExpensesPanel = forwardRef<FixedExpenseEditorHandle, 
     <SheetModal visible={!!draft} onRequestClose={requestClose}>
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.sheet}>
-          <View style={styles.handle} />
           <View style={styles.header}>
             <Text style={styles.sheetTitle} accessibilityRole="header">{editing ? '고정비 수정' : '고정비 추가'}</Text>
             <TouchableOpacity disabled={busy} accessibilityRole="button" accessibilityLabel="고정비 입력 닫기" onPress={requestClose} style={styles.close}>
@@ -240,8 +239,7 @@ const styles = StyleSheet.create({
   button: { minHeight: 44, justifyContent: 'center', paddingVertical: 10 },
   row: { paddingVertical: 10, gap: 5, borderBottomWidth: 0.5, borderColor: Colors.gray100 },
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: Colors.overlay },
-  sheet: { maxHeight: '90%', backgroundColor: Colors.homeCanvas, borderTopLeftRadius: 28, borderTopRightRadius: 28 },
-  handle: { width: 32, height: 4, borderRadius: 4, backgroundColor: Colors.gray300, alignSelf: 'center', marginTop: 10 },
+  sheet: { maxHeight: '90%', backgroundColor: Colors.homeCanvas, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingTop: 12 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 22, paddingTop: 8, paddingBottom: 10 },
   sheetTitle: { fontSize: 23, fontFamily: Fonts.wantedSemiBold, color: Colors.black, flexShrink: 1 },
   close: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },

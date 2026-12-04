@@ -178,7 +178,6 @@ export function CategoryManageModal({ visible, onClose, onDismiss, title, remove
     <KeyboardAvoidingView style={s.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button" accessibilityLabel="닫기" onPress={close} />
       <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 16) }]} accessibilityViewIsModal>
-        <View style={s.handle} />
         {editing !== null ? editBody : listBody}
       </View>
     </KeyboardAvoidingView>
@@ -187,8 +186,7 @@ export function CategoryManageModal({ visible, onClose, onDismiss, title, remove
 
 const s = StyleSheet.create({
   overlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: Colors.overlaySheet },
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10, paddingHorizontal: Spacing.screenX, maxHeight: '88%' },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, alignSelf: 'center', marginBottom: 12 },
+  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 20, paddingHorizontal: Spacing.screenX, maxHeight: '88%' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 48, marginBottom: 4 },
   iconButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -12 },
   title: { flex: 1, fontFamily: Fonts.wantedBold, fontSize: 19, lineHeight: 27, color: Colors.black },

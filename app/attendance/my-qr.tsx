@@ -21,7 +21,7 @@ import { AttendanceQrCode } from '../../lib/components/AttendanceQrCode';
 const ATTENDANCE_POLL_MS = 5_000;
 
 export default function MyAttendanceQrScreen() {
-  const { store, user, devPreviewMode, devPreviewEmployeeId } = useAuth();
+  const { store, user, storeRole, devPreviewMode, devPreviewEmployeeId } = useAuth();
   const [focused, setFocused] = useState(false);
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   const employees = useEmployees();
@@ -29,7 +29,7 @@ export default function MyAttendanceQrScreen() {
   // 화면이 보이는 동안 5초마다 같은 출퇴근 키를 갱신한다. 홈 출퇴근 카드도 이 캐시를 함께 본다.
   const today = useAttendanceToday(employee?.id, focused, 0, ATTENDANCE_POLL_MS);
   const qr = useAttendanceQr(employee?.id, focused);
-  const title = qr.state === 'rate_limited' ? '잠시 후 다시 시도해주세요' : qr.state === 'loading' ? 'QR을 불러오고 있어요' : qr.state === 'unknown' ? '등록됐는지 확인하고 있어요' : qr.state === 'error' ? 'QR을 불러오지 못했어요' : qr.state === 'pending' ? '이 휴대폰 등록이 끝나지 않았어요' : qr.state === 'unregistered' ? '이 휴대폰으로 출퇴근할까요?' : qr.state === 'replaced' ? '다른 휴대폰으로 출퇴근하고 있어요' : qr.state === 'denied' ? '직원 등록 상태를 확인해주세요' : '매장폰에 QR을 보여주세요';
+  const title = qr.state === 'rate_limited' ? '잠시 후 다시 시도해주세요' : qr.state === 'loading' ? 'QR을 불러오고 있어요' : qr.state === 'unknown' ? '등록됐는지 확인하고 있어요' : qr.state === 'error' ? 'QR을 불러오지 못했어요' : qr.state === 'pending' ? '관리자 승인을 기다리고 있어요' : qr.state === 'declined' ? '휴대폰 변경이 승인되지 않았어요' : qr.state === 'unregistered' ? '이 휴대폰으로 출퇴근할까요?' : qr.state === 'replaced' ? '다른 휴대폰으로 출퇴근하고 있어요' : qr.state === 'denied' ? '직원 등록 상태를 확인해주세요' : '매장폰에 QR을 보여주세요';
   return <SafeAreaView style={s.root}><GlassBackdrop /><AppBar transparent title="내 출퇴근 QR" onBack={() => router.back()} />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
       <Text style={s.note}>{store?.name}</Text>
@@ -41,11 +41,12 @@ export default function MyAttendanceQrScreen() {
       <View style={s.qrArea}>
         {qr.state === 'ready' && qr.qr && Date.now() < qr.expiresAt ? <AttendanceQrCode value={qr.qr} label="내 출퇴근 QR" /> : qr.state === 'loading' ? <SkeletonGroup label="QR 불러오는 중"><Skeleton width={220} height={220} radius={20} style={s.qrSkeleton} /></SkeletonGroup> : null}
         <Text style={s.title}>{title}</Text>
-        <Text style={s.note}>{devPreviewMode !== 'self' ? '미리보기에서는 출퇴근을 기록할 수 없어요' : qr.state === 'pending' ? '다시 등록하면 바로 출퇴근할 수 있어요' : qr.state === 'denied' ? '사장님에게 이 매장의 직원 등록 상태를 확인해주세요' : qr.state === 'replaced' ? '이 휴대폰으로 바꾸면 사장님과 점장님에게 알림이 가요' : '출근·퇴근은 자동으로 기록돼요'}</Text>
+        <Text style={s.note}>{devPreviewMode !== 'self' ? '미리보기에서는 출퇴근을 기록할 수 없어요' : qr.state === 'pending' ? '사장님이나 점장님이 승인하면 이 휴대폰으로 출퇴근할 수 있어요. 그동안은 쓰던 휴대폰으로 출퇴근해요' : qr.state === 'declined' ? '쓰던 휴대폰으로 계속 출퇴근할 수 있어요. 이 휴대폰을 쓰려면 다시 요청해 주세요' : qr.state === 'denied' ? '사장님에게 이 매장의 직원 등록 상태를 확인해주세요' : qr.state === 'replaced' ? (storeRole === 'owner' ? '이 휴대폰으로 바꾸면 바로 출퇴근할 수 있어요' : '이 휴대폰으로 바꾸면 사장님이나 점장님이 승인한 뒤에 쓸 수 있어요') : '출근·퇴근은 자동으로 기록돼요'}</Text>
         {qr.state === 'rate_limited' && <Text style={s.note}>{qr.retrySeconds}초 후 QR을 다시 불러올게요</Text>}
         {qr.state === 'unknown' && <Text style={s.note}>등록됐는지 확인하고 있어요. 사장님이나 점장님에게 기기 등록 상태를 확인해주세요</Text>}
         {(qr.state === 'unregistered' || qr.state === 'replaced') && <Pressable style={s.action} accessibilityRole="button" onPress={() => { void qr.register(); }}><Text style={s.link}>{qr.state === 'replaced' ? '이 휴대폰으로 바꾸기' : '이 휴대폰 등록하기'}</Text></Pressable>}
-        {qr.state === 'pending' && <Pressable style={s.action} accessibilityRole="button" testID="attendance-qr-reregister" onPress={() => { void qr.reRegister(); }}><Text style={s.link}>이 휴대폰으로 다시 등록하기</Text></Pressable>}
+        {qr.state === 'pending' && <Pressable style={s.action} accessibilityRole="button" testID="attendance-qr-recheck" onPress={() => { void qr.refresh(); }}><Text style={s.link}>승인됐는지 다시 확인하기</Text></Pressable>}
+        {qr.state === 'declined' && <Pressable style={s.action} accessibilityRole="button" testID="attendance-qr-reregister" onPress={() => { void qr.reRegister(); }}><Text style={s.link}>다시 승인 요청하기</Text></Pressable>}
         {qr.state === 'error' && <ErrorMessage message="QR을 불러오지 못했어요. 인터넷 연결을 확인해주세요" onRetry={() => { void qr.refresh(); }} />}
       </View>
       {employee && (today.start || today.end) && !today.error && <Pressable accessibilityRole="button" style={s.menu} onPress={() => router.push('/attendance/correction')}><Text style={s.label}>정정 요청하기</Text><AppIcon name="chevron-forward" size={16} color={Colors.gray600} /></Pressable>}

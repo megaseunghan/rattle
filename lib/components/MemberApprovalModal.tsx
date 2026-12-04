@@ -1,5 +1,5 @@
 /* design-system: DESIGN.md 「매장 만들기·마저 채우기·직원 합류 시안 확정 · 2026-11-27」 — 합류 승인: 줄 + 아래 시트(급여·세금·수습·계좌), 아래 버튼 거절 / 최종 합류. */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../icons/AppIcon';
@@ -9,7 +9,6 @@ import { Radius, Spacing, Type } from '../../constants/designTokens';
 import { draftFromProfile, type OnboardingDraft } from '../utils/joinOnboarding';
 import { getErrorMessage } from '../utils/error';
 import { koreanDate } from '../utils/regularWages';
-import { revealAccountNumber } from '../services/accountNumbers';
 import type { JoinOnboardingProfile, JoinOnboardingReview, JoinProbationReview, MemberApprovalCandidate, MemberApprovalChoice, Store, StoreMember } from '../../types';
 import { formatDuration, formatKoreanDate } from './pickers';
 import { InfoRow, RowGroup } from './join/InfoRows';
@@ -19,7 +18,7 @@ import { ApprovalSheets, type ApprovalSheetKey } from './join/ApprovalSheets';
 import { RehireCandidates } from './join/RehireCandidates';
 import {
   accountText, adminDraftError, adminWageError, amountOf, buildApprovalReview, defaultProbation, minimumWageMessage,
-  moneyText, probationText, wageCheckDate,
+  moneyText, probationText, submittedAccountLast4, wageCheckDate,
 } from './join/approvalValues';
 
 interface Props {
@@ -48,9 +47,9 @@ export function MemberApprovalModal({ member, candidates, busy, onChoose, onReje
   const [touched, setTouched] = useState({ incomeType: false, weeklyRest: false });
   const [probationChoice, setProbationChoice] = useState<JoinProbationReview | null>(null);
   const [sheet, setSheet] = useState<ApprovalSheetKey | null>(null);
-  const [accountNote, setAccountNote] = useState<string | null>(null);
-  // 암호화된 계좌번호를 푸는 동안에는 '계좌번호를 확인해주세요'로 잘못 안내하지 않고 기다린다.
-  const [accountLoading, setAccountLoading] = useState(() => !!profile?.account_number?.startsWith('enc:'));
+  // 신청자가 낸 계좌는 풀지 않는다(전체 보기는 사장·본인만, 질문함 #49). 끝 4자리만 보이고, 새로 적지 않으면 서버가 그대로 쓴다.
+  const submittedLast4 = submittedAccountLast4(profile?.account_number);
+  const keepSubmitted = submittedLast4 != null && !draft.accountNumber;
   const storeMonths = storeDefaults?.default_probation_months ?? null;
   const storeRate = storeDefaults?.default_probation_rate ?? null;
   // 관리자가 수습을 정하기 전에는 매장 기본 기간·비율을 따른다(입사일이 바뀌면 다시 계산).
@@ -61,24 +60,9 @@ export function MemberApprovalModal({ member, candidates, busy, onChoose, onReje
   const keepProbation = linksExisting && probationChoice == null;
   const keepIncome = linksExisting && !touched.incomeType && profile?.income_type == null;
 
-  useEffect(() => {
-    if (!profile?.account_number?.startsWith('enc:')) return;
-    let alive = true;
-    setAccountLoading(true);
-    revealAccountNumber('join_profile', member.id)
-      .then(number => {
-        if (!alive) return;
-        if (number) setDraft(d => (d.accountNumber ? d : { ...d, accountNumber: number }));
-        else setAccountNote('제출한 계좌번호를 확인하지 못했어요. 직원에게 확인해 다시 입력해 주세요.');
-      })
-      .catch(e => { if (alive) setAccountNote(getErrorMessage(e, '계좌번호를 불러오지 못했어요. 다시 열어 주세요.')); })
-      .finally(() => { if (alive) setAccountLoading(false); });
-    return () => { alive = false; };
-  }, [member.id, profile?.account_number]);
-
   const wageError = adminWageError(draft);
-  const draftError = adminDraftError(draft);
-  const cannotApprove = busy || !!preserved || !!draftError || accountLoading;
+  const draftError = adminDraftError(draft, keepSubmitted);
+  const cannotApprove = busy || !!preserved || !!draftError;
 
   function updateDraft(patch: Partial<OnboardingDraft>, field?: 'incomeType' | 'weeklyRest') {
     setDraft(current => ({ ...current, ...patch }));
@@ -93,7 +77,7 @@ export function MemberApprovalModal({ member, candidates, busy, onChoose, onReje
     }
     if (cannotApprove) return;
     try {
-      const { is_probation, probation_ends_on, probation_rate, income_type, ...rest } = buildApprovalReview(draft, probation);
+      const { is_probation, probation_ends_on, probation_rate, income_type, ...rest } = buildApprovalReview(draft, probation, keepSubmitted);
       onChoose(choice, { ...rest,
         ...(keepProbation ? {} : { is_probation, probation_ends_on, probation_rate }),
         ...(keepIncome ? {} : { income_type }) });
@@ -116,8 +100,8 @@ export function MemberApprovalModal({ member, candidates, busy, onChoose, onReje
         {!profile && !preserved && <Text style={styles.body}>근무 정보가 아직 없어요. 직원에게 확인한 내용을 입력해주세요.</Text>}
         {preserved ? <Text style={styles.body}>기존 직원 정보와 급여 조건을 유지하고 계정만 연결해요. 새 내용을 적용하려면 기존 급여 선택을 해제해주세요.</Text>
           : <ApprovalRows keepProbation={keepProbation} keepIncome={keepIncome} incomeAsked={profile?.income_type != null} draft={draft} touched={touched} hasProfile={!!profile} wageError={wageError} probation={probation} storeRate={storeRate}
+            submittedLast4={keepSubmitted ? submittedLast4 : null}
             disabled={busy} onOpen={setSheet} />}
-        {!preserved && !!accountNote && <GrayNotice message={accountNote} />}
         {candidates.length > 0 && !preserved && !retiredOnly && <Text style={styles.body}>기존 직원에 연결하면 현재 조건은 위 내용으로 바뀌고, 급여 조건 이력은 오늘부터 추가돼요. 이미 작성된 급여 내역은 유지돼요.</Text>}
         {retiredOnly && <RehireCandidates candidates={candidates} busy={busy} cannotApprove={cannotApprove} hasApplicantRecord={hasApplicantRecord}
           preservedId={preserved?.id ?? null} canPreserve={canPreserve}
@@ -125,8 +109,7 @@ export function MemberApprovalModal({ member, candidates, busy, onChoose, onReje
           onRehire={employeeId => choose({ kind: 'rehire', employeeId })} onNew={() => choose({ kind: 'new' })} />}
       </ScrollView>
       <View style={styles.bottom}>
-        {!preserved && accountLoading ? <Text style={styles.hint}>계좌번호를 불러오는 중이에요.</Text>
-          : !preserved && !!draftError && !wageError && <Text style={styles.hint}>{draftError}</Text>}
+        {!preserved && !!draftError && !wageError && <Text style={styles.hint}>{draftError}</Text>}
         <View style={styles.buttons}>
           {onReject && <Pressable accessibilityRole="button" disabled={busy} onPress={onReject} style={({ pressed }) => [styles.cta, styles.secondary, pressed && styles.pressed]}>
             <Text style={styles.secondaryText}>거절</Text>
@@ -162,7 +145,9 @@ const ASK = '정해 주세요';
 const CHOSEN_TAG = '직원이 고름';
 const UNSURE_TAG = '직원이 잘 모르겠대요';
 
-function ApprovalRows({ draft, touched, hasProfile, incomeAsked, keepProbation, keepIncome, wageError, probation, storeRate, disabled, onOpen }: {
+function ApprovalRows({ draft, touched, hasProfile, incomeAsked, keepProbation, keepIncome, wageError, probation, storeRate, disabled, onOpen, submittedLast4 }: {
+  /** 신청 계좌를 그대로 쓸 때 끝 4자리(전체 번호는 받지 않는다) */
+  submittedLast4: string | null;
   /** 재직 직원에 연결되고 관리자가 아직 고르지 않아 기존 값을 그대로 두는 항목 */
   keepProbation: boolean; keepIncome: boolean;
   draft: OnboardingDraft; touched: { incomeType: boolean; weeklyRest: boolean }; hasProfile: boolean;
@@ -202,7 +187,7 @@ function ApprovalRows({ draft, touched, hasProfile, incomeAsked, keepProbation, 
       {row('계약', keepIncome ? KEEP_EXISTING : incomeUnknown ? ASK : choiceTitle(INCOME_CHOICES, draft.incomeType), 'inc', { tag: keepIncome ? undefined : incomeTag, ask: !keepIncome && incomeUnknown })}
     </RowGroup>
     <RowGroup title="수습">{row('수습 적용', keepProbation ? KEEP_EXISTING : probationText(probation, storeRate), 'prob')}</RowGroup>
-    <RowGroup title="계좌">{row('급여 계좌', accountText(draft.bankName, draft.accountNumber), 'acct', { numeric: false })}</RowGroup>
+    <RowGroup title="계좌">{row('급여 계좌', accountText(draft.bankName, draft.accountNumber, submittedLast4), 'acct', { numeric: false })}</RowGroup>
   </>;
 }
 

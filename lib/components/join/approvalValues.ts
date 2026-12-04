@@ -15,9 +15,29 @@ export function adminWageError(draft: OnboardingDraft): string {
 }
 
 /** 최종 합류 전에 남은 첫 문제(없으면 null). 급여 칸 안내는 adminWageError로 따로 보인다. */
-export function adminDraftError(draft: OnboardingDraft): string | null {
-  try { buildJoinOnboarding(draft, 'admin'); return null; }
+export function adminDraftError(draft: OnboardingDraft, keepSubmitted = false): string | null {
+  try { buildJoinOnboarding(draftForCheck(draft, keepSubmitted), 'admin'); return null; }
   catch (error) { return error instanceof Error ? error.message : '입력한 내용을 다시 확인해 주세요.'; }
+}
+
+/**
+ * 신청자가 낸 계좌를 그대로 쓸 때 서버에 보내는 값(20261204172000). 서버가 신청에 저장된 계좌를 안에서 풀어 쓴다.
+ * 계좌 전체 보기가 사장·본인만이 되어(질문함 #49) 승인 화면은 계좌를 풀지 않고 끝 4자리만 보여준다.
+ */
+export const KEEP_SUBMITTED_ACCOUNT = 'keep_submitted';
+/** 검사용 자리값: 그대로 쓰기일 때 화면 검사(숫자 6~30자리)를 통과시키고, 보낼 때는 KEEP_SUBMITTED_ACCOUNT로 바꾼다. */
+const SUBMITTED_ACCOUNT_CHECK = '000000';
+
+/** 암호화된 신청 계좌의 끝 4자리('enc:v1:<끝4>:...'). 암호화 값이 아니면 null. */
+export function submittedAccountLast4(token: string | null | undefined): string | null {
+  if (!token?.startsWith('enc:')) return null;
+  const last4 = token.split(':')[2] ?? '';
+  return /^\d{4}$/.test(last4) ? last4 : '';
+}
+
+/** 그대로 쓰기면 검사용 자리값을 넣은 초안(관리자가 새 계좌를 적으면 그 값을 쓴다). */
+export function draftForCheck(draft: OnboardingDraft, keepSubmitted: boolean): OnboardingDraft {
+  return keepSubmitted && !draft.accountNumber ? { ...draft, accountNumber: SUBMITTED_ACCOUNT_CHECK } : draft;
 }
 
 export function moneyText(value: string): string {
@@ -45,8 +65,10 @@ export function defaultProbation(joinedAt: string, storeMonths: ProbationMonths 
 }
 
 /** 최종 합류로 보낼 내용. 새 앱은 수습 여부를 항상 보낸다. */
-export function buildApprovalReview(draft: OnboardingDraft, probation: JoinProbationReview): JoinOnboardingInput & JoinProbationReview {
-  const profile = buildJoinOnboarding(draft, 'admin');
+export function buildApprovalReview(draft: OnboardingDraft, probation: JoinProbationReview, keepSubmitted = false): JoinOnboardingInput & JoinProbationReview {
+  const useSubmitted = keepSubmitted && !draft.accountNumber;
+  const built = buildJoinOnboarding(draftForCheck(draft, keepSubmitted), 'admin');
+  const profile = useSubmitted ? { ...built, account_number: KEEP_SUBMITTED_ACCOUNT } : built;
   return probation.is_probation && probation.probation_ends_on
     ? { ...profile, is_probation: true, probation_ends_on: probation.probation_ends_on, probation_rate: probation.probation_rate }
     : { ...profile, is_probation: false, probation_ends_on: null, probation_rate: null };

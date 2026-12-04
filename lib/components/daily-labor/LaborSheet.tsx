@@ -24,7 +24,6 @@ export function LaborSheet({ visible, onClose, title, subtitle, footer, children
       <KeyboardAvoidingView style={styles.overlay} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="닫기" />
         <SafeAreaView edges={['bottom']} style={[styles.sheet, { maxHeight: height * MAX_SHEET_RATIO }]}>
-          <View style={styles.handle} />
           <Text style={styles.title} accessibilityRole="header">{title}</Text>
           {!!subtitle && <Text style={styles.subtitle}>{subtitle}</Text>}
           <ScrollView style={styles.scroll} contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
@@ -39,8 +38,7 @@ export function LaborSheet({ visible, onClose, title, subtitle, footer, children
 
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: Colors.overlaySheet, justifyContent: 'flex-end' },
-  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 10 },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.gray200, alignSelf: 'center', marginBottom: 14 },
+  sheet: { backgroundColor: Colors.white, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 20 },
   title: { fontSize: Type.lg + 1, fontWeight: '700', color: Colors.black, paddingHorizontal: Spacing.screenX },
   subtitle: { fontSize: Type.sm, color: Colors.gray500, paddingHorizontal: Spacing.screenX, marginTop: 4, lineHeight: 19 },
   scroll: { flexGrow: 0 },

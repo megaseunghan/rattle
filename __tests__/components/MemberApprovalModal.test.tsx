@@ -120,29 +120,28 @@ it('후보 이력이 바뀌면 이전 보존 선택을 새 이력에 자동 적�
   fireEvent.press(screen.getByText('이 직원으로 최종 합류')); expect(choose).not.toHaveBeenCalled();
 });
 
-it('암호화된 계좌번호는 화면에 보이지 않고 전체 번호를 받아 채운다', async () => {
-  mockReveal.mockResolvedValueOnce('123456123456');
+it('암호화된 신청 계좌는 풀지 않고 끝 4자리만 보이며, 그대로 쓰기로 보낸다(전체 보기는 사장·본인만)', () => {
   const choose = jest.fn();
   const encrypted = { ...profile, account_number: 'enc:v1:3456:abc' } as JoinOnboardingProfile;
   const screen = render(<MemberApprovalModal profile={encrypted} member={{ ...member, id: 'm1' } as StoreMember} candidates={[]} busy={false} onChoose={choose} onClose={jest.fn()} />);
   expect(screen.queryByText(/enc:v1/)).toBeNull();
-  await waitFor(() => expect(row(screen, /^급여 계좌/).props.accessibilityLabel).toContain('····3456'));
-  expect(mockReveal).toHaveBeenCalledWith('join_profile', 'm1');
+  expect(row(screen, /^급여 계좌/).props.accessibilityLabel).toContain('····3456');
+  expect(mockReveal).not.toHaveBeenCalled();
+  expect(finalButton(screen).props.accessibilityState.disabled).toBe(false);
   fireEvent.press(finalButton(screen));
-  expect(choose).toHaveBeenCalledWith({ kind: 'auto' }, expect.objectContaining({ account_number: '123456123456' }));
+  expect(choose).toHaveBeenCalledWith({ kind: 'auto' }, expect.objectContaining({ account_number: 'keep_submitted', bank_name: '국민은행' }));
 });
 
-it('계좌번호를 푸는 동안에는 확인 요청 대신 불러오는 중으로 안내하고 최종 합류를 막는다', async () => {
-  let resolve: (value: string) => void = () => {};
-  mockReveal.mockReturnValueOnce(new Promise<string>(r => { resolve = r; }));
+it('관리자가 새 계좌를 적으면 신청 계좌 대신 그 번호를 보낸다', () => {
+  const choose = jest.fn();
   const encrypted = { ...profile, account_number: 'enc:v1:3456:abc' } as JoinOnboardingProfile;
-  const screen = render(<MemberApprovalModal profile={encrypted} member={{ ...member, id: 'm2' } as StoreMember} candidates={[]} busy={false} onChoose={jest.fn()} onClose={jest.fn()} />);
-  expect(screen.getByText('계좌번호를 불러오는 중이에요.')).toBeTruthy();
-  expect(screen.queryByText('계좌번호를 확인해주세요.')).toBeNull();
-  expect(finalButton(screen).props.accessibilityState.disabled).toBe(true);
-  resolve('123456123456');
-  await waitFor(() => expect(finalButton(screen).props.accessibilityState.disabled).toBe(false));
-  expect(screen.queryByText('계좌번호를 불러오는 중이에요.')).toBeNull();
+  const screen = render(<MemberApprovalModal profile={encrypted} member={{ ...member, id: 'm2' } as StoreMember} candidates={[]} busy={false} onChoose={choose} onClose={jest.fn()} />);
+  fireEvent.press(row(screen, /^급여 계좌/));
+  fireEvent.changeText(screen.getByLabelText('계좌번호'), '999999999999');
+  fireEvent.press(screen.getByText('확인'));
+  expect(row(screen, /^급여 계좌/).props.accessibilityLabel).toContain('····9999');
+  fireEvent.press(finalButton(screen));
+  expect(choose).toHaveBeenCalledWith({ kind: 'auto' }, expect.objectContaining({ account_number: '999999999999' }));
 });
 
 it('재직 직원에 연결되면 고르지 않은 수습·계약은 매장 기본값으로 덮지 않고 그대로 둔다', () => {

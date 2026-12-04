@@ -42,7 +42,7 @@ export default function DailyLaborersScreen() {
   const today = koreanDate();
   const thisMonth = today.slice(0, 7);
   const [yearMonth, setYearMonth] = useState(() => (param && MONTH_PARAM.test(param) && param <= thisMonth ? param : thisMonth));
-  const { store } = useAuth();
+  const { store, storeRole } = useAuth();
   const { laborers, entries, payments, loading, error, reload } = useDailyLaborers(store?.id, yearMonth);
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
@@ -128,7 +128,7 @@ export default function DailyLaborersScreen() {
     if (person) {
       return <PersonView laborer={person} entries={entries.filter(e => e.laborer_id === person.id)} month={Number(yearMonth.slice(5))}
         revealedAccount={actions.revealed[person.id] ?? null} showInsuranceNotice={insuranceIds.has(person.id)}
-        onEdit={() => open(setLaborerSheet, { target: person })} onToggleAccount={() => void actions.toggleAccount(person)} onOpenEntry={openEntry} />;
+        onEdit={() => open(setLaborerSheet, { target: person })} onToggleAccount={storeRole === 'owner' ? () => void actions.toggleAccount(person) : undefined} onOpenEntry={openEntry} />;
     }
     if (tab === 'pending') {
       return <PendingList entries={pending} laborerById={laborerById} selected={validSelected} insuranceIds={insuranceIds}

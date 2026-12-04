@@ -17,7 +17,7 @@ export interface NotificationPreferenceDef {
 
 export const NOTIFICATION_PREFERENCE_DEFS: readonly NotificationPreferenceDef[] = [
   { key: 'stock_low', group: '재고', label: '품절 임박', description: '안전 수량 아래로 떨어지면 알려 줘요', managersOnly: false },
-  { key: 'attendance', group: '근무', label: '출퇴근 확인', description: '퇴근 기록이 빠졌거나, 인건비 기록에 실패했거나, 직원이 출퇴근 휴대폰을 바꿨을 때', managersOnly: true },
+  { key: 'attendance', group: '근무', label: '출퇴근 확인', description: '퇴근 기록이 빠졌거나, 인건비 기록에 실패했거나, 직원이 출퇴근 휴대폰을 바꾸려고 할 때', managersOnly: true },
   { key: 'member_requests', group: '매장 참여', label: '매장 참여 요청', description: '새 직원이 참여 코드로 신청했을 때', managersOnly: true },
 ];
 

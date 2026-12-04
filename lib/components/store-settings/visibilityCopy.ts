@@ -22,14 +22,20 @@ export interface VisibilityRowCopy {
   what: string;
   /** 시트 설명 둘째 줄. */
   extra?: string;
+  /** 공유를 켜는 쪽을 고르면 시트에 보이는 안내(질문함 #46: 급여 공유는 직원에게 미리 알리기). */
+  shareNotice?: string;
   icon: 'analytics-outline' | 'time-outline' | 'cash-outline';
   tone: SettingTone;
 }
 
+/** 급여 공유를 켤 때 안내(질문함 #46, 2026-12-04 사용자 확정). */
+export const PAYROLL_SHARE_NOTICE = '켜면 같은 매장 구성원이 서로의 급여를 봐요. 점장님 급여도 보여요. 직원들에게 미리 알려 주세요.';
+
 export const VISIBILITY_ROWS: VisibilityRowCopy[] = [
   { key: 'financial_share_scope', label: '손익', what: '매출·매입·비용·인건비·영업이익 합계', extra: '공유하지 않아도 체크리스트·근무표·본인 급여·재고는 그대로 써요.', icon: 'analytics-outline', tone: 'blue' },
   { key: 'attendance_share_scope', label: '다른 직원 근태', what: '출퇴근 시각·처리 상태', icon: 'time-outline', tone: 'green' },
-  { key: 'payroll_share_scope', label: '다른 직원 급여', what: '세전액·시급', extra: '계좌·공제·상세 손익은 공유하지 않아요.', icon: 'cash-outline', tone: 'orange' },
+  { key: 'payroll_share_scope', label: '다른 직원 급여', what: '세전액·시급', extra: '계좌·공제·상세 손익은 공유하지 않아요.',
+    shareNotice: PAYROLL_SHARE_NOTICE, icon: 'cash-outline', tone: 'orange' },
 ];
 
 /** '손익은 누가 볼까요?' — 받침에 맞춰 은/는. */

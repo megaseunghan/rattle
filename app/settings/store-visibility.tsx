@@ -19,6 +19,7 @@ import { ChoiceList, PrimaryButton } from '../../lib/components/store-fill/FillP
 import { CardTip, InfoNote, SettingRow, SettingsCard } from '../../lib/components/store-settings/SettingParts';
 import { SCOPE_LABELS, SCOPE_OPTIONS, VISIBILITY_ROWS, visibilitySheetTitle, type VisibilityKey } from '../../lib/components/store-settings/visibilityCopy';
 import { useFlashToast } from '../../lib/components/store-settings/useFlashToast';
+import { AppIcon } from '../../lib/icons/AppIcon';
 
 /** 저장 뒤 결과를 확인해야 하는 상태. 이때는 줄을 잠그고 다시 저장하지 않게 한다. */
 const NOTICE: Partial<Record<string, { message: string; action: string }>> = {
@@ -98,6 +99,10 @@ export default function VisibilitySettingsScreen() {
       {row ? <>
         <Text style={s.description}>{row.what}{row.extra ? `\n${row.extra}` : ''}</Text>
         <ChoiceList options={SCOPE_OPTIONS} selected={pick} onSelect={setPick} disabled={saving} />
+        {row.shareNotice && pick && pick !== 'none' ? <View testID="visibility-share-notice" style={s.notice} accessibilityLiveRegion="polite">
+          <AppIcon name="warning-outline" size={18} color={Colors.warningStroke} accessible={false} />
+          <Text style={s.noticeText}>{row.shareNotice}</Text>
+        </View> : null}
         {state.outcome === 'failed' && savedKey.current === row.key ? <Text style={s.error} accessibilityRole="alert">저장하지 못했어요. 다시 시도해 주세요.</Text> : null}
         <PrimaryButton label={saving ? '저장하고 있어요' : '저장하기'} onPress={save} disabled={saving || !pick || pick === state.visibility?.[row.key]} />
       </> : null}
@@ -113,5 +118,7 @@ const s = StyleSheet.create({
   skeletonCard: { backgroundColor: Colors.white, borderRadius: 20, paddingVertical: 4 },
   skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 16 },
   description: { fontFamily: Fonts.wantedRegular, fontSize: 14, lineHeight: 21, color: Colors.gray600 },
+  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: Colors.warningBg },
+  noticeText: { flex: 1, fontFamily: Fonts.wantedMedium, fontSize: 14, lineHeight: 21, color: Colors.gray800 },
   error: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 19, color: Colors.negative, marginTop: 8 },
 });
