@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback, useRef, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { loadMyStores } from '../services/stores';
 import { closedStoreAccess, getMyStoreAccess } from '../services/storeAccess';
@@ -36,6 +36,8 @@ interface AuthContextValue {
   access: StoreAccess;
   visibility: StoreVisibility | null;
   storeRole: StoreRole | null;
+  /** 매장 id → 서버가 알려 준 내 역할(실제 값, 미리보기 반영 안 함). 매장 목록 화면 표시용 — 권한 판단에는 storeRole·access를 쓴다. */
+  storeRoles: Record<string, StoreRole | null>;
   permissionsReady: boolean;
   permissionsPending: boolean;
   permissionRevision: string;
@@ -224,6 +226,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const access = previewing ? closedStoreAccess(store?.id ?? '') : actualAccess ?? closedStoreAccess(store?.id ?? '');
   const visibility = store && user ? visibilityByStore[store.id] ?? null : null;
   const storeRole = previewing ? (devPreviewMode === 'part_time' ? 'part_timer' : 'employee') : access.role;
+  const storeRoles = useMemo(() => Object.fromEntries(Object.entries(accessByStore).map(([id, item]) => [id, item.role])), [accessByStore]);
   const permissionsReady = !!actualAccess?.role;
   const permissionsPending = checkingPermissions && !actualAccess;
   const canManageStore = access.can_manage_store;
@@ -313,7 +316,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, session, store, stores, storesLoaded, memberRoles, currentRole, realRole, access, visibility, storeRole, permissionsReady, permissionsPending, permissionRevision, canManageStore, canViewOwnerDashboard, canReadFinancials, loading, signOut, refreshStore, switchStore,
+      user, session, store, stores, storesLoaded, memberRoles, currentRole, realRole, access, visibility, storeRole, storeRoles, permissionsReady, permissionsPending, permissionRevision, canManageStore, canViewOwnerDashboard, canReadFinancials, loading, signOut, refreshStore, switchStore,
       devPreviewMode, devPreviewEmployeeId, setDevPreview,
     }}>
       {children}

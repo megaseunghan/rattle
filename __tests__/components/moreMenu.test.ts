@@ -1,4 +1,4 @@
-import { accountMenuRows, shortcutRows, storeMenuRows, visibleShortcuts } from '../../lib/components/more/moreMenu';
+import { STORE_LIST_PATH, accountMenuRows, shortcutRows, storeMenuRows, visibleShortcuts } from '../../lib/components/more/moreMenu';
 
 const owner = { canManageStore: true, isOwner: true, storeRole: 'owner', canReadFinancials: true };
 const manager = { ...owner, isOwner: false, storeRole: 'manager' };
@@ -23,16 +23,17 @@ it('3칸 격자의 마지막 줄은 남은 칸끼리 폭을 나눈다', () => {
   expect(shortcutRows([1, 2])).toEqual([[1, 2]]);
 });
 
-it('매장 관리 묶음은 관리자만, 점장 지정·손익 공유 범위는 사장만, 직원은 청소만', () => {
+it('매장 관리 묶음은 관리자만, 점장 지정·손익 공유 범위는 사장만, 직원은 청소만 — 맨 위 매장 변경은 모든 역할', () => {
   const ids = (rows: { id: string }[]) => rows.map(row => row.id);
-  expect(ids(storeMenuRows(owner))).toEqual(['members', 'cleaning', 'store', 'manager', 'sharing', 'pos', 'scanner']);
-  expect(ids(storeMenuRows(manager))).toEqual(['members', 'cleaning', 'store', 'pos', 'scanner']);
-  expect(ids(storeMenuRows(regular))).toEqual(['cleaning']);
+  expect(ids(storeMenuRows(owner))).toEqual(['switch', 'members', 'cleaning', 'store', 'manager', 'sharing', 'pos', 'scanner']);
+  expect(ids(storeMenuRows(manager))).toEqual(['switch', 'members', 'cleaning', 'store', 'pos', 'scanner']);
+  expect(ids(storeMenuRows(regular))).toEqual(['switch', 'cleaning']);
+  expect(ids(storeMenuRows({ ...regular, storeRole: 'part_timer', canReadFinancials: false }))).toEqual(['switch', 'cleaning']);
+  expect(storeMenuRows(regular)[0]).toMatchObject({ label: '매장 변경', path: STORE_LIST_PATH });
 });
 
-it('계정 묶음: 미리보기에선 내 계정 숨김, 알림 설정은 모든 역할, 비밀번호는 이메일 가입자', () => {
+it('계정 묶음: 내 계정 줄은 없고(프로필 카드가 대신함) 알림 설정은 모든 역할, 비밀번호는 이메일 가입자', () => {
   const ids = (rows: { id: string }[]) => rows.map(row => row.id);
-  expect(ids(accountMenuRows({ isPreviewing: false, canChangePassword: true }))).toEqual(['account', 'notifications', 'password']);
-  expect(ids(accountMenuRows({ isPreviewing: true, canChangePassword: false }))).toEqual(['notifications']);
-  expect(ids(accountMenuRows({ isPreviewing: false, canChangePassword: false }))).toEqual(['account', 'notifications']);
+  expect(ids(accountMenuRows({ canChangePassword: true }))).toEqual(['notifications', 'password']);
+  expect(ids(accountMenuRows({ canChangePassword: false }))).toEqual(['notifications']);
 });
