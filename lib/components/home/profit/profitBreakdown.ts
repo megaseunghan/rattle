@@ -46,6 +46,7 @@ function entriesFor(source: BreakdownSource, metric: Exclude<HomeMetric, 'profit
   return [
     { label: '고정비', amount: row.fixedExpense }, { label: '공과금', amount: row.utilitiesExpense },
     { label: '시설보수', amount: row.maintenanceExpense }, { label: '마케팅', amount: row.marketingExpense },
+    { label: '기타', amount: row.otherExpense },
     { label: '카드 수수료(예상)', amount: row.cardFeeExpense },
   ];
 }

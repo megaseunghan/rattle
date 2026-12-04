@@ -5,7 +5,7 @@ const base: ProfitLoss = {
   yearMonth: '2026-11', cardRevenue: 800, cashRevenue: 150, revenue: 1000,
   purchaseByCategory: {}, purchaseBySupplier: { 한빛유통: 300, 초록농산: 100, 바다상회: 50, 하나상사: 30, 두리상회: 20 }, purchaseCost: 500,
   grossProfit: 500, regularGross: 200, regularWithholding: 0, partTimeGross: 100, partTimeWithholding: 0, dailyLaborGross: 0,
-  laborCost: 300, employerInsurance: 20, fixedExpense: 50, marketingExpense: 0, maintenanceExpense: 10, utilitiesExpense: 30,
+  laborCost: 300, employerInsurance: 20, fixedExpense: 50, marketingExpense: 0, maintenanceExpense: 10, utilitiesExpense: 30, otherExpense: 0,
   cardFeeExpense: 10, variableExpense: 50, operatingProfit: 80, taxReserve: 0, netProfit: 80,
 };
 const source = (overrides: Partial<ProfitLoss> = {}, manual = { cardRevenue: 100, cashRevenue: 50, total: 150 }): BreakdownSource =>

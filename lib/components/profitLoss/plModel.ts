@@ -233,6 +233,7 @@ export function breakdownLines(data: ProfitLossDetail, metric: Exclude<PlMetric,
     { key: 'expense:공과금', label: '공과금', amount: data.utilitiesExpense },
     { key: 'expense:시설보수', label: '시설보수', amount: data.maintenanceExpense },
     { key: 'expense:마케팅', label: '마케팅', amount: data.marketingExpense },
+    { key: 'expense:기타', label: '기타', amount: data.otherExpense },
     { key: 'cardFee', label: '카드 수수료', amount: data.cardFeeExpense, estimate: true },
   ]);
 }

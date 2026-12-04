@@ -1,5 +1,5 @@
 import {
-  breakdownLines, comparisonFor, dayBars, laborWithEmployer, monthBars, monthValue, profitCalc, remainingOccurrences,
+  breakdownLines, comparisonFor, dayBars, expenseItems, laborWithEmployer, monthBars, monthValue, profitCalc, remainingOccurrences,
   splitFixed, weekBars, wonText,
 } from '../../lib/components/profitLoss/plModel';
 import type { ProfitLossDetail } from '../../lib/types/profitLossDetail';
@@ -11,7 +11,7 @@ function pl(overrides: Partial<ProfitLossDetail> = {}): ProfitLossDetail {
     yearMonth: '2026-11', revenue: 1_000_000, cardRevenue: 700_000, cashRevenue: 300_000, purchaseCost: 300_000,
     purchaseByCategory: { 식자재: 200_000, 주류: 100_000 }, grossProfit: 700_000, laborCost: 200_000, employerInsurance: 20_000,
     regularGross: 150_000, regularWithholding: 0, partTimeGross: 50_000, partTimeWithholding: 0, dailyLaborGross: 0,
-    fixedExpense: 100_000, variableExpense: 30_000, utilitiesExpense: 20_000, maintenanceExpense: 0, marketingExpense: 0, cardFeeExpense: 10_000,
+    fixedExpense: 100_000, variableExpense: 30_000, utilitiesExpense: 20_000, maintenanceExpense: 0, marketingExpense: 0, otherExpense: 0, cardFeeExpense: 10_000,
     operatingProfit: 350_000, taxReserve: 0, netProfit: 350_000,
     hasRevenueRecords: true, manualRevenue: { cardRevenue: 0, cashRevenue: 100_000, total: 100_000 },
     purchaseByCategorySupplier: { 식자재: { 가락상회: 150_000, 거래처미분류: 50_000 } }, regularHeadcount: 1, partTimeHeadcount: 2,
@@ -109,6 +109,19 @@ describe('breakdownLines', () => {
     const lines = breakdownLines(pl(), 'labor');
     expect(lines.map(line => line.label)).toEqual(['직원 1명', '파트타이머 2명', '사업주 부담 4대보험']);
     expect(lines[2].estimate).toBe(true);
+  });
+  it('비용에 기타 줄이 생기고(0원이면 뺀다), 누르면 적은 이름별로 보인다', () => {
+    const lines = breakdownLines(pl({ otherExpense: 634_000, variableExpense: 664_000 }), 'expense');
+    expect(lines.map(line => [line.key, line.amount])).toEqual([
+      ['expense:기타', 634_000], ['expense:고정비', 100_000], ['expense:공과금', 20_000], ['cardFee', 10_000],
+    ]);
+    expect(breakdownLines(pl(), 'expense').some(line => line.key === 'expense:기타')).toBe(false);
+    const rows = [
+      { id: 'a', category: '기타', name: '퇴직금 나눠 넣기', amount: 250_000 },
+      { id: 'b', category: '기타', name: '명절 수당', amount: 300_000 },
+      { id: 'c', category: '마케팅', name: '광고', amount: 150_000 },
+    ] as EffectiveExpenseRow[];
+    expect(expenseItems(rows, '기타').map(item => [item.label, item.amount])).toEqual([['명절 수당', 300_000], ['퇴직금 나눠 넣기', 250_000]]);
   });
 });
 

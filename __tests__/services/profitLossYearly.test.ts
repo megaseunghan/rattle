@@ -100,6 +100,7 @@ function seed() {
       { id: 'e2', store_id: 'store', year_month: '2026-02', category: '공과금', name: '전기', amount: 90000, created_at: '2026-02-01T00:00:00Z' },
       { id: 'e3', store_id: 'store', year_month: '2026-05', category: '시설보수', name: '수리', amount: 15000, created_at: '2026-05-09T00:00:00Z' },
       { id: 'e4', store_id: 'store', year_month: '2026-05', category: '고정비', name: '월세', amount: 1000000, created_at: '2026-05-01T00:00:00Z' },
+      { id: 'e5', store_id: 'store', year_month: '2026-02', category: '기타', name: '명절 수당', amount: 70000, created_at: '2026-02-10T00:00:00Z' },
     ],
     payroll: [
       { id: 'pay1', store_id: 'store', year_month: '2026-02', employee_id: 'part', gross: 300000, net_pay: 290100, applied_hourly_wage: 10030, work_source: 'manual', taxable_base: 300000, employment_insurance: 2700 },
@@ -173,6 +174,10 @@ it('연간 손익은 달마다 따로 계산한 월별 손익과 같다(경계·
   expect(byMonth[1].revenue).toBe(10000 + 20000 + 30000 + 105000);
   expect(byMonth[2].revenue).toBe(70000);
   expect(byMonth[3].purchaseByCategory).toEqual({ 식자재: 7000, 소모품: 5000 });
+  // 기타(2026-12-04)는 그날 비용(변동비)이다: 따로 보이고 변동비 합계·영업이익에 들어간다.
+  expect(byMonth[2].otherExpense).toBe(70000);
+  expect(byMonth[2].variableExpense - byMonth[2].cardFeeExpense).toBe(40000 + 90000 + 70000);
+  expect(byMonth[3].otherExpense).toBe(0);
   expect(byMonth[5].fixedExpense).toBe(1000000);
   expect(byMonth[6].fixedExpense).toBe(1000000);
   expect(byMonth[5].dailyLaborGross).toBe(130000);
