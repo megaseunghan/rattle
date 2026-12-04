@@ -370,7 +370,7 @@ check(matched, {
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 3, daily_labor_entries: 1, daily_labor_payments: 0,
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 3,
-  employee_wage_history_resigned: 2, employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 2, store_members_unlinked: 1,
+  employee_wage_history_resigned: 2, employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 1, store_members_resigned: 1,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -429,15 +429,14 @@ check((await db.query('SELECT id, name, base_salary::int AS b, non_taxable::int 
 // 퇴사 5년: 로그인 계정 연결도 끊는다(4년 전 퇴사자는 그대로). 끊기 전에 멤버 행에 빠진 시각(퇴사 시각)을 적어 둔다.
 check((await db.query('SELECT user_id FROM public.employees WHERE id = ANY($1) ORDER BY id', [[emp.resigned4y, emp.resigned6y]])).rows.map(r => r.user_id),
   [user.e2, null], 'resigned 5y: account link removed');
-check((await one("SELECT abs(extract(epoch FROM left_at - (now() - interval '6 years'))) < 60 AS ok FROM public.store_members WHERE id = $1", [id(412)])).ok, true,
-  'member row of unlinked staff gets left_at = resigned_at');
+check(await exists('public.store_members', id(412)), false, 'member row of resigned 5y staff deleted before unlink');
 // 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자·4년 전 매장에서 빠진 멤버·4년 된 대기 신청만 비운다. 이름은 남는다.
 //   최근 대기 재신청·재직자·1년 전 퇴사자·빠진 시각을 모르는 멤버(적용 시각 기준)는 그대로.
 const members = (await db.query('SELECT id, applicant_name, phone, user_email FROM public.store_members ORDER BY id')).rows;
 check(members.map(r => [r.id, r.applicant_name, r.phone === null, r.user_email === null]), [
   [id(401), '가상퇴사4년', true, true], [id(402), '가상퇴사1년', false, false], [id(403), '가상재직', false, false],
   [id(404), null, true, false], [id(405), '가상재신청', false, false], [id(406), '가상빠짐', true, true], [id(409), '가상대기수정', false, false],
-  [id(410), '가상퇴사뒤삭제', true, true], [id(411), '가상직원없는멤버', false, true], [id(412), null, true, true], [id(413), '가상이전사장', false, true], [id(414), null, true, true]],
+  [id(410), '가상퇴사뒤삭제', true, true], [id(411), '가상직원없는멤버', false, true], [id(413), '가상이전사장', false, true], [id(414), null, true, true]],
   'store member contacts of resigned staff and left members; stale pending request deleted, recently edited one kept');
 check([await count('public.store_join_profiles', 'member_id = $1', [id(407)]), await count('public.store_join_profiles', 'member_id = $1', [id(409)])], [0, 1],
   'stale pending join profile deleted with its request');
@@ -508,14 +507,14 @@ await db.exec(`SET qa.is_admin = 'off';
   UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(39)}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
   CREATE FUNCTION private.qa_block_member() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QA_MEMBER_LOCKED'; END $$;
-  CREATE TRIGGER qa_block_member BEFORE UPDATE ON public.store_members FOR EACH ROW WHEN (OLD.id = '${id(415)}') EXECUTE FUNCTION private.qa_block_member();`);
+  CREATE TRIGGER qa_block_member BEFORE DELETE ON public.store_members FOR EACH ROW WHEN (OLD.id = '${id(415)}') EXECUTE FUNCTION private.qa_block_member();`);
 await one('SELECT private.run_retention_purge()');
 check(await one('SELECT user_id IS NOT NULL AS linked, name FROM public.employees WHERE id = $1', [id(39)]), { linked: true, name: '가상밀림' },
   'member row not processed: account link and name kept for the next run');
 await db.exec('DROP TRIGGER qa_block_member ON public.store_members');
 await one('SELECT private.run_retention_purge()');
-check([await one('SELECT user_id, name FROM public.employees WHERE id = $1', [id(39)]), await one('SELECT applicant_name, left_at IS NOT NULL AS l FROM public.store_members WHERE id = $1', [id(415)])],
-  [{ user_id: null, name: '(퇴사 직원)' }, { applicant_name: null, l: true }], 'next run processes member row then unlinks');
+check([await one('SELECT user_id, name FROM public.employees WHERE id = $1', [id(39)]), await exists('public.store_members', id(415))],
+  [{ user_id: null, name: '(퇴사 직원)' }, false], 'next run deletes member row then unlinks');
 // 관리자 멤버 행(신청 이름·연락처·신청서 사본 있음, 빠진 시각 없음) + 6년 전 퇴사한 연결 직원: 한 번 실행으로 멤버 행을 비우고(빠진 시각은 그대로)
 // 신청서 사본을 지운 뒤 직원 행 계정 연결을 끊는다(조용히 영원히 미뤄지지 않음).
 await db.exec("SET qa.is_admin = 'on'");

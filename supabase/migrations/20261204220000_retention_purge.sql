@@ -16,7 +16,9 @@
 --   ②-2 퇴사 5년 — 퇴사한 달(일용근로자는 마지막 근무일이 속한 달)이 끝난 날부터 5년 뒤 이름을 가리고 급여 값을 비운다(사용자 결정 12-04).
 --      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 로그인 계정 연결(user_id) 끊기(사용자 결정 12-04 밤),
 --        남은 급여 조건 이력 줄 삭제, 매장 멤버 행의 신청 이름 비움. 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다.
---        계정 연결을 끊기 전에 같은 계정의 매장 멤버 행에 빠진 시각(left_at = 퇴사 시각)을 적어, 그 뒤에도 멤버 행 규칙이 이어지게 한다.
+--        계정 연결을 끊기 전에 같은 계정의 승인된 매장 멤버 행(사장·관리자 행 제외)을 행 전체 삭제한다(신청서 사본 CASCADE,
+--        사용자 결정 12-04 밤 ㉠). 남은 멤버 행의 계정·시각으로 가린 직원 행을 다시 이을 수 없게 하려는 것이다.
+--        사장·관리자 멤버 행은 남기고 신청 이름·연락처·신청서 사본만 비운다. 멤버 행 처리가 밀린 날은 연결도 끊지 않고 다음 실행에 한다.
 --        계정 연결이 끊기면 기존 트리거가 출퇴근 기기 해제·점장 해제를 한다(계정 탈퇴 때 user_id가 비는 것과 같은 상태).
 --      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
 --      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성.
@@ -160,8 +162,7 @@ BEGIN
     RETURN NEW;
   END IF;
   -- 매장에서 빠진 시각은 직원 삭제 트리거(아래)만 적는다.
-  IF coalesce(current_setting('rattle.member_left_stamp', true), '') <> 'on'
-    AND NOT (coalesce(current_setting('rattle.retention_purge', true), '') = 'on' AND auth.uid() IS NULL) THEN
+  IF coalesce(current_setting('rattle.member_left_stamp', true), '') <> 'on' THEN
     NEW.left_at := OLD.left_at;
   END IF;
   -- 대기 신청을 새로 내거나 신청 내용을 바꾸면 신청 시각을 다시 적는다. 보유 기간 파기가 비우는 것은 신청이 아니다.
@@ -537,23 +538,24 @@ BEGIN
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.employee_id)'
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.employee_id)'
       || live, NULL, v_dry, v_lim, ct, cd);
-    -- 순서: 멤버 행(빠진 시각·신청 이름) → 직원 행(계정 연결 끊기). 연결을 끊은 뒤에는 멤버 행과 직원 행을 이을 수 없다.
-    -- 계정 연결을 끊을 직원의 승인된 멤버 행에 먼저 빠진 시각(퇴사 시각)을 적는다. 연결이 끊긴 뒤에도 '빠진 멤버' 규칙이 이어진다.
-    PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_unlinked', 'public.store_members',
-      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.left_at IS NULL'
+    -- 순서: 멤버 행(삭제·신청 이름) → 직원 행(계정 연결 끊기). 연결을 끊은 뒤에는 멤버 행과 직원 행을 이을 수 없다.
+    -- 같은 매장·계정의 직원이 모두 퇴사 5년을 넘긴 승인 멤버 행(사장·관리자 제외)은 행 전체를 지운다(store_join_profiles CASCADE,
+    -- 점장 지정은 role_model_member_revoke가 먼저 푼다). 남겨 두면 계정·시각으로 가린 직원 행을 다시 이을 수 있다.
+    PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_resigned', 'public.store_members',
+      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'''
       || ' AND t.role IS DISTINCT FROM ''admin'' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
       || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = e.id)'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = e.id))'
       || ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || '))'
-      || live, format('left_at = (SELECT coalesce(max(e.resigned_at), %L::timestamptz) FROM public.employees e WHERE e.store_id = x.store_id AND e.user_id = x.user_id)',
-        s.legacy_resigned_basis), v_dry, v_lim, ct, cd);
-    -- 매장 멤버 행의 신청 때 이름: 같은 매장·계정의 직원이 모두 퇴사 5년을 넘겼거나, 직원 행 없이 매장에서 빠진 지 5년이 지나면 비운다.
+      || live, NULL, v_dry, v_lim, ct, cd);
+    -- 매장 멤버 행의 신청 때 이름: 같은 매장·계정의 직원이 모두 퇴사 5년을 넘긴 관리자 멤버 행(위에서 지우지 않는 행),
+    -- 또는 직원 행 없이 매장에서 빠진 지 5년이 지난 관리자 아닌 멤버 행이면 비운다.
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'store_members_identity', 'public.store_members',
       'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND t.applicant_name IS NOT NULL'
       || ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = t.store_id AND s.owner_id = t.user_id)'
       -- 퇴사 경로는 직원 행 이름 가림과 같은 조건(남은 명세·일별 근무가 없을 때). 빠진 멤버 경로는 관리자 행(이전 사장 등) 제외.
-      || ' AND ((EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone || ')'
+      || ' AND ((t.role = ''admin'' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone || ')'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || '))'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e JOIN public.payroll p ON p.employee_id = e.id WHERE e.store_id = t.store_id AND e.user_id = t.user_id)'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.employees e JOIN public.payroll_daily_work d ON d.employee_id = e.id WHERE e.store_id = t.store_id AND e.user_id = t.user_id))'
@@ -568,11 +570,10 @@ BEGIN
       -- 남은 급여 명세·일별 근무가 있으면 그 기록이 지워질 때까지 이름과 급여 값을 둔다(보관 중인 명세가 '(퇴사 직원)'으로 보이지 않게).
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = t.id)'
       || ' AND NOT EXISTS (SELECT 1 FROM public.payroll_daily_work d WHERE d.employee_id = t.id)'
-      -- 같은 계정의 멤버 행 처리(연락처·신청서 사본·빠진 시각·신청 이름)가 끝난 뒤에만 한다. 잠금·배치 한도·오류로 밀리면
-      -- 다음 실행에 다시 시도한다(연결을 먼저 끊으면 그 행들을 계정으로 다시 찾을 수 없어 영구히 남는다).
+      -- 같은 계정의 멤버 행 처리(관리자 아닌 행 삭제, 관리자 행의 연락처·신청서 사본·신청 이름 비우기)가 끝난 뒤에만 한다.
+      -- 잠금·배치 한도·오류로 밀리면 다음 실행에 다시 시도한다(연결을 먼저 끊으면 그 행들을 계정으로 다시 찾을 수 없어 영구히 남는다).
       || ' AND NOT EXISTS (SELECT 1 FROM public.store_members m WHERE m.store_id = t.store_id AND m.user_id = t.user_id AND m.status = ''approved'''
-      ||   ' AND (m.applicant_name IS NOT NULL OR m.phone IS NOT NULL OR m.user_email IS NOT NULL'
-      ||     ' OR (m.left_at IS NULL AND m.role IS DISTINCT FROM ''admin'')'
+      ||   ' AND (m.role IS DISTINCT FROM ''admin'' OR m.applicant_name IS NOT NULL OR m.phone IS NOT NULL OR m.user_email IS NOT NULL'
       ||     ' OR EXISTS (SELECT 1 FROM public.store_join_profiles p WHERE p.member_id = m.id))'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.owner_id = m.user_id))' || live,
       'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL, user_id = NULL', v_dry, v_lim, ct, cd);
