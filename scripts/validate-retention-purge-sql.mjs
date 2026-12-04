@@ -27,8 +27,8 @@ const count = async (table, where = 'true', params = []) => (await one(`SELECT c
 const exists = async (table, rowId) => (await count(table, 'id = $1', [rowId])) === 1;
 
 const store = id(1), deletedStore = id(2), purgeStore = id(3);
-const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14) };
-const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id(24), deletedStoreEmp: id(25) };
+const user = { owner: id(11), e2: id(12), e3: id(13), active: id(14), reapply: id(15) };
+const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id(24), deletedStoreEmp: id(25), reapply4y: id(26) };
 
 // 날짜는 실행 시점 기준. y(n) = n년 전(서울 날짜), m(n) = n년 전 달의 'YYYY-MM'.
 const y = n => `((now() AT TIME ZONE 'Asia/Seoul')::date - interval '${n} years')::date`;
@@ -96,7 +96,8 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
     employment_insurance integer NOT NULL DEFAULT 0, payment_id uuid REFERENCES public.daily_labor_payments(id), revision integer NOT NULL DEFAULT 0,
     created_by uuid, created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
   CREATE FUNCTION private.guard_daily_labor_entry() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN coalesce(NEW, OLD); END $$;
-  CREATE TABLE public.store_members(id uuid PRIMARY KEY, store_id uuid NOT NULL, user_id uuid NOT NULL, status text NOT NULL);
+  CREATE TABLE public.store_members(id uuid PRIMARY KEY, store_id uuid NOT NULL, user_id uuid NOT NULL, status text NOT NULL,
+    applicant_name text, phone text, user_email text, UNIQUE(store_id, user_id));
   CREATE TABLE public.store_join_profiles(member_id uuid PRIMARY KEY REFERENCES public.store_members(id) ON DELETE CASCADE, store_id uuid NOT NULL,
     applicant_user_id uuid NOT NULL, bank_name text NOT NULL, account_number text NOT NULL);
   CREATE TABLE public.notifications(id uuid PRIMARY KEY, store_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
@@ -125,8 +126,9 @@ await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_act
   ($2, $6, $8, '가상퇴사4년', true, '01000000002', '가상은행', 'enc:v1:2222:b'),
   ($3, $6, $9, '가상퇴사1년', true, '01000000003', '가상은행', 'enc:v1:3333:c'),
   ($4, $6, NULL, '가상예전퇴사', false, '01000000004', '가상은행', 'enc:v1:4444:d'),
-  ($5, $10, NULL, '가상삭제매장', true, '01000000005', '가상은행', 'enc:v1:5555:e')`,
-  [emp.active, emp.resigned4y, emp.resigned1y, emp.legacy, emp.deletedStoreEmp, store, user.active, user.e2, user.e3, deletedStore]);
+  ($5, $10, NULL, '가상삭제매장', true, '01000000005', '가상은행', 'enc:v1:5555:e'),
+  ($11, $6, $12, '가상재신청', false, NULL, NULL, NULL)`,
+  [emp.active, emp.resigned4y, emp.resigned1y, emp.legacy, emp.deletedStoreEmp, store, user.active, user.e2, user.e3, deletedStore, emp.reapply4y, user.reapply]);
 
 // 급여: 6년 전 달(기간 밖), 1년 전 달(기간 안). 1년 전 명세는 스냅샷을 가진다.
 await db.exec(`INSERT INTO public.payroll_work_submissions(id, store_id, employee_id, year_month) VALUES
@@ -188,9 +190,12 @@ await db.exec(`INSERT INTO public.daily_laborers(id, store_id, name, phone, bank
   UPDATE public.daily_labor_entries SET payment_id = '${id(311)}' WHERE id = '${id(321)}';
   UPDATE public.daily_labor_entries SET payment_id = '${id(312)}' WHERE id = '${id(322)}';`);
 
-// 합류 신청서(승인됨): 4년 전 퇴사자 / 1년 전 퇴사자
-await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status) VALUES ($1, $3, $4, 'approved'), ($2, $3, $5, 'approved')`,
-  [id(401), id(402), store, user.e2, user.e3]);
+// 매장 멤버(신청 때 휴대폰·이메일): 4년 전 퇴사자 / 1년 전 퇴사자 / 재직자 / 직원 없는 멤버 / 4년 전 퇴사 뒤 다시 신청(대기)
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name, phone, user_email) VALUES
+  ($1, $3, $4, 'approved', '가상퇴사4년', '01000000002', 'qa-e2@example.invalid'), ($2, $3, $5, 'approved', '가상퇴사1년', '01000000003', 'qa-e3@example.invalid'),
+  ($6, $3, $8, 'approved', '가상재직', '01000000001', 'qa-active@example.invalid'), ($7, $3, $9, 'approved', NULL, NULL, 'qa-owner@example.invalid'),
+  ($10, $3, $11, 'pending', '가상재신청', '01000000006', 'qa-reapply@example.invalid')`,
+  [id(401), id(402), store, user.e2, user.e3, id(403), id(404), user.active, user.owner, id(405), user.reapply]);
 await db.query(`INSERT INTO public.store_join_profiles(member_id, store_id, applicant_user_id, bank_name, account_number) VALUES
   ($1, $3, $4, '가상은행', 'enc:v1:2222:b'), ($2, $3, $5, '가상은행', 'enc:v1:3333:c')`, [id(401), id(402), store, user.e2, user.e3]);
 
@@ -227,6 +232,7 @@ check((await one('SELECT resigned_at FROM public.employees WHERE id = $1', [emp.
 await db.exec(`ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
   UPDATE public.employees SET resigned_at = now() - interval '4 years' WHERE id = '${emp.resigned4y}';
   UPDATE public.employees SET resigned_at = now() - interval '1 year' WHERE id = '${emp.resigned1y}';
+  UPDATE public.employees SET resigned_at = now() - interval '4 years' WHERE id = '${emp.reapply4y}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;`);
 
 // 열람 기록 기한: 기존 행은 열람일 + 2년으로 채우고, 새 행도 넣을 때 채운다.
@@ -264,7 +270,7 @@ await rejects(db.transaction(async tx => { await tx.exec('SET LOCAL ROLE authent
 const TABLES = ['public.payroll', 'public.payroll_work_history', 'public.payroll_work_submissions', 'public.payroll_daily_work', 'public.payroll_daily_work_history',
   'private.attendance_work_sync', 'public.attendance_punches', 'public.attendance_correction_requests', 'public.attendance', 'public.attendance_corrections',
   'public.schedule_requests', 'public.employee_wage_history', 'public.daily_labor_entries', 'public.daily_labor_payments', 'public.store_join_profiles',
-  'public.notifications', 'public.personal_info_access_logs', 'public.toss_pending_installations', 'public.employees', 'public.daily_laborers'];
+  'public.notifications', 'public.personal_info_access_logs', 'public.toss_pending_installations', 'public.employees', 'public.daily_laborers', 'public.store_members'];
 const snapshot = async () => {
   const out = {};
   for (const t of TABLES) out[t] = (await db.query(`SELECT md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS h, count(*)::int AS c FROM ${t} x`)).rows[0];
@@ -283,7 +289,7 @@ check(matched, {
   attendance_work_sync: 1, payroll: 1, payroll_work_history: 1, payroll_work_submissions: 0, payroll_daily_work: 0, payroll_daily_work_history: 1,
   attendance_correction_requests: 1, attendance_punches: 2, attendance_legacy: 1, attendance_corrections_legacy: 1, schedule_requests: 1,
   employee_wage_history: 2, daily_labor_entries: 1, daily_labor_payments: 0,
-  employees: 1, store_join_profiles: 1, daily_laborers: 3,
+  employees: 1, store_members: 1, store_join_profiles: 1, daily_laborers: 3,
   notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target');
 
@@ -325,7 +331,13 @@ check([await exists('public.daily_labor_entries', id(321)), await exists('public
 // 연락처 비우기: 4년 전 퇴사자만. 이름은 남는다. 1년 전 퇴사·예전 퇴사(시각 모름)·재직자는 그대로.
 const contacts = (await db.query(`SELECT name, phone, bank_name, account_number, account_last4 FROM public.employees WHERE store_id = $1 ORDER BY id`, [store])).rows;
 check(contacts.map(r => [r.name, r.phone === null, r.account_number === null, r.account_last4 === null]), [
-  ['가상재직', false, false, false], ['가상퇴사4년', true, true, true], ['가상퇴사1년', false, false, false], ['가상예전퇴사', false, false, false]], 'employee contacts');
+  ['가상재직', false, false, false], ['가상퇴사4년', true, true, true], ['가상퇴사1년', false, false, false], ['가상예전퇴사', false, false, false],
+  ['가상재신청', true, true, true]], 'employee contacts');
+// 매장 멤버 행의 휴대폰·이메일: 4년 전 퇴사자만 비운다. 이름은 남는다. 대기 중인 재신청·재직자·1년 전 퇴사자·직원 없는 멤버는 그대로.
+const members = (await db.query('SELECT id, applicant_name, phone, user_email FROM public.store_members ORDER BY id')).rows;
+check(members.map(r => [r.id, r.applicant_name, r.phone === null, r.user_email === null]), [
+  [id(401), '가상퇴사4년', true, true], [id(402), '가상퇴사1년', false, false], [id(403), '가상재직', false, false],
+  [id(404), null, true, false], [id(405), '가상재신청', false, false]], 'store member contacts of resigned staff');
 check([await count('public.store_join_profiles', 'member_id = $1', [id(401)]), await count('public.store_join_profiles', 'member_id = $1', [id(402)])], [0, 1], 'join profile copy of account');
 const laborers = (await db.query('SELECT name, phone IS NULL AS gone FROM public.daily_laborers ORDER BY id')).rows;
 check(laborers.map(r => [r.name, r.gone]), [['가상일용옛', true], ['가상일용최근', false], ['가상일용무근무옛', true], ['가상일용무근무새', false], ['가상일용4년', true]],

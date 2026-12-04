@@ -8,7 +8,7 @@
 --   ⑥ 실제 삭제는 꺼진 상태(dry-run)로 들어간다. 켜는 것은 사용자 승인 뒤 운영자가 한 줄로 한다(아래 '켜고 끄기').
 -- 지우기와 비우기:
 --   삭제 — 급여·근무·출퇴근·일용 근무/지급 기록, 알림, 열람 기록, 연결 안 된 토스 대기 정보, 퇴사자의 승인된 합류 신청서(계좌 사본)
---   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(이름·급여 기록 연결은 남김), 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
+--   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(이름·급여 기록 연결은 남김), 퇴사 직원의 승인된 매장 멤버 행 휴대폰·이메일, 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
 --   원본 정정 규칙(source='correction'): 출퇴근 기록은 고치지 않고 정정·무효 줄과 원래 줄을 같은 묶음으로 함께 지운다.
 --     기간이 안 지난 줄이 가리키는 옛 줄(정정 사슬의 조상)과 남아 있는 정정 요청이 가리키는 줄은 지우지 않는다.
 --   급여 스냅샷(daily_work_snapshot·regular_wage_snapshot): 명세 행을 통째로 지울 뿐 현재값으로 다시 쓰지 않는다.
@@ -353,6 +353,13 @@ BEGIN
       'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.phone IS NOT NULL OR t.bank_name IS NOT NULL OR t.account_number IS NOT NULL)'
       || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')' || live,
       'phone = NULL, bank_name = NULL, account_number = NULL', v_dry, v_lim, ct, cd);
+    -- 승인된 매장 멤버 행에 남은 신청 때 휴대폰·이메일: 같은 매장·계정의 직원이 모두 퇴사 기한을 넘겼을 때만 비운다.
+    --   이름(applicant_name)은 직원 이름처럼 남긴다. 대기(pending) 신청은 승인에 휴대폰이 필요하므로 건드리지 않는다.
+    PERFORM private.retention_apply(v_run, 'staff_contacts', 'store_members', 'public.store_members',
+      'SELECT t.ctid AS row_ref FROM public.store_members t WHERE t.status = ''approved'' AND (t.phone IS NOT NULL OR t.user_email IS NOT NULL)'
+      || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND ' || emp_gone || ')'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.employees e WHERE e.store_id = t.store_id AND e.user_id = t.user_id AND NOT (' || emp_gone || '))'
+      || live, 'phone = NULL, user_email = NULL', v_dry, v_lim, ct, cd);
     -- 승인된 합류 신청서에 남은 계좌 사본: 같은 매장·계정의 직원이 모두 퇴사 기한을 넘겼을 때만 지운다.
     PERFORM private.retention_apply(v_run, 'staff_contacts', 'store_join_profiles', 'public.store_join_profiles',
       'SELECT t.ctid AS row_ref FROM public.store_join_profiles t WHERE EXISTS (SELECT 1 FROM public.store_members m WHERE m.id = t.member_id AND m.status = ''approved'')'
