@@ -683,6 +683,7 @@ check([await exists('public.attendance_punches', id(281)), await exists('public.
 check([await exists('public.employee_wage_history', id(261)), await exists('public.employee_wage_history', id(262)), await exists('public.employee_wage_history', id(263))],
   [false, !cutoffIsFirst, true], 'wage row applying in the kept cutoff month stays');
 
+const syncAt = async (emp, d) => (await one(`SELECT count(*)::int AS c FROM private.attendance_work_sync WHERE employee_id = $1 AND work_date = ${d}`, [emp])).c;
 // 반영 실패 기록의 기다림 상한(보관 5년 + 1년, 사용자 결정 12-05): 경계 날(FC)의 실패는 기다리고, 하루 전(FC-1)은 정리한다.
 //   재직자: 그날 일별 근무·출퇴근 줄은 남거나 지워지고, 하루 전 실패의 알림은 해결돼 출퇴근 줄과 함께(CASCADE) 사라진다.
 //   퇴사 6년 직원: 하루 전 실패만 있으면 바로 가리고 연결을 끊고, 경계 날 실패가 있으면 기다린다.
@@ -702,9 +703,30 @@ await db.exec(`SET qa.is_admin = 'off';
   ('${id(49)}', '${store}', ${FC} - 1, 'failed'), ('${id(51)}', '${store}', ${FC}, 'failed');
   INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_punch_id, attendance_work_date) VALUES
   ('${id(531)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 경계', '${emp.active}', '${id(1301)}', ${FC}),
-  ('${id(532)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 하루 전', '${emp.active}', '${id(1302)}', ${FC} - 1);`);
+  ('${id(532)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 하루 전', '${emp.active}', '${id(1302)}', ${FC} - 1);
+  -- 하루 전 실패에 묶여 있던 다른 기록: 정정 요청(요청 시각이 그날), 그날 근무 묶음의 출퇴근 줄(근무일은 그 전날), 그날 적용되던 조건 줄.
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source) VALUES
+  ('${id(1303)}', '${store}', '${emp.active}', ${FC} - 2, 'scan'), ('${id(1304)}', '${store}', '${emp.active}', ${FC} - 2, 'scan');
+  INSERT INTO private.attendance_work_shifts(clock_out_id, clock_in_id, employee_id, store_id, work_date) VALUES
+  ('${id(1304)}', '${id(1303)}', '${emp.active}', '${store}', ${FC} - 1);
+  INSERT INTO public.attendance_correction_requests(id, store_id, employee_id, requested_time, created_at) VALUES
+  ('${id(215)}', '${store}', '${emp.active}', ((${FC} - 1) + interval '12 hours') AT TIME ZONE 'Asia/Seoul', ${ts(6)});
+  INSERT INTO public.employee_wage_history(id, store_id, employee_id, effective_date) VALUES
+  ('${id(267)}', '${store}', '${emp.active}', ${FC} - 40), ('${id(268)}', '${store}', '${emp.active}', ${FC} - 20), ('${id(269)}', '${store}', '${emp.active}', ${FC});
+  -- 실패 기록 삭제가 막힌 날(잠금·한도·오류)에도 다른 단계는 기한만 보고 정리해야 한다: 실패 기록 삭제만 막고 돌린다.
+  CREATE FUNCTION private.qa_block_sync() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QA_SYNC_LOCKED'; END $$;
+  CREATE TRIGGER qa_block_sync BEFORE DELETE ON private.attendance_work_sync FOR EACH ROW EXECUTE FUNCTION private.qa_block_sync();`);
 await one('SELECT private.run_retention_purge()');
-const syncAt = async (emp, d) => (await one(`SELECT count(*)::int AS c FROM private.attendance_work_sync WHERE employee_id = $1 AND work_date = ${d}`, [emp])).c;
+check([await syncAt(emp.active, `${FC} - 1`), await syncAt(id(49), `${FC} - 1`)], [1, 1], 'sync deletion blocked: expired failed syncs remain this run');
+check([await exists('public.payroll_daily_work', id(142)), await exists('public.attendance_punches', id(1302)), await exists('public.attendance_punches', id(1303)),
+  await exists('public.attendance_punches', id(1304)), await exists('public.attendance_correction_requests', id(215)),
+  await exists('public.employee_wage_history', id(267)), await exists('public.employee_wage_history', id(268)), await exists('public.employee_wage_history', id(269)),
+  (await one('SELECT name FROM public.employees WHERE id = $1', [id(49)])).name],
+  [false, false, false, false, false, false, false, true, '(퇴사 직원)'],  // 267: 앞선 조건(251)이 있어 원래 규칙으로 지움
+  'expired failed sync still present: daily work, punch, shift punches, request, wage row in effect and resigned step go by the limit alone');
+check([await exists('public.payroll_daily_work', id(141)), await exists('public.attendance_punches', id(1301))], [true, true], 'boundary-day failed sync still keeps its records');
+await db.exec('DROP TRIGGER qa_block_sync ON private.attendance_work_sync');
+await one('SELECT private.run_retention_purge()');
 check([await syncAt(emp.active, FC), await exists('public.payroll_daily_work', id(141)), await exists('public.attendance_punches', id(1301)),
   (await one('SELECT resolved_at IS NULL AS open FROM public.notifications WHERE id = $1', [id(531)])).open],
   [1, true, true, true], 'failed sync on the 5y+1y boundary day: kept with its daily work, punch and open notice');

@@ -26,7 +26,7 @@
 --        남는 연결 단서도 지운다(사용자 결정 12-04 밤): 점장 지정 이력(private.store_manager_events)에서 그 직원 줄의
 --        계정 ID·멤버 ID를 비운다(직원 ID·순서·시각은 남김. 지정한 사람은 본인이 한 줄(자기 멤버 행 삭제 등)만 비움).
 --        출퇴근 알림('퇴근 기록이 없어요'·'인건비를 확인해주세요')은 문구의 이름을 '(퇴사 직원)'으로 바꾸고 해결 처리한다.
---        인건비 반영 실패 기록이 남은 직원은 ②-2 전체를 기다리므로 그 알림도 그대로 둔다.
+--        인건비 반영 실패 기록이 남은 직원은 ②-2 전체를 기다리므로 그 알림도 그대로 둔다(보관 기간 + 1년이 지난 실패 기록은 기다리지 않음).
 --        해결된 알림과 그 출퇴근 줄은 일반 기간 규칙으로 지워진다. 퇴사 때 '퇴근 기록이 없어요'를 해결하는 경로는 없다
 --        (퇴사 자동 해결은 휴대폰 변경 알림뿐). 그 직원의 출퇴근·정정이 다시 들어오면 알림이 다시 열릴 수 있으나 문구는 가린 채이고
 --        다음 실행이 다시 해결한다. 두 처리는 직원 ID로 찾으므로 계정 연결을 끊은 뒤에도 다음 실행이 이어서 한다.
@@ -34,7 +34,8 @@
 --      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
 --      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성.
 --      남은 급여 명세·일별 근무·일용 지급이 있으면 그 기록이 지워진 뒤에 가린다. 급여 명세 스냅샷은 명세 행 안에 따로 있어 바뀌지 않는다.
---      dry-run 개수는 최소값이다(같은 실행의 ①이 실제로 지우지 않아 명세가 남은 것으로 세기 때문).
+--      dry-run 개수는 최소값이다(같은 실행의 ①이 실제로 지우지 않아 명세가 남은 것으로 세기 때문). ①의 출퇴근 줄·일별 근무도
+--      기다리지 않게 된 반영 실패의 알림·기록이 미리보기에서는 남아 있어 실제보다 적게 센다.
 --      이 파일 전에 생긴 행은 그 시각을 모르므로 추정하지 않고 적용 시각(retention_settings.legacy_resigned_basis)을 기준으로 쓴다.
 --   ③ 앱 알림 1년 ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
 --   ⑥ 실제 삭제는 꺼진 상태(dry-run)로 들어간다. 켜는 것은 사용자 승인 뒤 운영자가 한 줄로 한다(아래 '켜고 끄기').
@@ -450,7 +451,8 @@ BEGIN
       'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.work_date < $2'
       -- 반영 실패 기록은 처리 안 된 '인건비 반영 실패' 알림의 근거라 보관 기간 + 1년까지 남긴다. 그 뒤에는 지우고 그 알림도 해결한다.
       || ' AND (t.state IS DISTINCT FROM ''failed'' OR t.work_date < ' || fcut || ')' || live, NULL, v_dry, v_lim, ct, cd);
-    -- 기다리지 않게 된 반영 실패의 알림: 해결 처리해 그날 출퇴근 줄이 일반 규칙으로 지워지게 한다(문구는 그대로, 1년 뒤 삭제).
+    -- 기다리지 않게 된 반영 실패의 알림: 해결 처리해 그날 출퇴근 줄이 일반 규칙으로 지워지게 한다. 문구는 그대로이고,
+    -- 보통 같은 실행에서 출퇴근 줄과 함께(CASCADE) 지워진다. 그 줄이 다른 이유로 남으면 앱 알림 1년 규칙으로 지워진다.
     PERFORM private.retention_apply(v_run, 'work_records', 'notifications_failed_expired', 'public.notifications',
       'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.type = ''attendance_labor_failed'' AND t.resolved_at IS NULL'
       || ' AND t.attendance_work_date < ' || fcut || live, 'resolved_at = clock_timestamp(), is_read = true', v_dry, v_lim, ct, cd);
@@ -644,7 +646,7 @@ BEGIN
         || ' previous_user_id = CASE WHEN %2$s THEN NULL ELSE x.previous_user_id END,'
         || ' previous_member_id = CASE WHEN %2$s THEN NULL ELSE x.previous_member_id END',
         format(ready, 'x.employee_id'), format(ready, 'x.previous_employee_id')), v_dry, v_lim, ct, cd);
-    -- 출퇴근 알림: 문구의 이름을 가리고 해결 처리한다(반영 실패 기록이 남은 직원은 ready에서 빠져 그대로 둔다).
+    -- 출퇴근 알림: 문구의 이름을 가리고 해결 처리한다(보관 기간 + 1년 안의 반영 실패 기록이 남은 직원은 ready에서 빠져 그대로 둔다).
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'notifications_identity', 'public.notifications',
       'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.type IN (''attendance_missing_checkout'', ''attendance_labor_failed'')'
       || ' AND ' || format(ready, 't.attendance_employee_id')
