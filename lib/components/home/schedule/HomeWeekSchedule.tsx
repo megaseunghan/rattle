@@ -264,7 +264,7 @@ const styles = StyleSheet.create({
 const BAR_STYLE = StyleSheet.create({
   on: { backgroundColor: Colors.action },
   plan: { backgroundColor: Colors.bg },
-  late: { backgroundColor: Colors.white, borderWidth: 1.5, borderStyle: 'dashed', borderColor: Colors.warningStroke },
+  late: { backgroundColor: Colors.white, borderWidth: 1.5, borderStyle: 'dashed', borderColor: Colors.action },
   done: { backgroundColor: Colors.gray100 },
   miss: { backgroundColor: Colors.white, borderWidth: 1.5, borderStyle: 'dashed', borderColor: Colors.gray300 },
   extra: { backgroundColor: Colors.positiveBg },
@@ -272,14 +272,14 @@ const BAR_STYLE = StyleSheet.create({
 const BAR_TEXT = StyleSheet.create({
   on: { color: Colors.white },
   plan: { color: Colors.action },
-  late: { color: Colors.warningStroke },
+  late: { color: Colors.action },
   done: { color: Colors.gray500 },
   miss: { color: Colors.gray400 },
   extra: { color: Colors.positive },
 });
 const CHIP_STYLE = StyleSheet.create({
   on: { backgroundColor: Colors.positiveBg, color: Colors.positive },
-  late: { backgroundColor: Colors.warningBg, color: Colors.warningStroke },
+  late: { backgroundColor: Colors.tinted, color: Colors.action },
   done: { backgroundColor: Colors.gray100, color: Colors.gray600 },
   plan: { color: Colors.gray400, paddingRight: 2 },
 });
