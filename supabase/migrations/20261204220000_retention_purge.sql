@@ -411,12 +411,14 @@ DECLARE
   -- 정정 요청의 날짜 = 고치려는 줄의 근무일 → 요청한 시각의 날짜 → 요청을 만든 날짜
   req_date CONSTANT text := 'coalesce((SELECT p.work_date FROM public.attendance_punches p WHERE p.id = %1$s.target_punch_id),'
     || ' (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date, (%1$s.created_at AT TIME ZONE ''Asia/Seoul'')::date) < $2';
-  -- 지울 정정 요청 = 날짜가 경계 전이고, 반영 실패한 날과 이어지지 않은 요청. 반영 실패한 날의 승인된 요청은 다시 반영할 때
-  -- 출근·퇴근 짝(attendance_shift_partner)의 근거라 남긴다(고치려는 줄·반영된 줄의 근무일 또는 요청한 시각의 날짜로 본다).
+  -- 지울 정정 요청 = 날짜가 경계 전이고, 반영 실패한 날과 이어지지 않은 요청. 반영 실패한 날과 이어진 요청(상태와 관계없이)은
+  -- 다시 반영할 때 출근·퇴근 짝(attendance_shift_partner)의 근거라 남긴다. 짝 함수가 읽는 줄(고치려는 줄·반영된 줄·
+  -- 짝의 원래 줄 original_snapshot.paired_original)의 근무일 또는 요청한 시각의 날짜로 본다.
   req_old CONSTANT text := '(' || req_date || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync fw WHERE fw.employee_id = %1$s.employee_id'
     || ' AND fw.state = ''failed'' AND (fw.work_date = (%1$s.requested_time AT TIME ZONE ''Asia/Seoul'')::date'
     || ' OR fw.work_date IN (SELECT fp.work_date FROM public.attendance_punches fp'
-    || ' WHERE fp.id IN (%1$s.target_punch_id, %1$s.applied_punch_id, %1$s.paired_applied_punch_id)))))';
+    || ' WHERE fp.id IN (%1$s.target_punch_id, %1$s.applied_punch_id, %1$s.paired_applied_punch_id,'
+    || ' (%1$s.original_snapshot->''paired_original''->>''punch_id'')::uuid)))))';
   emp_gone text; result jsonb;
   ready text;
   -- 출퇴근 알림의 가린 문구(20261119131000 refresh_attendance_notifications와 같은 모양, 이름만 '(퇴사 직원)').
@@ -471,12 +473,17 @@ BEGIN
       || ' AND t.id NOT IN (WITH RECURSIVE keep(id) AS ('
       ||   'SELECT c.supersedes_id FROM public.attendance_punches c WHERE c.supersedes_id IS NOT NULL AND c.work_date >= $2'
       ||   ' UNION SELECT v.x FROM public.attendance_correction_requests r'
-      ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id)) v(x)'
+      ||     ' CROSS JOIN LATERAL (VALUES (r.target_punch_id), (r.applied_punch_id), (r.paired_applied_punch_id),'
+      ||     ' ((r.original_snapshot->''paired_original''->>''punch_id'')::uuid)) v(x)'
       ||     ' WHERE v.x IS NOT NULL AND NOT ' || format(req_old, 'r')
       ||   ' UNION SELECT n.attendance_punch_id FROM public.notifications n WHERE n.attendance_punch_id IS NOT NULL AND n.resolved_at IS NULL'
       -- 반영 실패한 날의 출퇴근 줄은 모두 남긴다(다시 반영할 때 출근·퇴근 짝이 필요하다).
       ||   ' UNION SELECT q.id FROM public.attendance_punches q JOIN private.attendance_work_sync w'
       ||     ' ON w.employee_id = q.employee_id AND w.work_date = q.work_date AND w.state = ''failed'''
+      -- 다시 반영할 때 읽는 그날 근무 묶음(attendance_work_shifts)의 출근·퇴근 줄은 근무일이 달라도 남긴다(지우면 묶음이 CASCADE로 사라짐).
+      ||   ' UNION SELECT v2.x FROM private.attendance_work_shifts sh JOIN private.attendance_work_sync w'
+      ||     ' ON w.employee_id = sh.employee_id AND w.work_date = sh.work_date AND w.state = ''failed'''
+      ||     ' CROSS JOIN LATERAL (VALUES (sh.clock_in_id), (sh.clock_out_id)) v2(x)'
       ||   ' UNION SELECT p.supersedes_id FROM public.attendance_punches p JOIN keep ON p.id = keep.id WHERE p.supersedes_id IS NOT NULL'
       || ') SELECT id FROM keep WHERE id IS NOT NULL)'
       || live, NULL, v_dry, v_lim, ct, cd);

@@ -83,7 +83,10 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
     target_punch_id uuid REFERENCES public.attendance_punches(id) ON DELETE SET NULL,
     applied_punch_id uuid REFERENCES public.attendance_punches(id) ON DELETE SET NULL,
     paired_applied_punch_id uuid REFERENCES public.attendance_punches(id) ON DELETE SET NULL,
-    requested_time timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+    requested_time timestamptz, original_snapshot jsonb, created_at timestamptz NOT NULL DEFAULT now());
+  CREATE TABLE private.attendance_work_shifts(clock_out_id uuid PRIMARY KEY REFERENCES public.attendance_punches(id) ON DELETE CASCADE,
+    clock_in_id uuid NOT NULL REFERENCES public.attendance_punches(id) ON DELETE CASCADE, employee_id uuid NOT NULL, store_id uuid NOT NULL,
+    work_date date NOT NULL, active boolean NOT NULL DEFAULT true);
   CREATE TABLE public.attendance(id uuid PRIMARY KEY, store_id uuid NOT NULL, employee_id uuid NOT NULL, "timestamp" timestamptz NOT NULL,
     latitude double precision NOT NULL, longitude double precision NOT NULL);
   CREATE TABLE public.attendance_corrections(id uuid PRIMARY KEY, store_id uuid NOT NULL, employee_id uuid NOT NULL, attendance_date date NOT NULL);
@@ -186,6 +189,14 @@ await db.exec(`INSERT INTO public.attendance_punches(id, store_id, employee_id, 
   -- 반영 실패한 날(y(6)+2)의 오래된 정정 요청은 다시 반영할 때 짝의 근거라 남는다.
   ('${id(213)}', '${store}', '${emp.active}', NULL, (${y(6)} + 2)::timestamp AT TIME ZONE 'Asia/Seoul' + interval '9 hours', ${ts(6)});
   UPDATE public.attendance_correction_requests SET applied_punch_id = '${id(206)}' WHERE id = '${id(212)}';
+  -- 반영 실패한 날(y(6)+2): 그날 근무 묶음의 퇴근 줄(295, 근무일 +3)과, 짝의 원래 줄(297)이 그날인 요청(214)과 그 고치려는 줄(296)을 남긴다.
+  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source) VALUES
+  ('${id(294)}', '${store}', '${emp.active}', ${y(6)} + 2, 'scan'), ('${id(295)}', '${store}', '${emp.active}', ${y(6)} + 3, 'scan'),
+  ('${id(296)}', '${store}', '${emp.active}', ${y(6)} + 4, 'scan'), ('${id(297)}', '${store}', '${emp.active}', ${y(6)} + 2, 'scan');
+  INSERT INTO private.attendance_work_shifts(clock_out_id, clock_in_id, employee_id, store_id, work_date) VALUES
+  ('${id(295)}', '${id(294)}', '${emp.active}', '${store}', ${y(6)} + 2);
+  INSERT INTO public.attendance_correction_requests(id, store_id, employee_id, target_punch_id, original_snapshot, created_at) VALUES
+  ('${id(214)}', '${store}', '${emp.active}', '${id(296)}', jsonb_build_object('paired_original', jsonb_build_object('punch_id', '${id(297)}')), ${ts(6)});
   INSERT INTO public.attendance(id, store_id, employee_id, "timestamp", latitude, longitude) VALUES
   ('${id(221)}', '${store}', '${emp.active}', ${ts(6)}, 37.5, 127.0), ('${id(222)}', '${store}', '${emp.active}', ${ts(1)}, 37.5, 127.0);
   INSERT INTO public.attendance_corrections(id, store_id, employee_id, attendance_date) VALUES
@@ -431,13 +442,14 @@ check(await exists('public.payroll_daily_work', id(124)), true, 'daily work behi
 check(await count('public.payroll_daily_work_history'), 1, 'old daily work history deleted');
 // 출퇴근: 같은 날 정정 묶음은 함께 지우고, 기간 안 정정 줄의 조상과 남는 정정 요청이 가리키는 줄은 남긴다.
 const punches = (await db.query('SELECT id FROM public.attendance_punches ORDER BY id')).rows.map(r => r.id);
-check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209), id(291), id(292), id(293)],
+check(punches, [id(203), id(204), id(205), id(206), id(207), id(208), id(209), id(291), id(292), id(293), id(294), id(295), id(296), id(297)],
   'punch chains kept whole; old correction group deleted; 293 kept (its notice is resolved later in the same run)');
 // 반영 실패한 날(291·292)의 출퇴근 줄은 다시 반영할 수 있게 모두 남는다.
 // 처리 안 된 출퇴근 알림이 가리키는 정정 줄(209)과 그 조상 줄(208)은 남고, 알림도 남는다.
 check(await exists('public.notifications', id(506)), true, 'open attendance notification not cascaded away');
 check([await exists('public.attendance_correction_requests', id(211)), await exists('public.attendance_correction_requests', id(212)),
-  await exists('public.attendance_correction_requests', id(213))], [false, true, true], 'correction request by original date; failed-date request kept');
+  await exists('public.attendance_correction_requests', id(213)), await exists('public.attendance_correction_requests', id(214))], [false, true, true, true],
+  'correction request by original date; failed-date requests kept (requested date, paired original)');
 check((await one('SELECT applied_punch_id FROM public.attendance_correction_requests WHERE id = $1', [id(212)])).applied_punch_id, id(206), 'kept request still points at its punch');
 check([await exists('public.attendance', id(221)), await exists('public.attendance', id(222))], [false, true], 'legacy GPS attendance purged by date');
 check([await exists('public.attendance_corrections', id(231)), await exists('public.schedule_requests', id(241)), await exists('public.schedule_requests', id(242))],
