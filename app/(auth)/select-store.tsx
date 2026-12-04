@@ -19,6 +19,7 @@ import { listMyDeletedStores, restoreDeletedStore, type DeletedStore } from '../
 import { formatRestoreDeadline } from '../../lib/utils/storeDeletion';
 import { deleteAccount } from '../../lib/services/account';
 import { isAuthCancelled } from '../../lib/services/socialAuth';
+import { goToTabsHome } from '../../lib/navigation/tabsHome';
 import { DeletedStoreRows, FooterLinks, SectionCaption, StoreActionRows, StoreRows, orderStoresForList } from '../../lib/components/store-list/StoreListParts';
 
 export default function SelectStoreScreen() {
@@ -35,10 +36,7 @@ export default function SelectStoreScreen() {
   const canWrite = useScopedWriteGuard([]);
 
   /** 홈으로. 아래에 탭 셸이 있으면 그 셸로 돌아가 쌓이지 않게 하고(더보기 '매장 변경' 등), 없으면 바꿔 넣는다. */
-  function goHome() {
-    if (router.canGoBack?.()) router.dismissTo({ pathname: '/(tabs)', params: { targetTab: 'home', homeScope: 'store' } } as never);
-    else router.replace('/(tabs)');
-  }
+  const goHome = () => goToTabsHome(router);
 
   function handleLogout() {
     Alert.alert('로그아웃', '로그아웃 하시겠습니까?', [
