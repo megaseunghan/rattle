@@ -96,7 +96,9 @@ export default function MembersScreen() {
   }
 
   function handleRemove(member: StoreMember) {
-    Alert.alert('멤버 제거', `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`, [
+    Alert.alert('멤버 제거', member.status === 'rejected'
+      ? `${rejectedLabel(member)}을 목록에서 지울까요?`
+      : `${member.applicant_name ?? member.user_email ?? '이 멤버'} 님을 매장에서 제거할까요?`, [
       { text: '취소', style: 'cancel' },
       { text: '제거', style: 'destructive', onPress: () => {
         if (scopeRef.current !== scope) return;

@@ -42,6 +42,8 @@ CREATE INDEX IF NOT EXISTS personal_info_access_logs_store_time ON public.person
 
 ALTER TABLE public.personal_info_access_logs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.personal_info_access_logs FROM PUBLIC, anon, authenticated;
+-- 번호 시퀀스도 클라이언트 권한을 회수한다(Supabase 기본 권한이 새 시퀀스를 anon·authenticated에 연다). 넣기는 정의자 함수만 한다.
+REVOKE ALL ON SEQUENCE public.personal_info_access_logs_id_seq FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.personal_info_access_logs TO authenticated;
 DROP POLICY IF EXISTS personal_info_access_logs_owner_read ON public.personal_info_access_logs;
 CREATE POLICY personal_info_access_logs_owner_read ON public.personal_info_access_logs FOR SELECT TO authenticated

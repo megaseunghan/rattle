@@ -9,18 +9,25 @@
 --          신청 행의 토큰을 지우면 그 계좌번호는 복구할 수 없다. 키는 지우지 않는다.
 -- 방식: 앱의 거절은 store_members.status를 'rejected'로 바꾸는 UPDATE다(lib/services/storeMembers.ts rejectStoreMember).
 --   경로와 상관없이 지워지도록 store_members 트리거로 한다.
+--   - 거절은 승인 전(pending) 신청만 대상이다. 이미 승인된 멤버를 'rejected'로 바꾸는 것은 막는다(MEMBER_REJECT_NOT_PENDING).
+--     승인된 멤버를 내보내는 것은 '제거'(행 삭제)이고, 승인 뒤 거절로 바꾸면 합류 기록(store_join_profiles)까지 지워지기 때문이다.
 --   - BEFORE UPDATE: 거절 상태인 행은 이름·휴대폰·이메일을 항상 비운다(거절 뒤 다시 채우는 것도 막음).
---                    처음 거절되는 순간 rejected_by = auth.uid(), rejected_at = now()를 적는다.
---   - AFTER UPDATE OF status: 처음 거절된 순간 store_join_profiles 행을 지우고 알림 문구에서 이름을 뺀다.
+--                    pending → rejected 순간 rejected_by = auth.uid(), rejected_at = now()를 적는다.
+--                    거절을 풀면(rejected → 다른 상태) 거절 기록 칸도 비운다.
+--   - AFTER UPDATE OF status: pending → rejected 순간 store_join_profiles 행을 지우고 알림 문구에서 이름을 뺀다.
 --     관리자에게 store_join_profiles DELETE 권한이 없으므로 SECURITY DEFINER로 한다(대상은 NEW.id 한 행뿐).
--- 기존 거절 행 정리: 이 파일은 하지 않는다. supabase/operations/20261204_join_rejected_purge.sql(별도 승인 후 실행).
+-- 기존 거절 행 정리: 이 파일은 하지 않는다. supabase/operations/join-rejected-purge-20261204.sql(별도 승인 후 실행).
 -- 근거 문서: docs/private/fable-review/privacy-report.md #2(로컬), 노션 '검토 5종 결과와 고칠 것' 묶음 1-8.
 -- 선행 파일: 20260414_store_members.sql, 20260608_member_to_employee.sql(applicant_name·phone),
 --   20261022_employee_join_onboarding.sql(store_join_profiles), 20261127125000_account_number_encryption.sql.
 -- 적용 순서: B 세션 파일 중 첫 번째(160000 → 161000 → 162000). 다른 세션 파일과 의존 없음.
 -- 잠금: store_members에 칸 2개 추가(기본값 없음, 메타데이터만 바뀜)와 트리거 생성뿐이라 짧다. 자료 다시 쓰기 없음.
+--   다만 칸 추가는 store_members에 ACCESS EXCLUSIVE, 외래키는 auth.users에 SHARE ROW EXCLUSIVE 잠금을 잡는다.
+--   긴 트랜잭션 뒤에서 기다리며 다른 요청을 줄 세우지 않도록 lock_timeout 3초를 둔다(넘으면 실패 → 한가할 때 다시 실행).
 -- 재실행: 칸 IF NOT EXISTS, 함수 CREATE OR REPLACE, 트리거 DROP IF EXISTS 후 생성.
 BEGIN;
+
+SET LOCAL lock_timeout = '3s';
 
 ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_by uuid REFERENCES auth.users(id) ON DELETE SET NULL;
 ALTER TABLE public.store_members ADD COLUMN IF NOT EXISTS rejected_at timestamptz;
@@ -31,10 +38,13 @@ CREATE OR REPLACE FUNCTION private.clear_rejected_member_identity() RETURNS trig
 LANGUAGE plpgsql SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   IF NEW.status = 'rejected' THEN
+    IF OLD.status = 'approved' THEN
+      RAISE EXCEPTION 'MEMBER_REJECT_NOT_PENDING' USING ERRCODE = '22023';
+    END IF;
     NEW.applicant_name := NULL;
     NEW.phone := NULL;
     NEW.user_email := NULL;
-    IF OLD.status IS DISTINCT FROM 'rejected' THEN
+    IF OLD.status = 'pending' THEN
       NEW.rejected_by := auth.uid();
       NEW.rejected_at := now();
     ELSE
@@ -43,6 +53,10 @@ BEGIN
       NEW.rejected_by := CASE WHEN NEW.rejected_by IS NULL THEN NULL ELSE OLD.rejected_by END;
       NEW.rejected_at := OLD.rejected_at;
     END IF;
+  ELSIF OLD.status = 'rejected' THEN
+    -- 거절을 풀면 거절 기록도 남기지 않는다(다시 신청 중인 행에 예전 거절자가 보이지 않게).
+    NEW.rejected_by := NULL;
+    NEW.rejected_at := NULL;
   END IF;
   RETURN NEW;
 END $$;
@@ -51,7 +65,7 @@ REVOKE ALL ON FUNCTION private.clear_rejected_member_identity() FROM PUBLIC, ano
 CREATE OR REPLACE FUNCTION private.purge_rejected_join_profile() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
-  IF NEW.status = 'rejected' AND OLD.status IS DISTINCT FROM 'rejected' THEN
+  IF NEW.status = 'rejected' AND OLD.status = 'pending' THEN
     DELETE FROM public.store_join_profiles WHERE member_id = NEW.id;
     UPDATE public.notifications SET message = '매장 참여 요청을 거절했어요.', is_read = true
       WHERE store_id = NEW.store_id AND dedupe_key = 'membership_request:' || NEW.id::text;

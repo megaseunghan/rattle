@@ -22,7 +22,8 @@ const users = { owner: id(1), manager: id(2), regular: id(3), part: id(4), appli
 const store = id(21), otherStore = id(22);
 const employee = { regular: id(31), part: id(32), other: id(33) };
 const laborer = id(41);
-const member = { applicant: id(51), regular: id(52), old: id(53) };
+const member = { applicant: id(51), regular: id(52), old: id(53), undo: id(54), deletedStore: id(55) };
+const deletedStore = id(23);
 let checks = 0;
 const check = (actual, expected, name) => { assert.deepEqual(actual, expected, name); checks++; };
 async function rejects(promise, pattern, name) {
@@ -46,6 +47,7 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   -- Supabase 기본값처럼 public의 새 표는 anon·authenticated에 열린다(마이그레이션이 회수하는지 확인하려고).
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
   CREATE TABLE public.stores(id uuid PRIMARY KEY, owner_id uuid NOT NULL, deleted_at timestamptz);
   CREATE TABLE public.store_admins(store_id uuid, user_id uuid);
   CREATE FUNCTION public.is_store_owner(p_store_id uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $$
@@ -107,6 +109,15 @@ const refill = await as(users.owner, `UPDATE public.store_members SET applicant_
 check(refill.rows, [{ applicant_name: null, phone: null, user_email: null, rejected_by: users.manager }], 'rejected row stays empty, rejector unchanged');
 // 승인된 직원 행은 그대로다.
 check((await memberRow(member.regular)).applicant_name, '가상정규', 'approved member untouched');
+// 거절은 승인 전 신청만: 이미 승인된 멤버를 거절로 바꾸면 막고 합류 기록도 그대로 둔다.
+await rejects(as(users.owner, "UPDATE public.store_members SET status = 'rejected' WHERE id = $1", [member.regular]), /MEMBER_REJECT_NOT_PENDING/, 'approved member cannot be rejected');
+check((await memberRow(member.regular)).status, 'approved', 'approved member stays approved');
+// 거절을 풀면(rejected → pending) 거절 기록 칸도 비운다.
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, user_email, status) VALUES ($1, $2, $3, 'undo@qa.invalid', 'pending')`, [member.undo, store, users.otherOwner]);
+await as(users.owner, "UPDATE public.store_members SET status = 'rejected' WHERE id = $1", [member.undo]);
+check((await memberRow(member.undo)).rejected_by, users.owner, 'owner rejection recorded');
+await as(users.owner, "UPDATE public.store_members SET status = 'pending' WHERE id = $1", [member.undo]);
+check(await memberRow(member.undo), { status: 'pending', applicant_name: null, phone: null, user_email: null, rejected_by: null, has_rejected_at: false }, 'un-rejecting clears rejection record');
 // 거절한 계정이 탈퇴해도 외래키가 거절자 칸을 비우고 탈퇴는 실패하지 않는다.
 await db.query('DELETE FROM auth.users WHERE id = $1', [users.manager]);
 check((await memberRow(member.applicant)).rejected_by, null, 'rejector account deletion clears rejected_by');
@@ -123,6 +134,7 @@ check(await logs(), [
   { store_id: store, actor_id: users.regular, actor_role: 'self', action: 'account_number_reveal', target_kind: 'employee', target_id: employee.regular, target_count: 1, scope: null },
   { store_id: store, actor_id: users.owner, actor_role: 'owner', action: 'account_number_reveal', target_kind: 'daily_laborer', target_id: laborer, target_count: 1, scope: null },
 ], 'reveal logs written by the server, failed attempts not logged');
+check((await db.query("SELECT has_sequence_privilege('authenticated', 'public.personal_info_access_logs_id_seq', 'USAGE') OR has_sequence_privilege('anon', 'public.personal_info_access_logs_id_seq', 'USAGE') AS open")).rows[0].open, false, 'log id sequence closed to clients');
 check((await db.query("SELECT provolatile FROM pg_proc WHERE oid = 'public.reveal_account_number(text,uuid)'::regprocedure")).rows[0].provolatile, 'v', 'reveal is volatile');
 
 // CSV·연락처 열람 기록: 사장·점장만, 자기 매장 대상만, 계좌 보기 흉내는 못 낸다.
@@ -163,12 +175,15 @@ await db.exec(await file(MIGRATIONS[2]));
 check((await anon("SELECT min_runtime_version FROM public.get_app_version_requirement('ios')")).rows[0].min_runtime_version, '1.2.0-sdk58', 'rerun keeps operator value');
 await rejects(db.exec("UPDATE public.app_version_requirements SET store_url = 'http://evil.example' WHERE platform = 'ios'"), /check constraint/, 'store url must be a store https link');
 
-// 기존 거절 행 정리 스크립트: 옛 거절 행만 지우고, 두 번 돌려도 같다.
+// 기존 거절 행 정리 스크립트: 옛 거절 행만 지우고, 삭제 대기 매장은 건너뛰고, 두 번 돌려도 같다.
+await db.query('INSERT INTO public.stores VALUES ($1, $2, now())', [deletedStore, users.otherOwner]);
+await db.query(`INSERT INTO public.store_members(id, store_id, user_id, applicant_name, status) VALUES ($1, $2, $3, '가상삭제매장', 'rejected')`, [member.deletedStore, deletedStore, users.part]);
 await db.exec(await file(OPERATION));
 check(await memberRow(member.old), { status: 'rejected', applicant_name: null, phone: null, user_email: null, rejected_by: null, has_rejected_at: false }, 'old rejected row cleared');
 check(await profileCount(member.old), 0, 'old rejected profile deleted');
 check(await notice(member.old), { message: '매장 참여 요청을 거절했어요.', is_read: true }, 'old notification scrubbed');
 check((await memberRow(member.regular)).applicant_name, '가상정규', 'operation leaves approved rows');
+check((await memberRow(member.deletedStore)).applicant_name, '가상삭제매장', 'operation skips stores waiting for deletion');
 await db.exec(await file(OPERATION));
 check(await profileCount(member.old), 0, 'operation rerun');
 
