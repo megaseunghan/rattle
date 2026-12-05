@@ -8,8 +8,13 @@ export interface PendingAttendanceDevice {
   employee_name: string;
   label: string;
   requested_at: string;
-  /** 본인 기기는 false(사장이나 다른 점장이 승인) */
+  /** 본인 기기, 이 매장은 승인했고 다른 매장 승인을 기다리는 기기는 false */
   can_approve: boolean;
+  /**
+   * 이 매장은 승인했고, 그 직원이 일하는 다른 매장의 승인을 기다림(N1, 20261205210000).
+   * 그 SQL 적용 전 서버는 이 칸을 주지 않는다(없으면 false로 본다).
+   */
+  waiting_other_stores?: boolean;
 }
 
 /**

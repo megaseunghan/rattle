@@ -1,5 +1,5 @@
 /* design-system: DESIGN.md — 멤버 관리 안 '출퇴근 휴대폰 변경' 승인 칸(질문함 #48). 멤버 화면의 승인 대기 줄과 같은 모양. */
-/* 서버 20261204173000(list_pending_attendance_devices)이 먼저 적용돼 있어야 한다. */
+/* 서버 20261204173000(list_pending_attendance_devices)이 먼저 적용돼 있어야 한다. '다른 매장 대기' 줄은 20261205210000(N1)부터 온다. */
 import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { AppIcon } from '../../icons/AppIcon';
@@ -9,6 +9,8 @@ import type { PendingAttendanceDevice } from '../../types/attendanceDeviceApprov
 
 const OUTCOME_TEXT: Record<Exclude<DeviceDecisionOutcome, ''>, string> = {
   approved: '승인했어요. 이제 새 휴대폰으로 출퇴근해요.',
+  approvedWaiting: '승인했어요. 다른 매장도 승인하면 새 휴대폰으로 출퇴근해요.',
+  approvedUnchecked: '승인했어요. 목록을 다시 불러와 확인해 주세요.',
   declined: '승인하지 않았어요. 쓰던 휴대폰으로 계속 출퇴근해요.',
   unknown: '처리됐는지 확인하지 못했어요. 목록을 다시 불러와 주세요.',
   failed: '처리하지 못했어요. 다시 시도해 주세요.',
@@ -17,6 +19,16 @@ const OUTCOME_TEXT: Record<Exclude<DeviceDecisionOutcome, ''>, string> = {
 function requestedText(row: PendingAttendanceDevice): string {
   const date = new Date(row.requested_at);
   return Number.isFinite(date.getTime()) ? `${date.toLocaleDateString('ko-KR')} 요청` : '요청';
+}
+
+/** 이 매장은 승인했고 다른 매장 승인을 기다리는 줄은 단추 없이 안내만 한다. */
+function canDecide(row: PendingAttendanceDevice): boolean {
+  return row.can_approve && !row.waiting_other_stores;
+}
+
+function rowSubText(row: PendingAttendanceDevice): string {
+  if (row.waiting_other_stores) return '승인했어요. 다른 매장 승인을 기다려요';
+  return row.can_approve ? `새 휴대폰 · ${requestedText(row)}` : '내 요청이에요. 사장님이 승인해요';
 }
 
 /** 승인 대기 휴대폰이 없으면 아무것도 그리지 않는다(목록을 못 받았을 때만 안내). */
@@ -49,10 +61,10 @@ export function DeviceApprovalSection() {
           <AppIcon name="phone-portrait-outline" size={28} color={Colors.gray400} />
           <View style={styles.rowInfo}>
             <Text style={styles.name}>{row.employee_name}</Text>
-            <Text style={styles.sub}>{row.can_approve ? `새 휴대폰 · ${requestedText(row)}` : '내 요청이에요. 사장님이 승인해요'}</Text>
+            <Text style={styles.sub}>{rowSubText(row)}</Text>
           </View>
         </View>
-        {row.can_approve && <View style={styles.actions}>
+        {canDecide(row) && <View style={styles.actions}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${row.employee_name} 님 새 휴대폰 승인`} accessibilityState={{ disabled: busy }}
             disabled={busy} onPress={() => { void devices.decide(row.device_id, 'approve'); }} style={[styles.approveBtn, busy && styles.disabled]}>
             <Text style={styles.approveText}>{devices.busyId === row.device_id ? '처리 중…' : '승인'}</Text>
@@ -64,7 +76,7 @@ export function DeviceApprovalSection() {
         </View>}
       </View>)}
     </View>}
-    {stale && devices.outcome !== 'unknown' && <Text accessibilityLiveRegion="polite" style={styles.outcome}>최신 요청을 불러오지 못했어요. 다시 불러온 뒤 처리해 주세요.</Text>}
+    {stale && devices.outcome !== 'unknown' && devices.outcome !== 'approvedUnchecked' && <Text accessibilityLiveRegion="polite" style={styles.outcome}>최신 요청을 불러오지 못했어요. 다시 불러온 뒤 처리해 주세요.</Text>}
     {(devices.outcome === 'unknown' || stale) && <TouchableOpacity accessibilityRole="button" onPress={() => { void devices.refetch(); }} style={styles.retry}>
       <Text style={styles.retryText}>다시 불러오기</Text>
     </TouchableOpacity>}

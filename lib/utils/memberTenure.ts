@@ -38,7 +38,8 @@ export function splitMembersByTenure(
   const current: StoreMemberWithLeftAt[] = [];
   const left: LeftStoreMember[] = [];
   for (const member of approved) {
-    // 관리자 멤버 행(소유권을 넘긴 이전 사장 등)은 매장을 떠난 것이 아니다(보유 기간 SQL도 같은 기준).
+    // 관리자 멤버 행(예전에 소유권을 넘긴 이전 사장 등)은 매장을 떠난 것이 아니다(보유 기간 SQL도 같은 기준).
+    // 20261205211000(PN1)부터는 소유권을 넘기면 옛 사장 멤버 행이 'member'로 낮아져, 직원 행에 따라 아래 일반 멤버 판정을 탄다.
     if ((ownerId && member.user_id === ownerId) || (managerMemberId && member.id === managerMemberId) || member.role === 'admin') {
       current.push(member);
       continue;

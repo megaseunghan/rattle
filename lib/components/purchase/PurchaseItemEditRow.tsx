@@ -3,7 +3,6 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import type { PurchaseItem } from '../../../types';
-import type { PurchaseItemLine } from '../../types/purchaseItemLine';
 import { unitPriceLabel } from '../PurchaseReceiptRows';
 import { EditChip, FieldError, InlineAmount, MiniPanel, PlainChip, ui, won } from './PurchaseUi';
 
@@ -44,19 +43,6 @@ export function PurchaseItemEditRow({ item, draft, open, onToggle, onChange, fir
   </View>;
 }
 
-/** 파트타이머용 읽기 전용 품목 줄: 단가·금액 없이 이름·분류·수량만(질문함 #45). */
-export function PurchaseItemPlainRow({ line, first }: { line: PurchaseItemLine; first: boolean }) {
-  const quantity = `${line.quantity}${line.unit ?? ''}`;
-  return <View accessible accessibilityLabel={`${line.name}, ${line.category ? `${line.category}, ` : ''}수량 ${quantity}`}
-    style={[styles.item, !first && ui.rowLine]}>
-    <View style={styles.line1}>
-      <Text numberOfLines={2} style={styles.name}>{line.name}</Text>
-      <Text style={styles.plainQty}>{quantity}</Text>
-    </View>
-    {!!line.category && <View style={styles.line2}><PlainChip label={line.category} /></View>}
-  </View>;
-}
-
 /** 다른 곳에서 먼저 고친 뒤: 고친 값은 두고 지금 저장된 금액을 파란 글씨로 보여준다. */
 export function LatestAmount({ amount }: { amount: number }) {
   return <Text accessibilityLiveRegion="polite" style={styles.latest}>지금 저장된 금액 <Text style={styles.latestValue}>{won(amount)}</Text>원</Text>;
@@ -71,7 +57,6 @@ const styles = StyleSheet.create({
   line2: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 2 },
   unitPrice: { fontFamily: Fonts.wantedMedium, fontSize: 12.5, color: Colors.gray400 },
   qty: { width: 96 },
-  plainQty: { marginLeft: 'auto', fontFamily: Fonts.geistSemiBold, fontSize: 15, color: Colors.gray800 },
   unit: { fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.gray600 },
   latest: { marginTop: 6, fontFamily: Fonts.wantedSemiBold, fontSize: 13, color: Colors.action },
   latestValue: { fontFamily: Fonts.geistSemiBold },
