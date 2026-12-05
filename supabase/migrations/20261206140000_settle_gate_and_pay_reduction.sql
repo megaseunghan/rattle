@@ -56,7 +56,8 @@ BEGIN
   -- 정산한 달을 다시 정산할 때 주휴가 하한(least(마지막 정산 때 주휴, 지금 계산))보다 낮으면 막는다. 다시 넣기로 주휴 확인이
   -- 풀린 채(또는 낮게) 다시 정산해 급여가 줄지 않게. 코드는 앱이 주휴 확인 단계로 보내는 WEEKLY_REST_CHANGED.
   -- settled_weekly_rest_pay는 z_payroll_server_fill이 이 트리거 뒤에 새 값으로 바꾸므로 여기서는 지난 정산 값이다.
-  IF coalesce(p_payroll.settled_weekly_rest_pay, 0) > 0
+  -- 하한은 settled_weekly_rest_pay보다 클 수 없으므로 그 이상이면 계산 없이 통과한다.
+  IF coalesce(p_payroll.weekly_rest_pay, 0) < coalesce(p_payroll.settled_weekly_rest_pay, 0)
      AND coalesce(p_payroll.weekly_rest_pay, 0) < private.weekly_rest_floor(p_payroll, p_today) THEN
     RAISE EXCEPTION 'WEEKLY_REST_CHANGED' USING ERRCODE = '55000';
   END IF;
@@ -249,6 +250,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
 $$;
 
 -- 변경 전후 비교: 바뀐 날짜 중 '한 번이라도 정산한 달'의 승인 세전 합계가 준 달이 있으면 reduced.
+-- 바뀐 날짜가 든 주의 주휴가 정산된 명세에 걸려 있고(weekly_rest_month_locked) 근무 분이 준 경우도 reduced(달 넘는 주).
 -- 전·후 값은 그 달들(없으면 바뀐 날짜 전체)의 바뀐 날짜 합계, work_date는 그중 가장 이른 날짜.
 CREATE OR REPLACE FUNCTION private.pay_reduction_diff(p_employee_id uuid, p_before jsonb, p_after jsonb)
 RETURNS TABLE(reduced boolean, work_date date, before_minutes integer, after_minutes integer, before_gross numeric, after_gross numeric)
@@ -260,7 +262,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
     FROM (SELECT jsonb_object_keys(p_before) AS k UNION SELECT jsonb_object_keys(p_after)) keys
     WHERE p_before->k IS DISTINCT FROM p_after->k),
   months AS (
-    SELECT c.ym, sum(c.ag) < sum(c.bg) AND private.payroll_settled_once(p_employee_id, c.ym) AS cut FROM changed c GROUP BY c.ym),
+    -- 그 달이 정산된 적 있고 세전이 줄었거나, 바뀐 날짜가 든 주의 주휴가 정산된 명세(다음 달일 수 있음)에 걸려 있고 근무 분이 줄었으면 감액.
+    SELECT c.ym, (sum(c.ag) < sum(c.bg) AND private.payroll_settled_once(p_employee_id, c.ym))
+      OR (sum(c.am) < sum(c.bm) AND bool_or(private.weekly_rest_month_locked(p_employee_id, c.d))) AS cut FROM changed c GROUP BY c.ym),
   picked AS (
     SELECT c.* FROM changed c JOIN months m ON m.ym = c.ym
     WHERE m.cut OR NOT EXISTS (SELECT 1 FROM months x WHERE x.cut))

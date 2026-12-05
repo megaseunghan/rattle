@@ -186,7 +186,13 @@ export async function validateWeeklyRest(ctx) {
   await rejects('cleared: confirming 0 by edit is refused', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, re.revision, 0, true, 766700));
   await rejects('cleared: confirming below the floor is refused', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, re.revision, 141239, true, 766700 + 141239));
   await rejects('cleared: settling again without weekly rest is refused', 'WEEKLY_REST_CHANGED', () => settle(ctx, users.owner, A, '2026-07'));
-  const c5 = await confirm(users.owner, pA.id, re.revision, 142230, false, 766700 + 142230);
+  const sAfter = async () => (await q('SELECT is_settled, settled_weekly_rest_pay::int s FROM payroll WHERE id=$1', [pA.id]))[0];
+  check('failed settle keeps settled_weekly_rest_pay (141,240) and stays unsettled', await sAfter(), { is_settled: false, s: 141240 });
+  // 하한(141,240) 이상·지금 계산(142,230) 미만 금액은 받는다(사장님이 고친 금액). 정산이 아닌 수정이라 마지막 정산 금액은 그대로다.
+  const cm = await confirm(users.owner, pA.id, re.revision, 141500, true, 766700 + 141500);
+  check('between floor and calculation: 141,500 edit is accepted', [Number(cm.weekly_rest_pay), cm.weekly_rest_edited], [141500, true]);
+  check('non-settle update keeps settled_weekly_rest_pay (141,240)', await sAfter(), { is_settled: false, s: 141240 });
+  const c5 = await confirm(users.owner, pA.id, cm.revision, 142230, false, 766700 + 142230);
   check('confirm again with the new total (35,310 × 3 + 36,300 = 142,230)', Number(c5.weekly_rest_pay), 142230);
   // 정산한 적 있는 달에서 계산이 바뀐(stale) 뒤의 확인: 7/20부터 근무표를 11~18시로 늘려 계산을 올린다(일별 근무는 그대로).
   await kit.schedule(A, S, { 2: ['11:00', '18:00'], 4: ['11:00', '18:00'], 6: ['11:00', '18:00'] }, '2026-07-20');
@@ -245,6 +251,29 @@ export async function validateWeeklyRest(ctx) {
     claimed(users.owner, "SELECT private.answer_rest_day_on($1,'2026-07-23','absence_unexcused',NULL,false,'2026-08-10')", [A]));
   await claimed(users.owner, "SELECT private.answer_rest_day_on($1,'2026-07-23','absence_approved',false,false,'2026-08-10')", [A]);
   check('approved (unpaid) absence on that day is allowed and keeps weekly rest', pick(await july(A), ['reason'])[3], ['ok']);
+  // 정산 → 일별 근무가 바뀜(7/25 시급 11,000 → 그 주 주휴 계산이 달라져 stale) → 다시 넣기로 주휴가 풀림(weekly_rest_pay NULL)
+  // → 이미 답한 날(7/23 승인 결근)을 무단결근으로 바꾸기: 마지막 정산 때 주휴가 남아 있으므로 막는다(하한을 내리는 길).
+  const dailySum = async () => Number((await q("SELECT sum(gross) g FROM payroll_daily_work WHERE employee_id=$1 AND status='approved' AND work_date BETWEEN '2026-07-01' AND '2026-07-31'", [A]))[0].g);
+  // 7/23 근무를 지웠으니 먼저 다시 넣고(주휴가 풀려 있으면 지금 계산으로 다시 확인) 정산한다.
+  const r0 = await rowA();
+  if (r0.w == null) {
+    const ra = await applyMonth(ctx, users.owner, A, '2026-07', await dailySum(), r0.revision);
+    await confirm(users.owner, pA.id, ra.revision, (await est(A)).total, false, (await dailySum()) + (await est(A)).total);
+  } else {
+    await applyMonth(ctx, users.owner, A, '2026-07', (await dailySum()) + Number(r0.w), r0.revision);
+  }
+  await settle(ctx, users.owner, A, '2026-07');
+  check('settled again with weekly rest before the change', [(await rowA()).is_settled, Number((await rowA()).s) > 0], [true, true]);
+  await db.query("UPDATE payroll_daily_work SET applied_hourly_wage=11000, gross=round(330*11000/60.0) WHERE employee_id=$1 AND work_date='2026-07-25'", [A]);
+  const dailyJuly = await dailySum();
+  await applyMonth(ctx, users.owner, A, '2026-07', dailyJuly, (await rowA()).revision);
+  check('re-apply cleared weekly rest; last settled stays above 0', [(await rowA()).w, Number((await rowA()).s) > 0], [null, true]);
+  await rejects('cleared: changing an answered day to unexcused is refused', 'PAYROLL_SETTLED_REDUCTION', () =>
+    claimed(users.owner, "SELECT private.answer_rest_day_on($1,'2026-07-23','absence_unexcused',NULL,false,'2026-08-10')", [A]));
+  // 같은 판정(weekly_rest_month_locked)을 휴게 다시 빼기·마감 뒤 출퇴근 감액 판정도 쓴다: 그 주 일요일이 든 달 기준.
+  const locked = async d => (await q('SELECT private.weekly_rest_month_locked($1,$2::date) l', [A, d]))[0].l;
+  check('week lock: 7/23 (Sunday 7/26, July settled with weekly rest) locked; 7/28 (Sunday 8/2, no August payslip) not',
+    [await locked('2026-07-23'), await locked('2026-07-28')], [true, false]);
 
   // ── 권한·서버 칸: 앱이 주휴 칸을 직접 못 쓴다 ──
   await rejects('client cannot write settled_weekly_rest_pay', 'PAYROLL_SERVER_OWNED', () =>

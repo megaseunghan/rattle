@@ -238,6 +238,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
     AND (p.first_settled_at IS NOT NULL OR p.is_settled OR p.settled_at IS NOT NULL));
 $$;
 
+-- 그 날짜가 든 주(월~일)의 주휴가 정산된 적 있는 명세에 걸려 있는지: 그 주 일요일이 든 달 명세가 한 번이라도 정산됐고,
+-- 지금 더해 둔 주휴나 마지막 정산 때 주휴(settled_weekly_rest_pay)가 0보다 크다. 다시 넣기로 주휴 확인이 풀려도 참이다.
+-- 그 주 주휴 계산을 낮출 수 있는 쓰기(무단결근 답·휴게 다시 빼기·마감 뒤 출퇴근 감액 판정)가 같이 쓴다.
+CREATE OR REPLACE FUNCTION private.weekly_rest_month_locked(p_employee_id uuid, p_date date) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = p_employee_id
+    AND p.year_month = to_char(private.week_monday(p_date) + 6, 'YYYY-MM')
+    AND greatest(coalesce(p.weekly_rest_pay, 0), coalesce(p.settled_weekly_rest_pay, 0)) > 0
+    AND (p.first_settled_at IS NOT NULL OR p.is_settled OR p.settled_at IS NOT NULL));
+$$;
+
 -- ── 3. 쉰 날 판정 ─────────────────────────────────────────────────────
 -- 답할 수 있는 칸(조건 1~5): 적용 시작일 이후·오늘 전, 입사일~마지막 근무일 안, 근무표 이력상 근무, 공휴일 아님,
 -- 그날 출퇴근·일별 근무 기록 없음(반려된 일별 근무는 기록으로 보지 않음), 대타 예외(대타로 쉼·대타 근무) 없음.
@@ -725,7 +736,7 @@ CREATE OR REPLACE FUNCTION private.answer_rest_day_on(p_employee_id uuid, p_work
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE uid uuid := auth.uid(); emp public.employees; old public.schedule_day_exceptions; saved public.schedule_day_exceptions;
   slot_start time; slot_end time; b record; v_paid boolean; v_deduct boolean := coalesce(p_deduct, false); v_amount numeric;
-  old_paid numeric := 0; new_paid numeric := 0; sunday_month text;
+  old_paid numeric := 0; new_paid numeric := 0;
 BEGIN
   IF uid IS NULL OR p_employee_id IS NULL THEN RAISE EXCEPTION 'REST_DAY_FORBIDDEN' USING ERRCODE = '42501'; END IF;
   SELECT * INTO emp FROM public.employees WHERE id = p_employee_id;
@@ -783,11 +794,10 @@ BEGIN
      AND private.payroll_settled_once(emp.id, to_char(p_work_date, 'YYYY-MM')) THEN
     RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE = '55000';
   END IF;
-  -- 파트타이머 무단결근은 그 주 주휴를 없앤다: 그 주 일요일이 든 달 명세에 주휴가 더해져 정산된 적 있으면 막는다.
-  sunday_month := to_char(private.week_monday(p_work_date) + 6, 'YYYY-MM');
+  -- 파트타이머 무단결근은 그 주 주휴를 없앤다: 그 주 일요일이 든 달 명세에 주휴(지금 또는 마지막 정산 때)가 있고
+  -- 정산된 적 있으면 막는다(다시 넣기로 확인이 풀린 뒤에도).
   IF emp.employment_type = 'part_time' AND p_kind = 'absence_unexcused' AND old.kind IS DISTINCT FROM 'absence_unexcused'
-     AND EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = emp.id AND p.year_month = sunday_month
-       AND coalesce(p.weekly_rest_pay, 0) > 0 AND (p.first_settled_at IS NOT NULL OR p.is_settled OR p.settled_at IS NOT NULL)) THEN
+     AND private.weekly_rest_month_locked(emp.id, p_work_date) THEN
     RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE = '55000';
   END IF;
   -- 답 바꾸기: 앞 줄을 취소하고 새 줄을 남긴다(기록 보존).
@@ -1016,7 +1026,9 @@ BEGIN
     INTO had_waiver;
   IF had_waiver = p_waived THEN RETURN; END IF; -- 이미 같은 상태: 다시 계산하지 않는다.
   -- 다시 빼기(급여가 줄어듦)는 그 달 명세가 한 번이라도 정산된 적 있으면 막는다(정산이 풀린 뒤에도 first_settled_at이 남는다).
-  IF NOT p_waived AND private.payroll_settled_once(emp.id, to_char(p_work_date, 'YYYY-MM')) THEN
+  -- 그 날짜가 든 주의 주휴가 정산된 명세(다음 달일 수 있음)에 걸려 있어도 막는다(실제 근무 기준 주휴가 낮아질 수 있음).
+  IF NOT p_waived AND (private.payroll_settled_once(emp.id, to_char(p_work_date, 'YYYY-MM'))
+      OR private.weekly_rest_month_locked(emp.id, p_work_date)) THEN
     RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE = '55000';
   END IF;
   IF p_waived THEN
@@ -1036,7 +1048,7 @@ REVOKE ALL ON FUNCTION private.week_monday(date), private.month_bounds(text), pr
   private.payroll_absence_snapshot(uuid, text), private.paid_absence_total(jsonb), private.payroll_settled_once(uuid, text),
   private.rest_day_slot(uuid, date, date), private.rest_day_candidates(uuid, date, date, date),
   private.weekly_rest_for_period(uuid, date, date, date), private.weekly_rest_is_current(public.payroll, date),
-  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb), private.last_work_day(public.employees), private.weekly_rest_floor(public.payroll, date),
+  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb), private.last_work_day(public.employees), private.weekly_rest_floor(public.payroll, date), private.weekly_rest_month_locked(uuid, date),
   private.guard_payroll_server_columns(), private.fill_payroll_server_columns(), private.absence_change_unsettle(),
   private.get_payroll_close_gaps_on(uuid, text, date), private.open_clock_ins(uuid, uuid, date, date, date),
   private.answer_rest_day_on(uuid, date, text, boolean, boolean, date), private.answer_store_closed_day_on(uuid, date, date),
