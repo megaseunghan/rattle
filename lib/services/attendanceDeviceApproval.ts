@@ -11,7 +11,9 @@ const DEVICE_STATES = new Set(['pending', 'active', 'declined', 'superseded', 'r
 function validPendingRow(row: unknown): row is PendingAttendanceDevice {
   const value = row as Record<string, unknown> | null;
   return !!value && typeof value.device_id === 'string' && typeof value.employee_id === 'string'
-    && typeof value.employee_name === 'string' && typeof value.requested_at === 'string' && typeof value.can_approve === 'boolean';
+    && typeof value.employee_name === 'string' && typeof value.requested_at === 'string' && typeof value.can_approve === 'boolean'
+    // 20261205210000 적용 전 서버는 waiting_other_stores를 주지 않는다. 주면 boolean이어야 한다.
+    && (value.waiting_other_stores === undefined || typeof value.waiting_other_stores === 'boolean');
 }
 
 /** 이 매장 직원의 휴대폰 바꾸기 승인 대기 목록(사장·점장). */

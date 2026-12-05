@@ -13,8 +13,7 @@ import { Fonts } from '../../constants/fonts';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { usePreviewWriteGuard } from '../../lib/hooks/usePreviewWriteGuard';
 import { useStorePermissions } from '../../lib/hooks/useStorePermissions';
-import { deletePurchase, getPurchaseById, getPurchaseItemLines, getPurchaseItems, updatePurchaseAmounts, updatePurchaseItems } from '../../lib/services/purchases';
-import type { PurchaseItemLine } from '../../lib/types/purchaseItemLine';
+import { deletePurchase, getPurchaseById, getPurchaseItems, updatePurchaseAmounts, updatePurchaseItems } from '../../lib/services/purchases';
 import { purchaseCategoryTaxonomy } from '../../lib/services/purchaseCategories';
 import type { PurchaseItem } from '../../types';
 import { getErrorMessage } from '../../lib/utils/error';
@@ -24,7 +23,7 @@ import { AppIcon } from '../../lib/icons/AppIcon';
 import { EvidencePanel, type EvidenceUploadStatus } from '../../lib/components/EvidencePanel';
 import { dateLabel } from '../../lib/components/purchase/PurchaseHeaderCard';
 import { AmountLine } from '../../lib/components/purchase/PurchaseEntryInputs';
-import { LatestAmount, PurchaseItemEditRow, PurchaseItemPlainRow, itemBase, type ItemDraft } from '../../lib/components/purchase/PurchaseItemEditRow';
+import { LatestAmount, PurchaseItemEditRow, itemBase, type ItemDraft } from '../../lib/components/purchase/PurchaseItemEditRow';
 import { BarButton, BlueNotice, BottomBar, CardHeader, FieldError, InlineToast, PurchaseAppBar, PurchaseCard, ui, useBarToast, useKeyboardScroll, won } from '../../lib/components/purchase/PurchaseUi';
 
 const TOAST_MS = 2000;
@@ -46,14 +45,13 @@ function parseDate(value: string): Date {
 function PurchaseDetailContent({ id }: { id: string }) {
   const { store } = useAuth();
   const { canWrite, assertCanWrite } = usePreviewWriteGuard();
-  // 손익을 공유받은 파트타이머는 보기만(권한 표 ③ 2026-12-03): 고치기·삭제를 숨기고 서버 RLS가 한 번 더 막는다.
+  // 쓸 수 없는 사람(직원 화면 미리보기 등)은 보기만: 고치기·삭제를 숨기고 서버 RLS가 한 번 더 막는다.
+  // 파트타이머는 이 경로에 들어오지 못한다(isBlockedFinancialRoute, PN2 2026-12-05). 서버도 매입 행을 주지 않는다(20261205212000).
   const { canWriteLedger, canSeeCost } = useStorePermissions();
   // 매입·매장·계정이 바뀌면 부모 key로 다시 마운트되므로, 여기서는 마운트 여부와 마지막 요청만 확인한다.
   const alive = useRef(true), request = useRef(0), saveLock = useRef(false);
   const [purchase, setPurchase] = useState<Loaded | null>(null);
   const [items, setItems] = useState<PurchaseItem[]>([]);
-  // 파트타이머는 품목 단가를 받지 못한다(질문함 #45): 단가·금액 없는 줄만 받아 읽기 전용으로 보여준다.
-  const [lines, setLines] = useState<PurchaseItemLine[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const purchaseTypes = usePurchaseTypes();
@@ -94,18 +92,17 @@ function PurchaseDetailContent({ id }: { id: string }) {
     try {
       // 헤더 버전을 먼저 읽는다. 사이에 변경된 품목은 저장 시 그 버전으로 거절된다.
       const p = await getPurchaseById(id);
-      const its = canSeeCost ? await getPurchaseItems(id) : [];
-      const plain = canSeeCost ? [] : await getPurchaseItemLines(id);
+      const its = await getPurchaseItems(id);
       if (!current()) return false;
       if (p.store_id !== store.id) throw new Error(STORE_MISMATCH);
-      setPurchase(p); setItems(its); setLines(plain); setError(null);
+      setPurchase(p); setItems(its); setError(null);
       setRefreshNeeded(false);
       return true;
     } catch (e) {
       if (current()) setError(e instanceof Error && e.message === STORE_MISMATCH ? '다른 매장의 매입이에요. 매장을 바꾼 뒤 다시 열어 주세요.' : getErrorMessage(e));
       return false;
     } finally { if (current()) setLoading(false); }
-  }, [id, store?.id, canSeeCost]);
+  }, [id, store?.id]);
   useEffect(() => {
     alive.current = true;
     void load();
@@ -310,10 +307,6 @@ function PurchaseDetailContent({ id }: { id: string }) {
                   setItemDrafts(previous => ({ ...previous, [item.id]: partial }));
                 }} />;
             })}
-          </PurchaseCard>
-          : lines.length ? <PurchaseCard padded label="매입 품목">
-            <CardHeader title="매입 품목" meta={`${lines.length}개`} />
-            {lines.map((line, index) => <PurchaseItemPlainRow key={line.id} line={line} first={index === 0} />)}
           </PurchaseCard>
           : <PurchaseCard padded label="매입 금액">
             <CardHeader title="금액만 입력된 매입이에요" />

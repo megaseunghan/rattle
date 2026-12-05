@@ -23,9 +23,18 @@ import { DeviceApprovalSection } from '../../lib/components/members/DeviceApprov
 import { canReceiveOwnership, currentMemberRoleLabel, leftMemberCaption, splitMembersByTenure } from '../../lib/utils/memberTenure';
 import { useAvatarSources } from '../../lib/hooks/useAvatars';
 import { Avatar } from '../../lib/components/ui/Avatar';
+import { goToTabsHome, resetToStoreList } from '../../lib/navigation/tabsHome';
+import { InfoNote } from '../../lib/components/store-settings/SettingParts';
+
+/** 소유권을 넘긴 뒤 매장 목록·권한을 다시 받지 못한 상태(설정 화면의 '저장됨, 새로고침 필요'와 같은 방식). */
+type TransferRefresh = 'none' | 'needed' | 'retryFailed';
+const TRANSFER_REFRESH_TEXT: Record<Exclude<TransferRefresh, 'none'>, string> = {
+  needed: '소유권을 넘겼어요. 화면을 다시 불러와 주세요.',
+  retryFailed: '소유권을 넘겼어요. 아직 불러오지 못했어요. 잠시 뒤 다시 눌러 주세요.',
+};
 
 export default function MembersScreen() {
-  const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
+  const { store, user, access, canManageStore, permissionRevision, permissionsPending, refreshStore } = useAuth();
   const { members, loading, error, refetch: loadMembers } = useStoreMembers();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -41,9 +50,36 @@ export default function MembersScreen() {
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useFocusEffect(useCallback(() => { void loadMembers(); void loadEmployees(); }, [loadMembers, loadEmployees]));
+  // 소유권을 넘긴 매장(PN1, 20261205211000): 옛 사장은 멤버로 낮아진다. 직원 행이 없으면 매장 목록에서 빠져 다른 매장이 골라지므로
+  // 스택을 비우고 매장 선택으로 보내고(뒤로가기로 넘긴 매장 화면에 돌아가지 못하게, 매장이 하나도 없으면 앱 루트가 보낸다),
+  // 남았지만 관리 권한이 없어졌으면 홈으로 보낸다(안내 글에 갇히지 않게, 탭 셸이 두 겹 쌓이지 않게).
+  const [transferredFrom, setTransferredFrom] = useState<string | null>(null);
+  // 넘긴 뒤 새로고침에 실패하면 예전 관리 권한이 화면에 남으므로, 안내를 띄우고 쓰기 단추를 잠근다(이전하기를 다시 누르게 하지 않는다).
+  const [transferRefresh, setTransferRefresh] = useState<TransferRefresh>('none');
+  const locked = busy || transferRefresh !== 'none';
+  useEffect(() => {
+    if (!transferredFrom || permissionsPending || !store) return;
+    if (store.id !== transferredFrom) resetToStoreList(router);
+    else if (!canManageStore) goToTabsHome(router);
+  }, [transferredFrom, permissionsPending, store?.id, canManageStore]);
+
+  async function retryAfterTransfer() {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      await refreshStore();
+      if (mounted.current) setTransferRefresh('none');
+    } catch {
+      if (mounted.current) setTransferRefresh('retryFailed');
+    } finally {
+      busyRef.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
 
   async function runAction(action: () => Promise<void>) {
-    if (busyRef.current || !store || !canManageStore) return;
+    if (busyRef.current || !store || !canManageStore || transferRefresh !== 'none') return;
     busyRef.current = true;
     setBusy(true);
     try { await action(); }
@@ -120,16 +156,20 @@ export default function MembersScreen() {
 
   function handleTransfer(member: StoreMember) {
     if (!access.can_transfer_ownership) return;
-    Alert.alert('매장 소유권 이전', `${member.applicant_name ?? member.user_email ?? '선택한 멤버'} 님에게 소유권을 넘길까요? 상대방에게 매장 관리 권한이 부여돼요.`, [
+    Alert.alert('매장 소유권 이전', `${member.applicant_name ?? member.user_email ?? '선택한 멤버'} 님에게 소유권을 넘길까요? 넘긴 뒤에는 내 관리 권한이 없어지고, 직원으로 등록돼 있지 않으면 이 매장을 볼 수 없어요.`, [
       { text: '취소', style: 'cancel' },
       { text: '이전하기', style: 'destructive', onPress: () => {
         if (scopeRef.current !== scope || !store) return;
         void runAction(async () => {
           await transferStoreOwnership(store.id, member.id);
-          if (mounted.current && scopeRef.current === scope) {
-            await refreshStore();
-            await loadMembers();
+          if (!mounted.current || scopeRef.current !== scope) return;
+          setTransferredFrom(store.id);
+          // 넘기기는 끝났다. 매장 목록을 다시 받지 못하면 실패가 아니라 '다시 불러와 주세요'로 안내한다.
+          try { await refreshStore(); } catch {
+            if (mounted.current) setTransferRefresh('needed');
+            return;
           }
+          if (mounted.current && scopeRef.current === scope) await loadMembers();
         });
       } },
     ]);
@@ -188,9 +228,11 @@ export default function MembersScreen() {
         </SkeletonGroup>
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll}>
+          {transferRefresh !== 'none' && <InfoNote message={TRANSFER_REFRESH_TEXT[transferRefresh]} actionLabel="다시 불러오기"
+            onAction={() => { void retryAfterTransfer(); }} actionDisabled={busy} />}
           {error && <ErrorMessage message={error} onRetry={loadMembers} />}
           <Text style={styles.emptyText}>신청 정보를 확인·수정한 뒤 최종 합류를 승인해주세요. 확정 전에는 인건비에 반영되지 않아요.</Text>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="직원 참여코드 공유" disabled={busy} onPress={handleInvite} style={styles.approveBtn}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="직원 참여코드 공유" disabled={locked} onPress={handleInvite} style={styles.approveBtn}>
             <Text style={styles.approveBtnText}>직원 참여코드 공유</Text>
           </TouchableOpacity>
           {/* 승인 대기 */}
@@ -213,10 +255,10 @@ export default function MembersScreen() {
                       </View>
                     </View>
                     <View style={styles.actionBtns}>
-                      <TouchableOpacity style={styles.approveBtn} disabled={busy} onPress={() => handleApprove(m)}>
+                      <TouchableOpacity style={styles.approveBtn} disabled={locked} onPress={() => handleApprove(m)}>
                         <Text style={styles.approveBtnText}>신청 확인</Text>
                       </TouchableOpacity>
-                      <TouchableOpacity style={styles.rejectBtn} disabled={busy} onPress={() => handleReject(m)}>
+                      <TouchableOpacity style={styles.rejectBtn} disabled={locked} onPress={() => handleReject(m)}>
                         <Text style={styles.rejectBtnText}>거절</Text>
                       </TouchableOpacity>
                     </View>
@@ -248,13 +290,13 @@ export default function MembersScreen() {
                       </View>
                     </View>
                   </View>
-                  {employeesReady && access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && canReceiveOwnership(m, employees) && (
-                    <TouchableOpacity disabled={busy} onPress={() => handleTransfer(m)} style={styles.rejectBtn}>
+                  {employeesReady && transferRefresh === 'none' && access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && canReceiveOwnership(m, employees) && (
+                    <TouchableOpacity disabled={locked} onPress={() => handleTransfer(m)} style={styles.rejectBtn}>
                       <Text style={styles.rejectBtnText}>소유권 이전</Text>
                     </TouchableOpacity>
                   )}
                   {canManageStore && m.user_id !== user?.id && m.user_id !== store?.owner_id && (
-                    <TouchableOpacity disabled={busy} onPress={() => handleRemove(m)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${m.applicant_name ?? m.user_email ?? '멤버'} 제거`}>
+                    <TouchableOpacity disabled={locked} onPress={() => handleRemove(m)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${m.applicant_name ?? m.user_email ?? '멤버'} 제거`}>
                       <AppIcon name="person-remove-outline" size={20} color={Colors.danger} />
                     </TouchableOpacity>
                   )}
@@ -314,7 +356,7 @@ export default function MembersScreen() {
                         </Text>
                       </View>
                     </View>
-                    <TouchableOpacity disabled={busy} onPress={() => handleRemove(m)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${rejectedLabel(m)} 제거`}>
+                    <TouchableOpacity disabled={locked} onPress={() => handleRemove(m)} style={styles.iconButton} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel={`${rejectedLabel(m)} 제거`}>
                       <AppIcon name="close-circle-outline" size={20} color={Colors.gray400} />
                     </TouchableOpacity>
                   </View>

@@ -1,7 +1,9 @@
 /* design-system: DESIGN.md 「탭 구조·주요 화면 시안 확정 · 2026-11-30」 매입 S06 v2 — 달력 먼저, 날짜를 눌러 하루 시트에서 추가.
  * 상단 바 '매장 › 매입'(SectionShell), 본문 큰 제목·상단 바 +·하단 고정 추가 버튼 없음. 맨 위 작은 ‹ 11월 › + 글자 탭 '달력 | 목록'.
  * 이번 달 요약(세 달 세로 막대) → 달력(날짜별 합계) 또는 날짜별 묶음 목록 → 카테고리별. 목록에 휴지통 없음(삭제는 매입 상세에서).
- * 등록·삭제는 사장·점장·정규직(손익 공유 허용 매장, 서버 RLS 기준), 손익을 공유받은 파트타이머는 보기만(권한 표 ③ 2026-12-03). 카테고리 관리는 관리 권한만. */
+ * 등록·삭제는 사장·점장·정규직(손익 공유 허용 매장, 서버 RLS 기준). 카테고리 관리는 관리 권한만.
+ * 손익을 공유받은 파트타이머(관리자의 파트타이머 미리보기 포함)는 금액 화면 대신 품목 이름 목록만 본다(PN2 2026-12-05, 서버 20261205212000).
+ * 권한을 확인하기 전에는 어느 쪽 조회도 시작하지 않는다(파트타이머에게 금액 조회가 먼저 나가지 않게). */
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -22,6 +24,7 @@ import { LedgerSummaryCard, type LedgerSummaryState } from '../../lib/components
 import { PurchaseCategoryCard } from '../../lib/components/purchase-ledger/PurchaseCategoryCard';
 import { SupplierFilterSheet } from '../../lib/components/purchase-ledger/SupplierFilterSheet';
 import { CategoryManageModal } from '../../lib/components/CategoryManageModal';
+import { PurchaseNamesView } from '../../lib/components/purchase-ledger/PurchaseNamesView';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { usePurchaseCategories } from '../../lib/hooks/usePurchaseCategories';
 import { usePurchaseLedger } from '../../lib/hooks/usePurchaseLedger';
@@ -34,17 +37,41 @@ const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const NO_DATES: ReadonlySet<string> = new Set();
 // 등록 화면에서 돌아올 때 오래된 것만 다시 받는다(매입·비용·카테고리). 저장은 서비스 무효화가 바로 반영한다.
 const PURCHASE_SCREEN_DOMAINS = ['purchases', 'expenses', 'store-taxonomies'] as const;
-/** 손익을 공유받은 파트타이머: 보기만(권한 표 ③ 2026-12-03). */
+const NAME_SCREEN_DOMAINS = ['purchases'] as const;
+/** 쓸 수 없는 사람(직원 화면 미리보기 등): 보기만. */
 const READ_ONLY_NOTE = '매입은 사장·점장·직원이 적어요. 여기서는 보기만 해요.';
 
+function resolveMonth(selected: string, today: string): string {
+  return MONTH.test(selected) ? selected : today.slice(0, 7);
+}
+
 export function PurchasesScreen({ active = true }: { active?: boolean }) {
+  const { permissionsReady, canSeeCost } = useStorePermissions();
+  if (permissionsReady && !canSeeCost) return <PurchaseNamesScreen active={active} />;
+  return <PurchaseLedgerScreen active={active && permissionsReady} />;
+}
+
+/** 파트타이머: 날짜·거래처·품목 이름만(금액·수량 없음). */
+function PurchaseNamesScreen({ active }: { active: boolean }) {
+  const { store } = useAuth();
+  const { selectedMonth, setSelectedMonth } = useTabPager();
+  const today = kstDate();
+  const month = resolveMonth(selectedMonth, today);
+  useRefreshOnReturn({ active, storeId: store?.id, domains: NAME_SCREEN_DOMAINS });
+  const changeMonth = useCallback((next: string) => { if (next <= today.slice(0, 7)) setSelectedMonth(next); }, [today, setSelectedMonth]);
+  return <SafeAreaView style={styles.container} edges={['left', 'right']}>
+    <PurchaseNamesView month={month} today={today} active={active} onMonthChange={changeMonth} />
+  </SafeAreaView>;
+}
+
+function PurchaseLedgerScreen({ active }: { active: boolean }) {
   const { store, canManageStore } = useAuth();
   const { canWriteLedger: canWrite, permissionsReady } = useStorePermissions();
   // 권한을 확인하는 동안에는 '보기만' 안내를 띄우지 않는다(쓸 수 있는 사람에게 잠깐 보였다 사라지지 않게).
   const showReadOnly = permissionsReady && !canWrite;
   const { selectedMonth, setSelectedMonth, viewState, setViewState } = useTabPager();
   const today = kstDate();
-  const month = MONTH.test(selectedMonth) ? selectedMonth : today.slice(0, 7);
+  const month = resolveMonth(selectedMonth, today);
   const [tab, setTabLocal] = useState<LedgerTab>(viewState?.['purchase.view'] === 'list' ? 'list' : 'calendar');
   const setTab = useCallback((next: LedgerTab) => { setTabLocal(next); setViewState?.('purchase.view', next); }, [setViewState]);
   const savedSupplier = viewState?.['purchase.supplier'];

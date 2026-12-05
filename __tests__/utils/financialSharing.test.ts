@@ -9,11 +9,15 @@ it('financial deep links are denied while own payroll and work remain available'
 
 describe('손익 경로 차단(권한 표 ③ 2026-12-03)', () => {
   const partTimer = { canReadFinancials: true, canManageStore: false, storeRole: 'part_timer' };
-  it('손익을 공유받은 파트타이머는 매출·매입·비용을 보기만 열고 매입 등록만 막는다', () => {
-    ['/pos', '/pos/2026-12-02', '/purchases', '/purchases/abc', '/expenses'].forEach(path => expect(isBlockedFinancialRoute(path, partTimer)).toBe(false));
-    ['/purchases/new', '/purchases/new?date=2026-12-03', '/purchases/new/'].forEach(path => expect(isBlockedFinancialRoute(path, partTimer)).toBe(true));
-    expect(isBlockedFinancialRoute('/purchases/newer', partTimer)).toBe(false);
+  it('손익을 공유받은 파트타이머는 매출·비용과 매입 목록만 열고, 매입 등록·상세는 막는다(PN2 2026-12-05)', () => {
+    ['/pos', '/pos/2026-12-02', '/purchases', '/expenses'].forEach(path => expect(isBlockedFinancialRoute(path, partTimer)).toBe(false));
+    ['/purchases/new', '/purchases/new?date=2026-12-03', '/purchases/new/', '/purchases/abc', '/purchases/3f1c-uuid', '/purchases/newer']
+      .forEach(path => expect(isBlockedFinancialRoute(path, partTimer)).toBe(true));
     expect(isBlockedFinancialRoute('/stock', partTimer)).toBe(false);
+  });
+  it('정규직·관리자는 매입 상세를 그대로 연다', () => {
+    expect(isBlockedFinancialRoute('/purchases/abc', { canReadFinancials: true, canManageStore: false, storeRole: 'employee' })).toBe(false);
+    expect(isBlockedFinancialRoute('/purchases/abc', { canReadFinancials: true, canManageStore: true, storeRole: 'owner' })).toBe(false);
   });
   it('손익 공유가 없으면 역할과 관계없이 손익 경로를 막는다', () => {
     expect(isBlockedFinancialRoute('/pos', { ...partTimer, canReadFinancials: false })).toBe(true);
