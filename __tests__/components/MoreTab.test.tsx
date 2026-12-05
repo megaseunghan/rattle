@@ -11,6 +11,9 @@ jest.mock('../../lib/hooks/useScopedWriteGuard', () => ({ useScopedWriteGuard: (
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: [{ id: 'e', user_id: 'u', name: '최유진' }] }) }));
 jest.mock('../../lib/hooks/useStoreMembers', () => ({ useStoreMembers: () => ({ members: mockMembers, loading: false, error: null, refetch: mockMembersRefetch }) }));
 jest.mock('../../lib/services/account', () => ({ deleteAccount: jest.fn() }));
+let mockBoardSummary: { unread_count: number; must_confirm: unknown[] } | null = null;
+const mockBoardActive = jest.fn();
+jest.mock('../../lib/hooks/useBoard', () => ({ useBoardSummary: (active: boolean) => { mockBoardActive(active); return { summary: mockBoardSummary, refetch: jest.fn() }; } }));
 jest.mock('../../lib/services/socialAuth', () => ({ isAuthCancelled: () => false }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
   user: { id: 'u', email: 'u@example.test', app_metadata: { provider: 'email' }, user_metadata: {} }, store: { id: 's', name: '래틀 연남점' },
@@ -19,7 +22,7 @@ jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
 }) }));
 
 beforeEach(() => {
-  jest.clearAllMocks(); mockRole = 'owner'; mockFinancial = true; mockCanWrite = true; mockPreview = 'self';
+  jest.clearAllMocks(); mockRole = 'owner'; mockFinancial = true; mockCanWrite = true; mockPreview = 'self'; mockBoardSummary = null;
   mockMembers = [{ id: 'a', status: 'pending' }, { id: 'b', status: 'pending' }, { id: 'c', status: 'approved' }];
   mockSignOut.mockResolvedValue(undefined);
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
@@ -34,6 +37,22 @@ it('사장: 프로필 카드, 바로가기 6개, 매장 관리·계정·도움�
   for (const caption of ['매장 관리', '계정', '도움']) expect(screen.getByText(caption)).toBeTruthy();
   fireEvent.press(screen.getByRole('button', { name: '인건비' }));
   expect(mockOpenSection).toHaveBeenCalledWith('payroll');
+});
+
+it('게시판 입구는 모든 역할에게 보이고, 안 읽은 새 글이 있을 때만 수를 붙인다', () => {
+  mockRole = 'part_timer'; mockFinancial = false;
+  const view = render(<MoreTab active />);
+  expect(screen.queryByText(/새 글/)).toBeNull();
+  fireEvent.press(screen.getByRole('button', { name: '게시판' }));
+  expect(mockPush).toHaveBeenCalledWith('/board');
+  mockBoardSummary = { unread_count: 3, must_confirm: [] };
+  view.rerender(<MoreTab active />);
+  expect(screen.getByRole('button', { name: '게시판, 새 글 3개' })).toBeTruthy();
+  expect(screen.getByText('새 글 3')).toBeTruthy();
+});
+it('더보기 탭이 보이지 않는 동안에는 새 글 수를 받지 않는다', () => {
+  render(<MoreTab active={false} />);
+  expect(mockBoardActive).toHaveBeenLastCalledWith(false);
 });
 
 it('합류 승인 대기 수를 멤버 관리 줄에 보이고 탭이 보일 때 다시 불러온다', () => {

@@ -39,7 +39,8 @@ export default function NotificationsScreen() {
   }
   function open(n: AppNotification) {
     if (!n.is_read) void markRead(n.id);
-    if (n.category === 'members') router.push('/settings/members');
+    if (n.category === 'board') { if (n.board_post_id) router.push({ pathname: '/board/[id]', params: { id: n.board_post_id } } as never); }
+    else if (n.category === 'members') router.push('/settings/members');
     // 휴대폰 바꾸기 승인은 멤버 관리의 '출퇴근 휴대폰 변경'에서 한다(질문함 #48).
     else if (n.type === 'attendance_device_changed') { if (storeRole === 'owner' || storeRole === 'manager') router.push('/settings/members'); }
     else if (n.type === 'attendance_missing_checkout' || n.type === 'attendance_labor_failed') {

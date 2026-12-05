@@ -35,6 +35,13 @@ const ACTION_MESSAGES: Readonly<Record<string, string>> = {
   PURCHASE_STORE_MISMATCH: '매입 내역을 새로고침해주세요.',
   PURCHASE_INVALID_ITEMS: '품목·수량·단가를 확인해주세요.',
   PURCHASE_INVALID_AMOUNT: '품목·수량·단가를 확인해주세요.',
+  BOARD_ACCESS_DENIED: '이 매장의 게시판을 볼 수 없어요.',
+  BOARD_FORBIDDEN: '할 수 없는 일이에요. 화면을 새로고침한 뒤 다시 확인해 주세요.',
+  BOARD_POST_NOT_FOUND: '지웠거나 볼 수 없는 글이에요.',
+  BOARD_COMMENT_NOT_FOUND: '지웠거나 볼 수 없는 댓글이에요.',
+  BOARD_INVALID: '적은 내용을 다시 확인해 주세요.',
+  BOARD_COMMENTS_CLOSED: '댓글을 달 수 없는 글이에요.',
+  BOARD_PHOTO_LIMIT: '사진은 한 번에 10장까지 올릴 수 있어요. 방금 여러 장을 올렸다면 잠시 뒤에 다시 시도해 주세요.',
 
   '로그인이 필요합니다': '다시 로그인해주세요.',
   '사업자번호 10자리를 입력해주세요': '사업자번호 10자리를 입력해주세요.',

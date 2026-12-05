@@ -11,21 +11,39 @@ jest.mock('../../lib/components/ui', () => {
  const { Text } = require('react-native'); return { AppBar: ({ title }: any) => <Text>{title}</Text> };
 });
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-const all = { stock_low: true, attendance: false, member_requests: true };
-beforeEach(() => { jest.clearAllMocks(); mockState = { defs: NOTIFICATION_PREFERENCE_DEFS, preferences: all, loading: false, error: null, rows: {}, canSave: true, refetch: mockRefetch, toggle: mockToggle }; });
+const mockEnablePush = jest.fn();
+let mockPushPermission: string | null = 'granted';
+jest.mock('../../lib/push/usePushPermission', () => ({ usePushPermission: () => ({ permission: mockPushPermission, enable: mockEnablePush }) }));
+const all = { stock_low: true, attendance: false, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
+beforeEach(() => { jest.clearAllMocks(); mockPushPermission = 'granted'; mockState = { defs: NOTIFICATION_PREFERENCE_DEFS, preferences: all, loading: false, error: null, rows: {}, canSave: true, refetch: mockRefetch, toggle: mockToggle }; });
 
 it('실제로 오는 알림만 보이고 켜도 오지 않던 스위치는 없다', () => {
  render(<NotificationSettingsScreen />);
- expect(screen.getAllByRole('switch')).toHaveLength(3);
+ expect(screen.getAllByRole('switch')).toHaveLength(7);
+ for (const label of ['공지', '건의', '매장 변경', '댓글']) expect(screen.getByRole('switch', { name: label })).toBeTruthy();
+ expect(screen.queryByText(/휴대폰 알림이 꺼져 있어요/)).toBeNull();
  for (const gone of ['품절 보고', '일일 마감 리포트', '마진율 급락']) expect(screen.queryByText(gone)).toBeNull();
  expect(screen.getByRole('switch', { name: '출퇴근 확인' }).props.value).toBe(false);
  expect(screen.getByText('이 설정은 나에게만 적용돼요 · 래틀 행궁점')).toBeTruthy();
 });
-it('직원·파트는 품절 임박 하나만 본다', () => {
+it('직원·파트는 건의·출퇴근 확인·매장 참여 요청 없이 네 가지만 본다', () => {
  mockState = { ...mockState, defs: NOTIFICATION_PREFERENCE_DEFS.filter(def => !def.managersOnly) };
  render(<NotificationSettingsScreen />);
- expect(screen.getAllByRole('switch')).toHaveLength(1);
+ expect(screen.getAllByRole('switch')).toHaveLength(4);
  expect(screen.queryByText('매장 참여 요청')).toBeNull();
+ expect(screen.queryByRole('switch', { name: '건의' })).toBeNull();
+});
+it.each(['undetermined', 'denied'])('휴대폰 알림이 꺼져 있으면(%s) 켜는 길을 알린다', permission => {
+ mockPushPermission = permission;
+ render(<NotificationSettingsScreen />);
+ expect(screen.getByText('휴대폰 알림이 꺼져 있어요. 켜면 앱을 닫아도 소식을 받아요.')).toBeTruthy();
+ fireEvent.press(screen.getByRole('button', { name: '켜기' }));
+ expect(mockEnablePush).toHaveBeenCalledTimes(1);
+});
+it('이 기기에서 휴대폰 알림을 쓸 수 없으면(예전 설치본) 안내를 보이지 않는다', () => {
+ mockPushPermission = 'unavailable';
+ render(<NotificationSettingsScreen />);
+ expect(screen.queryByText(/휴대폰 알림이 꺼져 있어요/)).toBeNull();
 });
 it('스위치를 바꾸면 그 항목만 저장한다', () => {
  render(<NotificationSettingsScreen />);

@@ -14,6 +14,7 @@ import { isBlockedFinancialRoute } from '../utils/financialSharing';
 import { RattleQueryProvider } from '../query';
 import { useAppVersionGate } from '../hooks/useAppVersionGate';
 import { UpdateRequiredScreen } from './UpdateRequiredScreen';
+import { usePushSetup } from '../push/usePushSetup';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -24,6 +25,7 @@ function RootNavigator() {
   const pathname = usePathname();
   const financialRouteBlocked = isBlockedFinancialRoute(pathname, { canReadFinancials, canManageStore, storeRole });
   usePosForegroundSync(!loading && !!user && !!store);
+  usePushSetup();
   const [showIntro, setShowIntro] = useState(true);
   const [introReady, setIntroReady] = useState(false);
   const finishIntro = useCallback(() => setShowIntro(false), []);

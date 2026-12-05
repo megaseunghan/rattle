@@ -1,0 +1,73 @@
+/* design-system: 확정 시안 board-v2 댓글(C-01~C-11 · 2026-12-05) — 댓글 묶음: 맨 위 댓글 + 한 칸 들여 쓴 답글. */
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Colors } from '../../../constants/colors';
+import { Fonts } from '../../../constants/fonts';
+import { AppIcon } from '../../icons/AppIcon';
+import { BOARD_ROLE_LABELS, type BoardThread, type BoardVisibleComment } from '../../types/board';
+import { BoardAvatar, BoardChip, formatBoardTime } from './boardUi';
+
+interface CommentActions {
+  /** 답글 달기(없으면 버튼을 숨긴다: 댓글을 달 수 없는 글). */
+  onReply?: (comment: BoardVisibleComment) => void;
+  onMenu: (comment: BoardVisibleComment) => void;
+}
+
+function hasMenu(comment: BoardVisibleComment): boolean {
+  return comment.can_edit || comment.can_delete || comment.can_hide;
+}
+
+function CommentItem({ comment, reply, onReply, onMenu }: CommentActions & { comment: BoardVisibleComment; reply: boolean }) {
+  return <View style={[styles.item, reply && styles.reply]}>
+    <BoardAvatar name={comment.author_name} />
+    <View style={styles.content}>
+      <View style={styles.head}>
+        <Text style={styles.name} numberOfLines={1}>{comment.author_name}</Text>
+        <Text style={styles.sub}>{BOARD_ROLE_LABELS[comment.author_role]} · {formatBoardTime(comment.created_at)}{comment.edited_at ? ' · 고침' : ''}</Text>
+        {comment.hidden && <BoardChip label="숨긴 댓글" tone="hidden" />}
+      </View>
+      <Text style={[styles.body, comment.hidden && styles.bodyHidden]}>
+        {!!comment.mention_name && <Text style={styles.mention}>@{comment.mention_name} </Text>}
+        {comment.body}
+      </Text>
+      {onReply && !comment.hidden && <Pressable accessibilityRole="button" accessibilityLabel={`${comment.author_name}님에게 답글 달기`}
+        onPress={() => onReply(comment)} style={({ pressed }) => [styles.replyButton, pressed && styles.pressed]}>
+        <Text style={styles.replyText}>답글</Text>
+      </Pressable>}
+    </View>
+    {hasMenu(comment) ? <Pressable accessibilityRole="button" accessibilityLabel={`${comment.author_name}님 댓글 더 보기`} onPress={() => onMenu(comment)}
+      style={({ pressed }) => [styles.dots, pressed && styles.pressed]}>
+      <AppIcon name="ellipsis-horizontal" size={18} color={Colors.gray400} accessible={false} />
+    </Pressable> : <View style={styles.dotsSpacer} />}
+  </View>;
+}
+
+export function BoardComments({ threads, onReply, onMenu }: CommentActions & { threads: readonly BoardThread[] }) {
+  return <View style={styles.list}>
+    {threads.map((thread, index) => <View key={thread.id} style={index > 0 && styles.groupBorder}>
+      {thread.state === 'visible'
+        ? <CommentItem comment={thread} reply={false} onReply={onReply} onMenu={onMenu} />
+        : <Text style={styles.gone}>{thread.state === 'deleted' ? '삭제된 댓글이에요' : '숨긴 댓글이에요'}</Text>}
+      {thread.replies.map(reply => <CommentItem key={reply.id} comment={reply} reply onReply={onReply} onMenu={onMenu} />)}
+    </View>)}
+  </View>;
+}
+
+const styles = StyleSheet.create({
+  list: { paddingVertical: 4 },
+  groupBorder: { borderTopWidth: 1, borderTopColor: Colors.hairline },
+  item: { flexDirection: 'row', gap: 10, paddingTop: 12, paddingBottom: 4, paddingLeft: 16, paddingRight: 4 },
+  reply: { paddingLeft: 54, paddingTop: 6 },
+  content: { flex: 1, minWidth: 0 },
+  head: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, minHeight: 28 },
+  name: { flexShrink: 1, fontFamily: Fonts.wantedSemiBold, fontSize: 14, color: Colors.gray700 },
+  sub: { fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
+  body: { fontFamily: Fonts.wantedRegular, fontSize: 15, lineHeight: 22, color: Colors.black, marginTop: 1 },
+  bodyHidden: { color: Colors.gray400 },
+  mention: { fontFamily: Fonts.wantedSemiBold, color: Colors.action },
+  replyButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 8, marginLeft: -8, marginVertical: -6 },
+  replyText: { fontFamily: Fonts.wantedSemiBold, fontSize: 13, color: Colors.gray500 },
+  dots: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginTop: -8, flexShrink: 0 },
+  dotsSpacer: { width: 12 },
+  gone: { fontFamily: Fonts.wantedRegular, fontSize: 14, color: Colors.gray400, paddingTop: 16, paddingBottom: 10, paddingHorizontal: 16 },
+  pressed: { opacity: 0.6 },
+});
