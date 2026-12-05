@@ -5,6 +5,8 @@ import RootLayout from '../../app/_layout';
 
 jest.mock('expo-font', () => ({ useFonts: () => [true, null] }));
 jest.mock('../../lib/utils/applyGlobalFont', () => ({ applyGlobalFont: jest.fn() }));
+// 시작 화면 전환은 RootSplashHandoff.test에서 본다. 여기서는 매장폰 복귀 이동만 본다.
+jest.mock('../../lib/components/brand/AnimatedSplash', () => ({ AnimatedSplash: () => null }));
 jest.mock('expo-keep-awake', () => ({ useKeepAwake: jest.fn() }));
 jest.mock('expo-camera', () => ({ Camera: { getCameraPermissionsAsync: async () => ({ granted: false }) } }));
 const mockLoad = jest.fn();

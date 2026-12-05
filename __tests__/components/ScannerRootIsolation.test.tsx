@@ -15,6 +15,8 @@ jest.mock('expo-camera', () => ({ Camera: { getCameraPermissionsAsync: async () 
 jest.mock('react-native-gesture-handler', () => ({ GestureHandlerRootView: ({ children }: any) => children }));
 jest.mock('react-native-safe-area-context', () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 jest.mock('../../lib/utils/applyGlobalFont', () => ({ applyGlobalFont: jest.fn() }));
+// 시작 화면 전환은 RootSplashHandoff.test에서 본다. 여기서는 매장폰/일반 앱 가지 격리만 본다.
+jest.mock('../../lib/components/brand/AnimatedSplash', () => ({ AnimatedSplash: () => null }));
 beforeEach(() => mockStatus.mockResolvedValue({ status: 'success', data: registration }));
 it('기존 계정 세션이 있는 매장폰 cold start는 일반 인증 모듈과 저장소·갱신을 열지 않는다', async () => {
   // The injected app-auth module models a stored session and fails if evaluated.
