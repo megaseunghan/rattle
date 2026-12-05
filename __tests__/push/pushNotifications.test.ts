@@ -269,6 +269,23 @@ describe('토큰 해제', () => {
     expect(mockStored.has(TOKEN_KEY)).toBe(false);
   });
 
+  it('해제가 끝나기 전에 다시 로그인해 등록을 시작했으면, 해제가 실패해도 기기 토큰을 건드리지 않는다', async () => {
+    mockStored.set(TOKEN_KEY, TOKEN);
+    let failUnregister: (error: Error) => void = () => {};
+    mockUnregister.mockReturnValue(new Promise((_, reject) => { failUnregister = reject; }));
+    mockRegister.mockResolvedValue(undefined);
+    const push = loadPush();
+    const released = push.releasePushToken();
+    await Promise.resolve();
+    const synced = push.syncPushToken();
+    failUnregister(new Error('network'));
+    await released;
+    await expect(synced).resolves.toBe(true);
+    expect(mockNotifications.unregisterForNotificationsAsync).not.toHaveBeenCalled();
+    expect(mockRegister).toHaveBeenCalledWith(TOKEN, 'ios');
+    expect(mockStored.get(TOKEN_KEY)).toBe(TOKEN);
+  });
+
   it('기억한 토큰이 없으면 서버를 부르지 않는다', async () => {
     await loadPush().releasePushToken();
     expect(mockUnregister).not.toHaveBeenCalled();

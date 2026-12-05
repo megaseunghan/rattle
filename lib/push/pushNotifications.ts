@@ -165,6 +165,7 @@ async function registerCurrentToken(startedAt: number): Promise<boolean> {
 /** 기억해 둔 토큰을 서버에서 해제하고 잊는다. 던지지 않는다. */
 export async function releasePushToken(): Promise<void> {
   generation += 1;
+  const mine = generation;
   const released = enqueue(async () => {
     const token = await SecureStore.getItemAsync(TOKEN_KEY);
     if (!token) return;
@@ -172,7 +173,12 @@ export async function releasePushToken(): Promise<void> {
     catch {
       // 서버에서 지우지 못했다(오프라인이거나, 기다리다 로그아웃이 먼저 끝나 세션이 없다). 그대로 두면 로그아웃한 기기에
       // 이전 계정의 알림이 계속 온다. 기기 쪽 토큰을 못 쓰게 만들어, 다음 발송 때 서버가 받지 못하는 토큰으로 치우게 한다.
-      try { await loadNotifications()?.unregisterForNotificationsAsync(); } catch { /* 다음 로그인 때 토큰 주인이 바뀐다. */ }
+      // 그사이 다시 로그인해 등록을 시작했으면 건드리지 않는다: 방금 다시 받은 기기 토큰을 못 쓰게 만들면 새 계정이 알림을 못 받는다
+      // (그 등록이 서버의 토큰 주인을 새 계정으로 바꾼다).
+      const reRegistering = syncing?.startedAt === mine;
+      if (!reRegistering) {
+        try { await loadNotifications()?.unregisterForNotificationsAsync(); } catch { /* 다음 로그인 때 토큰 주인이 바뀐다. */ }
+      }
     }
     await SecureStore.deleteItemAsync(TOKEN_KEY);
   }).catch(() => { /* 기기 저장소를 읽지 못하면 해제할 토큰을 알 수 없다. */ });

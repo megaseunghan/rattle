@@ -59,7 +59,8 @@ export default function BoardPostScreen() {
   const [menu, setMenu] = useState<'post' | BoardVisibleComment | null>(null);
   const [readersOpen, setReadersOpen] = useState(false);
   // 적던 댓글이 있으면 나가기 전에 묻는다.
-  useConfirmLeave(draft.editing ? text.trim() !== draft.editing.body : text.trim().length > 0, { blockLeave: sending });
+  const dirty = draft.editing ? text.trim() !== draft.editing.body : text.trim().length > 0;
+  useConfirmLeave(dirty, { blockLeave: sending });
 
   async function run(action: () => Promise<void>, failure: string, after?: () => void) {
     if (busy) return;
@@ -92,9 +93,16 @@ export default function BoardPostScreen() {
   }
   function startEdit(comment: BoardVisibleComment) {
     const begin = () => { setDraft({ replyTo: null, editing: comment }); setText(comment.body); setTimeout(() => input.current?.focus(), 0); };
-    // 적던 새 댓글이 있으면 덮기 전에 묻는다.
-    if (!text.trim() || draft.editing?.id === comment.id) { begin(); return; }
+    // 고치던 그 댓글이면 그대로 둔다. 적던 글이 있으면 덮기 전에 묻는다.
+    if (draft.editing?.id === comment.id) { input.current?.focus(); return; }
+    if (!dirty) { begin(); return; }
     Alert.alert('적던 댓글을 지우고 고칠까요?', undefined, [{ text: '취소', style: 'cancel' }, { text: '고치기', onPress: begin }]);
+  }
+  function startReply(comment: BoardVisibleComment) {
+    // 고치던 중이면 그 글이 답글로 올라가지 않게 비운다(바꾼 내용이 있으면 먼저 묻는다). 적던 새 댓글은 답글로 이어 쓴다.
+    const begin = () => { if (draft.editing) setText(''); setDraft({ replyTo: comment, editing: null }); setTimeout(() => input.current?.focus(), 0); };
+    if (!draft.editing || !dirty) { begin(); return; }
+    Alert.alert('고치던 댓글을 그만두고 답글을 달까요?', undefined, [{ text: '취소', style: 'cancel' }, { text: '답글 달기', onPress: begin }]);
   }
   function commentMenu(comment: BoardVisibleComment): BoardMenuItem[] {
     return [
@@ -151,7 +159,7 @@ export default function BoardPostScreen() {
       onReaders={() => setReadersOpen(true)}
       onRestore={() => { void run(() => board.setHidden(false), '되돌리지 못했어요. 다시 시도해 주세요.'); }}
       onConfirm={() => { void run(board.confirm, '확인을 남기지 못했어요. 다시 시도해 주세요.'); }}
-      onReply={post.can_comment ? comment => { setDraft({ replyTo: comment, editing: null }); input.current?.focus(); } : undefined}
+      onReply={post.can_comment ? startReply : undefined}
       onCommentMenu={comment => setMenu(comment)} />;
   }
 
@@ -163,7 +171,8 @@ export default function BoardPostScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void onRefresh(); }} tintColor={Colors.primary} />}>
         {body}
       </ScrollView>
-      {(!!post?.can_comment || !!draft.editing) && <BoardCommentBar ref={input} value={text} onChangeText={setText} mode={mode} sending={sending} bottomInset={insets.bottom}
+      {/* 댓글이 막힌 글이어도 고치는 중이거나 적던 글이 있으면 입력칸을 남긴다(보이지 않는 글 때문에 이탈 확인이 뜨지 않게). */}
+      {(!!post?.can_comment || !!draft.editing || text.trim().length > 0) && <BoardCommentBar ref={input} value={text} onChangeText={setText} mode={mode} sending={sending} bottomInset={insets.bottom}
         onCancelMode={() => { if (draft.editing) setText(''); setDraft(NO_DRAFT); }} onSend={() => { void send(); }} />}
     </KeyboardAvoidingView>
     <BoardMenuSheet visible={menu !== null && menuItems.length > 0} items={menuItems} onClose={() => setMenu(null)} />
