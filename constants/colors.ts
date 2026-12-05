@@ -1,7 +1,8 @@
 export const Colors = {
   // Toss TDS 기반 파랑 브랜드 (Primary #3182f6)
   primary: '#3182F6',
-  splashLight: '#B6D4FF',
+  // 새 아이콘 T1·시작 화면 X3의 뒤 언덕(2026-12-05 확정). 앞 언덕은 white, 하늘은 primary.
+  brandHillBack: '#A2C7FB',
   action: '#1B64DA',   // 작은 액션 글자와 흰 글자 버튼용 대비 확보; 로고 primary는 유지
   dark: '#2272EB',    // primary-hover / 강조
   deeper: '#1B64DA',  // weak-foreground / 진한 파랑

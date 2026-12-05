@@ -1,13 +1,12 @@
-import { SplashScreen, Stack, useRouter, useSegments, usePathname } from 'expo-router';
+import { Stack, useRouter, useSegments, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
 import { DevRoleSwitcher } from './DevRoleSwitcher';
 import { completeAuthCallback } from '../services/authCallback';
-import { SplashAnimation } from './SplashAnimation';
 import { usePosForegroundSync } from '../hooks/usePosForegroundSync';
 import { Colors } from '../../constants/colors';
 import { isBlockedFinancialRoute } from '../utils/financialSharing';
@@ -18,7 +17,12 @@ import { usePushSetup } from '../push/usePushSetup';
 
 WebBrowser.maybeCompleteAuthSession();
 
-function RootNavigator() {
+interface ApplicationRootProps {
+  /** 세션 확인(AuthContext loading)이 처음 끝나면 한 번 알린다. 시작 화면(AnimatedSplash)이 이때 걷힌다. */
+  onReady?: () => void;
+}
+
+function RootNavigator({ onReady }: ApplicationRootProps) {
   const { user, store, loading, canReadFinancials, canManageStore, storeRole, currentRole, permissionsPending } = useAuth();
   const router = useRouter();
   const segments = useSegments();
@@ -26,17 +30,11 @@ function RootNavigator() {
   const financialRouteBlocked = isBlockedFinancialRoute(pathname, { canReadFinancials, canManageStore, storeRole });
   usePosForegroundSync(!loading && !!user && !!store);
   usePushSetup();
-  const [showIntro, setShowIntro] = useState(true);
-  const [introReady, setIntroReady] = useState(false);
-  const finishIntro = useCallback(() => setShowIntro(false), []);
   const versionGate = useAppVersionGate();
 
   useEffect(() => {
-    let mounted = true;
-    const start = () => { if (mounted) setIntroReady(true); };
-    SplashScreen.hideAsync().then(start).catch(start);
-    return () => { mounted = false; };
-  }, []);
+    if (!loading) onReady?.();
+  }, [loading, onReady]);
 
   useEffect(() => {
     if (loading) return;
@@ -115,11 +113,10 @@ function RootNavigator() {
         <UpdateRequiredScreen storeUrl={versionGate.storeUrl} />
       </View>
     )}
-    {showIntro && <SplashAnimation ready={introReady} canExit={!loading} onDone={finishIntro} />}
     </>
   );
 }
 
-export default function ApplicationRoot() {
-  return <RattleQueryProvider><AuthProvider><StatusBar style="dark" /><RootNavigator /></AuthProvider></RattleQueryProvider>;
+export default function ApplicationRoot({ onReady }: ApplicationRootProps) {
+  return <RattleQueryProvider><AuthProvider><StatusBar style="dark" /><RootNavigator onReady={onReady} /></AuthProvider></RattleQueryProvider>;
 }

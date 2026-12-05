@@ -6,12 +6,16 @@
     "scheme": "rattle",
     "version": "1.1.1",
     "orientation": "portrait",
-    "icon": "./assets/Rattle_ios_1024.png",
+    "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
       "usesAppleSignIn": true,
-      "icon": "./assets/Rattle_ios_1024.png",
+      "icon": {
+        "light": "./assets/images/icon.png",
+        "dark": "./assets/images/ios-dark.png",
+        "tinted": "./assets/images/ios-tinted.png"
+      },
       "bundleIdentifier": "com.seunghan.rattle",
       "buildNumber": "4",
       "infoPlist": {
@@ -21,10 +25,10 @@
       }
     },
     "android": {
-      "icon": "./assets/Rattle_512x512.png",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/Rattle_adaptive_fg.png",
-        "backgroundColor": "#ffffff"
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/monochrome-icon.png",
+        "backgroundColor": "#3182F6"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.seunghan.rattle",
@@ -49,7 +53,7 @@
       ]
     },
     "web": {
-      "favicon": "./assets/Rattle_192x192.png"
+      "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
       "./plugins/withExpoCameraBarcodeScanning",
@@ -58,11 +62,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#ffffff",
-          "android": {
-            "image": "./assets/splash-android-blank.png",
-            "imageWidth": 160
-          }
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 200,
+          "backgroundColor": "#FFFFFF"
         }
       ],
       "@react-native-community/datetimepicker",

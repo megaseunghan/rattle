@@ -1,9 +1,10 @@
 /* design-system: DESIGN.md 「탭 구조·주요 화면 시안 확정 · 2026-11-30」 — 상단 바.
  * 바탕과 같은 회색의 평평한 56pt 줄(2026-11-28). ≡ 서랍 버튼은 없다.
- * 홈은 로고 + 매장 이름, 다른 화면은 경로식 '매장 이름 › 화면 이름', 더보기는 '매장 이름 ⌄'(눌러 매장 바꾸기). */
+ * 홈은 오름이(basic 28pt, 2026-12-05) + 매장 이름, 다른 화면은 경로식 '매장 이름 › 화면 이름', 더보기는 '매장 이름 ⌄'(눌러 매장 바꾸기). */
 import { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from '../icons/AppIcon';
+import { Oreumi } from './brand/Oreumi';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 
@@ -22,6 +23,9 @@ interface StoreAppBarProps {
   /** 알림 왼쪽 작은 +(S07 재고·레시피 추가 입구). label은 화면 읽기용. */
   action?: { label: string; onPress: () => void };
 }
+
+/** 홈 상단 바 로고 자리의 오름이 크기(pt). 64pt 미만이라 작은 크기용 얼굴이 쓰인다. */
+const LOGO_SIZE = 28;
 
 type Focus = 'back' | 'store' | 'action' | 'notifications' | null;
 
@@ -44,7 +48,7 @@ export function StoreAppBar({ name, title, unreadCount = 0, onNotifications, onB
       <AppIcon name="chevron-forward" size={14} color={Colors.gray400} accessible={false} />
       <Text style={styles.name} numberOfLines={1} accessible={false}>{title}</Text>
     </View> : <View style={styles.center} accessible accessibilityLabel={`Rattle, ${name}`}>
-      <Image source={require('../../assets/Rattle_96x96.png')} style={styles.logo} resizeMode="contain" accessible={false} />
+      <View style={styles.logo}><Oreumi expression="basic" size={LOGO_SIZE} decorative /></View>
       <Text style={styles.name} numberOfLines={1} ellipsizeMode="tail" accessible={false}>{name}</Text>
     </View>}
     {action && <Pressable onPress={action.onPress} {...focusProps('action')} accessibilityRole="button" accessibilityLabel={action.label}
@@ -68,7 +72,7 @@ const styles = StyleSheet.create({
   button: { width: 44, height: 44, flexShrink: 0, alignItems: 'center', justifyContent: 'center', borderRadius: 14, borderWidth: 2, borderColor: 'transparent' },
   pressed: { backgroundColor: Colors.tinted },
   focused: { borderColor: Colors.action },
-  logo: { width: 28, height: 28, flexShrink: 0 },
+  logo: { width: LOGO_SIZE, height: LOGO_SIZE, flexShrink: 0 },
   trail: { flexShrink: 1, minWidth: 0, fontSize: 16, fontFamily: Fonts.wantedMedium, color: Colors.gray600 },
   name: { flexShrink: 1, minWidth: 0, fontSize: 16, fontFamily: Fonts.wantedBold, color: Colors.black },
   dot: { position: 'absolute', top: 7, right: 7, width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.negative, borderWidth: 1.5, borderColor: Colors.white },

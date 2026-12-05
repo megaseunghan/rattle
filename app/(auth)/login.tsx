@@ -67,7 +67,7 @@ export default function LoginScreen() {
     <SafeAreaView style={styles.container}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.inner} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
-          <Image source={require('../../assets/Rattle_192x192.png')} style={styles.logo} accessibilityLabel="Rattle" />
+          <Image source={require('../../assets/images/icon.png')} style={styles.logo} accessibilityLabel="Rattle" />
           <Text accessibilityRole="header" style={styles.headline}>매장별 매출부터{'\n'}손익까지</Text>
           <Text style={styles.subheadline}>매출·매입·인건비를 모아{'\n'}이번 달 매장 손익을 한눈에 봐요.</Text>
         </View>
@@ -122,7 +122,8 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: Colors.white },
   inner: { flexGrow: 1, paddingHorizontal: 24, paddingTop: 24, paddingBottom: 16 },
   hero: { flex: 1, justifyContent: 'center', alignItems: 'flex-start', paddingHorizontal: 4, paddingVertical: 32 },
-  logo: { width: 64, height: 64, borderRadius: 16 },
+  // 새 앱 아이콘은 아래쪽이 흰 언덕이라 흰 바탕에 묻힌다: 얇은 테두리로 아이콘 모양을 보인다.
+  logo: { width: 64, height: 64, borderRadius: 16, borderWidth: 1, borderColor: Colors.homeBorder },
   headline: { fontFamily: Fonts.wantedBold, fontSize: 28, lineHeight: 38, color: Colors.black, marginTop: 24, letterSpacing: -0.3 },
   subheadline: { fontFamily: Fonts.wantedRegular, fontSize: 16, lineHeight: 25, color: Colors.gray600, marginTop: 10 },
   buttonWrap: { width: '100%', gap: 8 },
