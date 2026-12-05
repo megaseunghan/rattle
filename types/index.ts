@@ -591,6 +591,8 @@ export interface WeeklyRestEstimate {
   confirmed: boolean;
   confirmed_amount: number | null;
   edited: boolean;
+  /** 더했지만 그 뒤 근무가 바뀌어 다시 확인해야 함('아직 안 더함'과 구분, 20261206130000) */
+  stale: boolean;
   weeks: WeeklyRestWeek[];
 }
 
@@ -625,10 +627,11 @@ export interface PayReductionRequest {
   employee_id: string;
   employee_name: string;
   work_date: string;
-  before_minutes: number;
-  after_minutes: number;
-  before_gross: number;
-  after_gross: number;
+  /** 분·금액 칸은 서버에서 비어 있을 수 있다(0원으로 바꾸지 않는다) */
+  before_minutes: number | null;
+  after_minutes: number | null;
+  before_gross: number | null;
+  after_gross: number | null;
   reason: string | null;
   status: PayReductionStatus;
   requested_at: string;
@@ -641,6 +644,8 @@ export interface AttendanceChangeResult {
   status: 'applied' | 'confirm_required' | 'confirm_sent';
   applied_punch_id: string | null;
   confirmation_id: string | null;
+  /** 바뀐 근무일. 거절(p_approve=false)이면 null. 예전 테스트 자료와 맞추려고 선택 칸으로 둔다 */
+  work_date?: string | null;
   before_minutes: number | null;
   after_minutes: number | null;
   before_gross: number | null;

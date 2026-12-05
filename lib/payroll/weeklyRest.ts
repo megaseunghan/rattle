@@ -122,32 +122,6 @@ export function weeklyRestView(estimate: WeeklyRestEstimate, unexcusedDates: rea
   };
 }
 
-export interface WeeklyRestTotals {
-  /** 서버가 계산한 예상 합계 */
-  estimated: number;
-  /** 더한 금액 합계. 더했다는데 금액을 모르는 사람이 있으면 null(0원으로 만들지 않는다) */
-  confirmed: number | null;
-  /** 명세가 있고 아직 더하지 않은 사람 수('모두 더하기' 대상) */
-  toConfirmCount: number;
-  /** 명세가 없어 더할 수 없는 사람 수 */
-  withoutPayslipCount: number;
-  /** 따로 확인해야 하는 주 수 */
-  needsCheckWeeks: number;
-}
-
-export function weeklyRestTotals(estimates: readonly WeeklyRestEstimate[]): WeeklyRestTotals {
-  const confirmedRows = estimates.filter(e => e.confirmed);
-  const confirmed = confirmedRows.some(e => e.confirmed_amount == null)
-    ? null : confirmedRows.reduce((sum, e) => sum + Number(e.confirmed_amount), 0);
-  return {
-    estimated: estimates.reduce((sum, e) => sum + Number(e.total), 0),
-    confirmed,
-    toConfirmCount: weeklyRestToConfirm(estimates).length,
-    withoutPayslipCount: estimates.filter(e => e.payroll_id == null).length,
-    needsCheckWeeks: estimates.reduce((sum, e) => sum + e.weeks.filter(w => NEEDS_CHECK.has(w.reason)).length, 0),
-  };
-}
-
 /** '모두 더하기' 대상: 명세가 있고 아직 더하지 않은 사람. */
 export function weeklyRestToConfirm<T extends Pick<WeeklyRestEstimate, 'payroll_id' | 'confirmed'>>(estimates: readonly T[]): T[] {
   return estimates.filter(e => e.payroll_id != null && !e.confirmed);

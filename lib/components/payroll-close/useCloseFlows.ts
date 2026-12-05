@@ -33,7 +33,7 @@ export function useCloseFlows(o: Options) {
   const reapply = useDailyReapply({ yearMonth: o.yearMonth, payrolls: o.payrolls, canChange: o.canChange,
     onApplied: o.refetchPayrolls, onRestReleased: () => refetchRest.current() });
   const gap = useCloseGapFlow({ yearMonth: o.yearMonth, scope: o.scope, active: o.active, slipGaps: o.slipGaps, employees: o.employees,
-    canChange: o.canChange, guardWrite: () => !restBusy.current && o.guardWrite(), recalcRegular: o.recalcRegular, reapplyPart: reapply.many });
+    canChange: o.canChange, guardWrite: () => !restBusy.current && o.guardWrite(), recalcRegular: o.recalcRegular, reapplyPart: reapply.many, reapplyWanted: reapply.wants });
   const rest = useWeeklyRestFlow({ yearMonth: o.yearMonth, scope: o.scope, active: o.active, rows: o.rows, answered: gap.answered,
     canChange: o.canChange, guardWrite: () => gap.busy === null && o.guardWrite(), reapplyOne: reapply.one });
   refetchRest.current = rest.retry;

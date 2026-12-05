@@ -41,6 +41,8 @@ export interface BoardCell {
   record: DayRecord | null;
   /** 대타 짝(예외가 있을 때만) */
   cover?: CoverMark;
+  /** 본인 근무와 따로 맡은 대타 근무(있을 때만). minutes에 더해져 있다 */
+  coverShift?: PlannedShift;
   /** 급여 마감 때 답한 쉰 날(예외가 있을 때만) */
   absence?: AbsenceKind;
 }
@@ -59,8 +61,8 @@ export function shiftOn(person: Person, date: string, today: string, exceptions?
 }
 
 /** 예외가 있을 때만 칸에 붙이는 표시(예외가 없으면 칸 모양을 예전과 같게 둔다) */
-function marks(shift: DayShift): Pick<BoardCell, 'cover' | 'absence'> {
-  return { ...(shift.cover ? { cover: shift.cover } : {}), ...(shift.absence ? { absence: shift.absence } : {}) };
+function marks(shift: DayShift): Pick<BoardCell, 'cover' | 'coverShift' | 'absence'> {
+  return { ...(shift.cover ? { cover: shift.cover } : {}), ...(shift.extra ? { coverShift: shift.extra } : {}), ...(shift.absence ? { absence: shift.absence } : {}) };
 }
 
 /**
@@ -72,7 +74,9 @@ export function boardCell(person: Person, date: string, today: string, records: 
   const planned = shift.planned;
   const found = records.get(recordKey(person.employeeId, date));
   const record = found && (found.clockIn || found.clockOut) ? found : null;
-  const minutes = planned?.minutes ?? record?.workedMinutes ?? null;
+  const own = planned?.minutes ?? record?.workedMinutes ?? null;
+  // 따로 맡은 대타 근무는 근무표 길이에 더한다(두 근무 모두 그날 근무다).
+  const minutes = shift.extra?.minutes != null ? (own ?? 0) + shift.extra.minutes : own;
   const base = { date, planned, record, minutes, ...marks(shift) };
   // 출근만 있고 근무 중 판정 시간이 지나면 퇴근이 빠진 것 — 근무함으로 보이지 않는다.
   if (record) return { ...base, state: record.working ? 'working' : record.clockIn && !record.clockOut ? 'noOut' : 'done' };
@@ -119,6 +123,8 @@ export interface TodayCrewRow {
   sortKey: number;
   /** 대타 짝(오늘 예외가 있을 때만) */
   cover?: CoverMark;
+  /** 본인 근무와 따로 맡은 대타 근무(있을 때만) */
+  coverShift?: PlannedShift;
 }
 
 /**
@@ -150,7 +156,7 @@ export function todayCrew(people: readonly Person[], today: string, nowMinutes: 
     const start = planned ? clockMinutes(planned.start) ?? 0 : record?.clockIn ? clockMinutes(kstTime(record.clockIn.punched_at)) ?? 0 : 0;
     const status: CrewStatus = record ? (record.working ? 'working' : record.clockOut ? 'left' : record.clockIn ? 'noOut' : 'notYet')
       : nowMinutes < start ? 'planned' : tracks ? 'notYet' : shiftEnded(planned, nowMinutes) ? 'shiftOver' : 'onShift';
-    rows.push({ person, status, planned, record, carry: false, sortKey: start, ...(shift.cover ? { cover: shift.cover } : {}) });
+    rows.push({ person, status, planned, record, carry: false, sortKey: start, ...(shift.cover ? { cover: shift.cover } : {}), ...(shift.extra ? { coverShift: shift.extra } : {}) });
   }
   return rows.sort((a, b) => a.sortKey - b.sortKey || a.person.name.localeCompare(b.person.name, 'ko'));
 }
@@ -158,8 +164,8 @@ export function todayCrew(people: readonly Person[], today: string, nowMinutes: 
 // ─── 사람·그날(하루 시트) ─────────────────────────────────
 export interface PersonDay {
   person: Person; date: string; planned: PlannedShift | null; record: DayRecord | null; minutes: number | null;
-  /** 대타 짝·쉰 날(예외가 있을 때만). 금액은 없다 */
-  cover?: CoverMark; absence?: AbsenceKind;
+  /** 대타 짝·따로 맡은 대타 근무·쉰 날(예외가 있을 때만). 금액은 없다 */
+  cover?: CoverMark; coverShift?: PlannedShift; absence?: AbsenceKind;
 }
 
 /** 재직 직원 + 근무표 행 → 판정용 사람 목록. 점장 지정 직원은 '점장'. */

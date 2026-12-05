@@ -53,6 +53,19 @@ describe('정정 승인 세 갈래(O9)', () => {
     expect(mockV2Review).toHaveBeenLastCalledWith({ p_request_id: 'r1', p_approve: true, p_note: null, p_send_confirm: true });
     expect(result.current.outcome).toBe('confirm_sent');
   });
+  test('확인 요청 보내기는 처음 승인할 때 적은 메모를 그대로 넘긴다', async () => {
+    mockV2Review.mockResolvedValueOnce(change('confirm_required')).mockResolvedValueOnce(change('confirm_sent'));
+    const { result } = renderHook(() => useCorrectionReviewV2(refresh));
+    await act(async () => { await result.current.review('r1', true, ' 퇴근 시각 확인함 '); });
+    await act(async () => { await result.current.sendConfirm('r1'); });
+    expect(mockV2Review).toHaveBeenLastCalledWith({ p_request_id: 'r1', p_approve: true, p_note: '퇴근 시각 확인함', p_send_confirm: true });
+  });
+  test('서버가 확인 필요 오류로만 알려 와도(전·후 없음) confirm_required로 둔다', async () => {
+    mockV2Review.mockResolvedValue({ status: 'server_rejected', error: { code: 'PAY_REDUCTION_CONFIRM_REQUIRED', category: 'conflict' } });
+    const { result } = renderHook(() => useCorrectionReviewV2(refresh));
+    await act(async () => { await result.current.review('r1', true, ''); });
+    expect(result.current).toMatchObject({ outcome: 'confirm_required', preview: null });
+  });
   test('not_ready(서버에 v2 없음) → 예전 v1 흐름으로 그대로 처리하고 v1 결과를 보인다', async () => {
     mockV2Review.mockResolvedValue({ status: 'not_ready' });
     const { result, rerender } = renderHook(() => useCorrectionReviewV2(refresh));
@@ -130,7 +143,7 @@ test('금액을 모르면 확인 요청 화면에서 금액 줄을 감춘다', (
 });
 
 test('직원 확인을 기다리는 정정에 관리자가 직접 받은 동의를 사유와 함께 기록한다', async () => {
-  const onConsent = jest.fn(async () => ({ refreshRequired: false }));
+  const onConsent = jest.fn(async () => ({ refreshRequired: false, status: 'admin_recorded' as const }));
   render(<CorrectionSheet {...sheetProps({ rows: [], waiting: { rows: [waitingRow], failed: false, saving: false, onRetry: jest.fn(), onConsent } })} />);
   expect(screen.getByText('직원 확인을 기다려요 1건')).toBeTruthy();
   expect(screen.queryByText(/^급여/)).toBeNull();
@@ -139,7 +152,7 @@ test('직원 확인을 기다리는 정정에 관리자가 직접 받은 동의�
   fireEvent.changeText(screen.getByLabelText('동의 받은 방법'), '12월 5일 매장에서 직접 설명하고 동의받음');
   await act(async () => { fireEvent.press(screen.getByRole('button', { name: '기록하기' })); });
   expect(onConsent).toHaveBeenCalledWith('w1', '12월 5일 매장에서 직접 설명하고 동의받음');
-  expect(screen.getByText('동의를 기록했어요. 정정이 반영됐어요')).toBeTruthy();
+  expect(screen.getByText('동의를 받았다고 적고 급여에 반영했어요.')).toBeTruthy();
 });
 
 test('동의 기록 실패는 서비스 문구로 그 줄에 보인다', async () => {
@@ -159,4 +172,36 @@ test('대기 목록: 사장은 모두, 점장은 본인 것을 빼고, 카드는
   expect(waitingReductions([waitingRow, mine, done], false).map(row => row.id)).toEqual(['w1']);
   expect(payReductionWaitingCards(0, jest.fn())).toEqual([]);
   expect(payReductionWaitingCards(2, jest.fn())[0].title).toBe('직원 확인을 기다리는 정정 2건');
+});
+
+test('전·후 미리보기를 받지 못해도 확인 요청 화면을 열고 보낼 수 있다(시간·금액 줄만 감춘다)', () => {
+  const props = sheetProps({ outcome: { id: 'r1', outcome: 'confirm_required', preview: null } });
+  render(<CorrectionSheet {...props} />);
+  expect(screen.getByText('이도윤 님이 확인하면 반영돼요')).toBeTruthy();
+  expect(screen.queryByText(/고친 뒤/)).toBeNull();
+  expect(screen.queryByText(/^급여/)).toBeNull();
+  fireEvent.press(screen.getByText('확인 요청 보내기'));
+  expect(props.onSendConfirm).toHaveBeenCalledWith('r1');
+});
+
+test('동의를 기록했는데 그사이 기록이 바뀌어 취소됐으면 취소 문구를 보인다', async () => {
+  const onConsent = jest.fn(async () => ({ refreshRequired: false, status: 'cancelled' as const }));
+  const view = render(<CorrectionSheet {...sheetProps({ rows: [], waiting: { rows: [waitingRow], failed: false, saving: false, onRetry: jest.fn(), onConsent } })} />);
+  fireEvent.press(screen.getByText('직원에게 직접 동의를 받았어요'));
+  fireEvent.changeText(screen.getByLabelText('동의 받은 방법'), '직접 설명함');
+  await act(async () => { fireEvent.press(screen.getByRole('button', { name: '기록하기' })); });
+  expect(screen.getByText('기록이 그사이에 바뀌어 정정이 취소됐어요. 목록을 다시 확인해 주세요.')).toBeTruthy();
+  expect(screen.queryByText(/급여에 반영했어요/)).toBeNull();
+  // 다시 받은 목록에서 그 건이 빠져도 취소 문구는 남는다
+  view.rerender(<CorrectionSheet {...sheetProps({ rows: [], waiting: { rows: [], failed: false, saving: false, onRetry: jest.fn(), onConsent } })} />);
+  expect(screen.getByText('기록이 그사이에 바뀌어 정정이 취소됐어요. 목록을 다시 확인해 주세요.')).toBeTruthy();
+});
+
+test('동의는 기록했지만 다시 받지 못하면 그 사실을 덧붙인다', async () => {
+  const onConsent = jest.fn(async () => ({ refreshRequired: true, status: 'admin_recorded' as const }));
+  render(<CorrectionSheet {...sheetProps({ rows: [], waiting: { rows: [waitingRow], failed: false, saving: false, onRetry: jest.fn(), onConsent } })} />);
+  fireEvent.press(screen.getByText('직원에게 직접 동의를 받았어요'));
+  fireEvent.changeText(screen.getByLabelText('동의 받은 방법'), '직접 설명함');
+  await act(async () => { fireEvent.press(screen.getByRole('button', { name: '기록하기' })); });
+  expect(screen.getByText('동의를 받았다고 적고 급여에 반영했어요. 바뀐 내용을 불러오지 못했어요.')).toBeTruthy();
 });

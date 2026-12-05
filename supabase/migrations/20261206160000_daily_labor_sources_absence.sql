@@ -11,22 +11,24 @@
 -- 바꾸는 것: 'applied_hourly_wage',p.applied_hourly_wage,'work_source',p.work_source,'source_kind','saved_payroll'
 --   → 같은 줄에 'paid_absence_pay',p.paid_absence_pay,'weekly_rest_pay',p.weekly_rest_pay 추가(주휴 미확인 = null 그대로).
 -- 잠금: CREATE OR REPLACE FUNCTION만(표 잠금 없음).
--- 재실행: 바꾼 뒤에는 md5가 달라 가드에서 멈춘다(한 번만 적용). 적용 순서: 100000 → 110000 → 120000 → 130000 → 140000 → 150000 → 160000.
+-- 재실행: 본문 md5가 바꾼 뒤 값(3a3ef037…)이면 아무것도 하지 않고 지나간다(권한 고정만 다시 한다).
+--   바꾸기 전 값도 바꾼 뒤 값도 아니면 PAYROLL_LABOR_SOURCES_BASE_CHANGED로 멈춘다. 적용 순서: 100000 → 110000 → 120000 → 130000 → 140000 → 150000 → 160000.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
-DO $guard$ BEGIN
+
+DO $swap$
+DECLARE cur text; def text; old_part text; new_part text;
+BEGIN
   IF to_regprocedure('public.get_daily_labor_sources(uuid,text)') IS NULL
-    OR md5((SELECT prosrc FROM pg_proc WHERE oid = 'public.get_daily_labor_sources(uuid,text)'::regprocedure)) <> 'a1991c6fcb9524c488f4eb81b11b0e1a'
     OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'payroll' AND column_name = 'paid_absence_pay')
     OR NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'payroll' AND column_name = 'weekly_rest_pay') THEN
     RAISE EXCEPTION 'PAYROLL_LABOR_SOURCES_BASE_CHANGED';
   END IF;
-END $guard$;
-
-DO $swap$
-DECLARE def text; old_part text; new_part text;
-BEGIN
+  cur := md5((SELECT prosrc FROM pg_proc WHERE oid = 'public.get_daily_labor_sources(uuid,text)'::regprocedure));
+  -- 이미 이 파일로 바꾼 본문이면 아무것도 하지 않는다(다시 실행해도 안전).
+  IF cur = '3a3ef037e276a751914cad9224a2f24c' THEN RETURN; END IF;
+  IF cur <> 'a1991c6fcb9524c488f4eb81b11b0e1a' THEN RAISE EXCEPTION 'PAYROLL_LABOR_SOURCES_BASE_CHANGED'; END IF;
   def := pg_get_functiondef('public.get_daily_labor_sources(uuid,text)'::regprocedure);
   old_part := '''applied_hourly_wage'',p.applied_hourly_wage,''work_source'',p.work_source,''source_kind'',''saved_payroll'')';
   new_part := '''applied_hourly_wage'',p.applied_hourly_wage,''work_source'',p.work_source,''source_kind'',''saved_payroll'','

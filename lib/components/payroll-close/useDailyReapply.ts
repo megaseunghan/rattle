@@ -27,6 +27,9 @@ interface Options {
 /** 다시 넣지 못한 사람과 보여 줄 이유(첫 실패). */
 export interface ReapplyOutcome { failed: Employee[]; reason: string | null }
 
+/** force: 서버가 '다시 넣어야 함'(needs_reapply)으로 알린 명세. 화면 목록·정산 완료 여부로 건너뛰지 않는다. */
+export interface ReapplyOptions { force?: boolean }
+
 /**
  * 한 사람을 다시 넣는다. 그새 명세가 없어졌으면 null. 다시 넣으면 서버가 정산 완료를 푼다.
  * skipSettled: 쉰 날 답·출퇴근 기록 뒤에는 바뀐 것이 있으면 서버가 그 달 정산을 먼저 푼다. 정산 완료가 그대로면
@@ -46,14 +49,20 @@ export function useDailyReapply(options: Options) {
   ref.current = options;
 
   /** 쉰 날 답·출퇴근 기록 뒤: 명세가 있는 파트타이머만 차례로 다시 넣는다. 한 사람이 실패해도 나머지는 계속한다. */
-  const many = useCallback(async (employees: readonly Employee[]): Promise<ReapplyOutcome> => {
+  /** 답·기록 뒤 다시 넣을 사람인지(명세가 있는 파트타이머, 점장 본인 제외). */
+  const wants = useCallback((e: Employee): boolean => {
     const { yearMonth, payrolls, canChange } = ref.current;
-    const targets = employees.filter(e => e.employment_type === 'part_time' && canChange(e) && hasDailySlip(payrolls, e, yearMonth));
+    return e.employment_type === 'part_time' && canChange(e) && hasDailySlip(payrolls, e, yearMonth);
+  }, []);
+
+  const many = useCallback(async (employees: readonly Employee[], { force = false }: ReapplyOptions = {}): Promise<ReapplyOutcome> => {
+    const { yearMonth, canChange } = ref.current;
+    const targets = employees.filter(e => (force ? e.employment_type === 'part_time' && canChange(e) : wants(e)));
     const failed: Employee[] = [];
     let reason: string | null = null;
     let released = false;
     for (const employee of targets) {
-      try { released = (await reapplyEmployee(employee, yearMonth, true))?.released || released; }
+      try { released = (await reapplyEmployee(employee, yearMonth, !force))?.released || released; }
       catch (error) { failed.push(employee); reason = reason ?? friendlyReason(error); }
     }
     if (targets.length > failed.length) {
@@ -61,7 +70,7 @@ export function useDailyReapply(options: Options) {
       if (released) ref.current.onRestReleased();
     }
     return { failed, reason };
-  }, []);
+  }, [wants]);
 
   /** 주휴 '다시 확인': 먼저 다시 넣고 새 명세(revision)를 돌려준다. 못 넣으면 이유를 담아 던진다. */
   const one = useCallback(async (employee: Employee): Promise<Payroll> => {
@@ -75,5 +84,5 @@ export function useDailyReapply(options: Options) {
     return result.payroll;
   }, []);
 
-  return { many, one };
+  return { many, one, wants };
 }

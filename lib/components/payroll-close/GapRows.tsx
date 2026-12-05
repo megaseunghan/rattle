@@ -7,7 +7,7 @@ import type { Employee } from '../../../types';
 import type { OpenPunchGapRow, RestDayGapRow, StoreClosedGapRow } from '../../payroll/close';
 import { formatMonthDayWeekday } from '../../utils/payday';
 import { kstTime } from '../../work/dates';
-import { answerLabel, dayLine, type AnsweredPerson, storeClosedSummary } from './closeGapModel';
+import { answerLabel, dayLine, type AnsweredPerson, type ReapplyRow, storeClosedSummary } from './closeGapModel';
 import { ActionText, Chip } from './parts';
 
 export function employmentLabel(type: string): string {
@@ -19,6 +19,7 @@ export interface RowNotice { text: string; tone: 'error' | 'info'; action?: { la
 
 export const OWNER_ANSWERS = '본인 쉰 날은 사장님이 확인해요';
 export const OWNER_RECORDS = '본인 출퇴근 기록은 사장님이 넣어요';
+export const OWNER_SLIP = '본인 명세는 사장님이 확인해요';
 
 function NameLine({ employee, chips = [] }: { employee: Employee; chips?: ReactNode[] }) {
   return (
@@ -113,6 +114,32 @@ export function RestGapRow({ gap, divider, canAnswer, busy, disabled, notice, on
           busy={busy} disabled={disabled} onPress={onAnswer} />
         <RecordLink label={`${gap.employee.name} ${formatMonthDayWeekday(gap.work_date)} 기록 넣기`} disabled={disabled} onPress={onRecord} />
       </> : <Text style={s.hint}>{OWNER_ANSWERS}</Text>}
+      <Notice notice={notice} />
+    </View>
+  );
+}
+
+const REAPPLY_COPY: Record<ReapplyRow['kind'], { sub: string; action: string }> = {
+  daily: { sub: '근무가 바뀌었어요', action: '급여에 다시 넣기' },
+  regular: { sub: '쉰 날이나 마지막 근무일이 바뀌었어요', action: '명세 다시 만들기' },
+};
+
+interface NeedsReapplyRowProps { row: ReapplyRow; divider: boolean; canFix: boolean; busy: boolean; disabled: boolean; notice?: RowNotice | null; onFix: () => void }
+
+/** 명세를 넣은 뒤 근무·쉰 날 답·마지막 근무일이 바뀐 사람. 파트타이머는 급여에 다시 넣기, 정규직은 명세 다시 만들기. */
+export function NeedsReapplyRow({ row, divider, canFix, busy, disabled, notice, onFix }: NeedsReapplyRowProps) {
+  const copy = REAPPLY_COPY[row.kind];
+  return (
+    <View style={[s.row, divider && s.border]}>
+      <View style={s.answered}>
+        <View style={s.left}>
+          <NameLine employee={row.employee} />
+          <Text style={s.sub}>{copy.sub}</Text>
+          {!canFix && <Text style={s.hint}>{OWNER_SLIP}</Text>}
+        </View>
+        {canFix && <ActionText label={busy ? '넣는 중' : copy.action} disabled={disabled} onPress={onFix}
+          accessibilityLabel={`${row.employee.name} ${copy.action}`} />}
+      </View>
       <Notice notice={notice} />
     </View>
   );

@@ -45,7 +45,7 @@ export function useCorrectionInbox(active: boolean) {
     onSendConfirm={id => { void review.sendConfirm(id); }} onDismissConfirm={reset}
     waiting={{ rows: waiting, failed: !!reductions.error && !reductions.requests, saving: reductions.saving,
       onRetry: () => { void refetchReductions(); },
-      onConsent: async (id, note) => { const result = await recordConsent(id, note); return { refreshRequired: result.refreshRequired }; } }}
+      onConsent: async (id, note) => { const result = await recordConsent(id, note); return { refreshRequired: result.refreshRequired, status: result.data.status }; } }}
     onClose={() => setVisible(false)} />;
   return {
     /** 모르면(불러오는 중·실패) null */

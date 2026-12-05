@@ -1,5 +1,5 @@
-import { buildGapSections, changeOptions, deductedNote, deductPreview, friendlyReason, hasDailySlip, hhmm, needsDeductAsk, reapplyFailedText, settleBlockOf,
-  splitStoreClosed, storeClosedSummary, type AnsweredPerson } from '../../lib/components/payroll-close/closeGapModel';
+import { buildGapSections, canFillGap, changeOptions, closeStepOf, deductedNote, deductPreview, friendlyReason, hasDailySlip, hhmm, needsDeductAsk,
+  ownerOnlyClosedDates, reapplyFailedText, reapplyRows, settleBlockOf, weeklyRestSettleNote, splitStoreClosed, storeClosedSummary, type AnsweredPerson } from '../../lib/components/payroll-close/closeGapModel';
 import { UserFacingError } from '../../lib/utils/error';
 import { averageText, fiveOrMoreItems } from '../../lib/components/payroll-close/CloseNotices';
 import type { CloseGapRow } from '../../lib/payroll/close';
@@ -76,12 +76,48 @@ test('다시 넣기 실패 문구는 보여도 되는 이유만 붙인다', () =
   expect(friendlyReason(new Error('DAILY_PAYROLL_CHANGED'))).toBeNull();
 });
 
-test('정산 거절: 정산 막기 문구는 1단계, 쉰 날 답이 바뀐 명세는 1단계, 주휴 다시 확인은 2단계, 나머지는 null', () => {
-  expect(settleBlockOf(new Error('x'), '퇴근 기록이 없는 날이 있어요.')).toEqual({ text: '퇴근 기록이 없는 날이 있어요.', step: 1, back: '빠진 것 다시 보기' });
-  expect(settleBlockOf(new Error('DAILY_WORK_REVIEW_REQUIRED'), null)).toEqual({ text: '쉰 날 답이 바뀐 명세가 있어요. 다시 넣은 뒤 정산해 주세요.', step: 1, back: '빠진 것 다시 보기' });
-  expect(settleBlockOf({ message: 'WEEKLY_REST_CHANGED' }, null)).toEqual({ text: '주휴수당을 다시 확인해야 하는 명세가 있어요.', step: 2, back: '주휴수당 다시 보기' });
-  expect(settleBlockOf(new Error('PAYROLL_REVISION_CONFLICT'), null)).toBeNull();
-  expect(settleBlockOf(null, null)).toBeNull();
+test('정산 거절: 정산 막기 문구는 1단계, 근무가 바뀐 명세(코드 3종)는 중립 문구로 1단계, 주휴 다시 확인은 2단계, 나머지는 null', () => {
+  const reapply = { text: '근무가 바뀐 명세가 있어요. 급여에 다시 넣은 뒤 정산해 주세요.', step: 1, back: '빠진 것 다시 보기' };
+  expect(settleBlockOf(new Error('x'), 'PAYROLL_SETTLE_OPEN_PUNCH', '퇴근 기록이 없는 날이 있어요.')).toEqual({ text: '퇴근 기록이 없는 날이 있어요.', step: 1, back: '빠진 것 다시 보기' });
+  for (const code of ['DAILY_WORK_REVIEW_REQUIRED', 'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH']) {
+    expect(settleBlockOf(new Error('x'), code, null)).toEqual(reapply);
+    expect(settleBlockOf(new Error(code), null, null)).toEqual(reapply);
+  }
+  expect(settleBlockOf({ message: 'WEEKLY_REST_CHANGED' }, 'WEEKLY_REST_CHANGED', null)).toEqual({ text: '주휴수당을 다시 확인해야 하는 명세가 있어요.', step: 2, back: '주휴수당 다시 보기' });
+  expect(settleBlockOf(new Error('PAYROLL_REVISION_CONFLICT'), null, null)).toBeNull();
+  expect(settleBlockOf(null, null, null)).toBeNull();
+});
+
+test('다시 넣을 명세: 직원 목록에 없는 사람은 unknown, 없는 응답은 빈 목록', () => {
+  const pt = emp('pt', 'part_time');
+  expect(reapplyRows(undefined, [pt])).toEqual({ rows: [], unknown: [] });
+  expect(reapplyRows([{ employee_id: 'pt', payroll_id: 'p', kind: 'daily' }, { employee_id: 'gone', payroll_id: 'q', kind: 'regular' }], [pt]))
+    .toEqual({ rows: [{ key: 'reapply:pt', employee: pt, payrollId: 'p', kind: 'daily' }], unknown: ['gone'] });
+});
+
+test('점장 본인 줄: 채울 수 있는 줄만 세고, 본인만 남은 매장이 쉰 날 날짜를 펼친다', () => {
+  const pt = emp('pt', 'part_time');
+  const mgr = emp('mgr', 'part_time');
+  const canChange = (e: Employee) => e.id !== 'mgr';
+  const onlyMgr: CloseGapRow = { kind: 'store_closed_day', work_date: '2027-01-27', employees: [mgr] };
+  const both: CloseGapRow = { kind: 'store_closed_day', work_date: '2027-01-28', employees: [pt, mgr] };
+  expect(canFillGap(onlyMgr, canChange)).toBe(false);
+  expect(canFillGap(both, canChange)).toBe(true);
+  expect(canFillGap({ kind: 'rest_day', employee: mgr, work_date: '2027-01-20', start_time: null, end_time: null }, canChange)).toBe(false);
+  expect([...ownerOnlyClosedDates([onlyMgr, both], canChange)]).toEqual(['2027-01-27']);
+});
+
+test('지금 단계: 모두 정산한 달의 조회 실패는 완료 + 확인 못 함, 새 빠진 것은 1단계', () => {
+  const settled = [{ employee: emp('a', 'regular'), payroll: { is_settled: true } as Payroll }];
+  expect(closeStepOf(true, 'error', settled, null)).toEqual({ step: 'done', gapUnchecked: true });
+  expect(closeStepOf(true, 'ready', settled, null)).toEqual({ step: 1, gapUnchecked: false });
+  expect(closeStepOf(true, 'error', [{ ...settled[0], payroll: { is_settled: false } as Payroll }], null)).toEqual({ step: 1, gapUnchecked: false });
+});
+
+test('3단계 주휴 안내: 조회 실패는 없음이 아니다', () => {
+  expect(weeklyRestSettleNote(true, 0)).toBe('주휴수당을 확인하지 못했어요');
+  expect(weeklyRestSettleNote(false, 2)).toBe('주휴수당을 아직 더하지 않은 사람이 2명 있어요.');
+  expect(weeklyRestSettleNote(false, 0)).toBeNull();
 });
 
 test('근무표 시각은 시트 기본값 HH:MM으로', () => {

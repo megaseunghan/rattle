@@ -1,5 +1,5 @@
 import {
-  WEEKLY_REST_BASIS_LABELS, WEEKLY_REST_REASON_LABELS, weekRangeLabel, weeklyRestReasonLabel, weeklyRestToConfirm, weeklyRestTotals,
+  WEEKLY_REST_BASIS_LABELS, WEEKLY_REST_REASON_LABELS, weekRangeLabel, weeklyRestReasonLabel, weeklyRestToConfirm,
   weeklyRestView,
 } from '../../lib/payroll/weeklyRest';
 import type { WeeklyRestEstimate, WeeklyRestWeek } from '../../types';
@@ -8,7 +8,7 @@ const week = (extra: Partial<WeeklyRestWeek> = {}): WeeklyRestWeek => ({
   week_start: '2027-01-04', week_end: '2027-01-10', promised_minutes: 990, basis: 'schedule', reason: 'ok', hourly_wage: 10_700, amount: 35_310, ...extra,
 });
 const estimate = (extra: Partial<WeeklyRestEstimate> = {}): WeeklyRestEstimate => ({
-  employee_id: 'p', payroll_id: 'pay-p', total: 35_310, confirmed: false, confirmed_amount: null, edited: false, weeks: [week()], ...extra,
+  employee_id: 'p', payroll_id: 'pay-p', total: 35_310, confirmed: false, confirmed_amount: null, edited: false, stale: false, weeks: [week()], ...extra,
 });
 
 describe('주 표기', () => {
@@ -66,15 +66,6 @@ describe('합계와 더할 대상', () => {
     estimate({ employee_id: 'b', payroll_id: 'pb', total: 20_000, confirmed: true, confirmed_amount: 22_000, edited: true }),
     estimate({ employee_id: 'c', payroll_id: null, total: 10_000, weeks: [week({ reason: 'left_before_week_end', amount: 0 })] }),
   ];
-
-  it('예상 합계, 더한 합계, 남은 사람, 명세 없는 사람, 따로 확인할 주를 센다', () => {
-    expect(weeklyRestTotals(list)).toEqual({ estimated: 60_000, confirmed: 22_000, toConfirmCount: 1, withoutPayslipCount: 1, needsCheckWeeks: 1 });
-    expect(weeklyRestTotals([])).toEqual({ estimated: 0, confirmed: 0, toConfirmCount: 0, withoutPayslipCount: 0, needsCheckWeeks: 0 });
-  });
-
-  it('더했다는데 금액이 비어 있으면 더한 합계를 0원으로 만들지 않는다(null)', () => {
-    expect(weeklyRestTotals([estimate({ confirmed: true, confirmed_amount: null })]).confirmed).toBeNull();
-  });
 
   it("'모두 더하기' 대상은 명세가 있고 아직 더하지 않은 사람", () => {
     expect(weeklyRestToConfirm(list).map(e => e.employee_id)).toEqual(['a']);

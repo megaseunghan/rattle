@@ -86,12 +86,41 @@ export async function callReadRpc<T>(name: string, args: Record<string, unknown>
   return data == null ? empty() : parse(data);
 }
 
-/** 저장 RPC. 실패는 언제나 AbsenceServiceError(문구·거절/결과 모름)로 던진다. */
-export async function callWriteRpc<T>(name: string, args: Record<string, unknown>, table: ErrorTable): Promise<T> {
-  let response: { data: unknown; error: unknown };
+/** 저장 응답을 기다리는 최대 시간(출퇴근 저장 executeAttendance와 같은 15초). 넘으면 결과 모름으로 멈춘다. */
+export const WRITE_TIMEOUT_MS = 15_000;
+
+type RpcResponse = { data: unknown; error: unknown };
+type RpcRequest = PromiseLike<RpcResponse> & { abortSignal?: (signal: AbortSignal) => PromiseLike<RpcResponse> };
+
+/** 시간 제한을 두고 보낸다. 시간이 지나면 요청을 취소하고 결과 모름으로 던진다(서버가 이미 저장했을 수 있어 다시 보내지 않는다). */
+async function sendWithTimeout(name: string, args: Record<string, unknown>): Promise<RpcResponse> {
+  const controller = new AbortController();
+  let expired = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { expired = true; reject(new Error('WRITE_TIMEOUT')); controller.abort(); }, WRITE_TIMEOUT_MS);
+  });
   try {
-    response = await supabase.rpc(name, args);
+    const request = supabase.rpc(name, args) as unknown as RpcRequest;
+    const pending = request.abortSignal ? request.abortSignal(controller.signal) : request;
+    const response = await Promise.race([Promise.resolve(pending), timeout]);
+    if (expired) throw new Error('WRITE_TIMEOUT');
+    return response;
   } catch (error) {
+    if (expired) throw new AbsenceServiceError(SAVE_UNKNOWN_MESSAGE, { code: 'WRITE_TIMEOUT', outcome: 'unknown' });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** 저장 RPC. 실패는 언제나 AbsenceServiceError(문구·거절/결과 모름)로 던진다. 15초 안에 응답이 없으면 결과 모름. */
+export async function callWriteRpc<T>(name: string, args: Record<string, unknown>, table: ErrorTable): Promise<T> {
+  let response: RpcResponse;
+  try {
+    response = await sendWithTimeout(name, args);
+  } catch (error) {
+    if (error instanceof AbsenceServiceError) throw error;
     throw toWriteError(error, table);
   }
   if (response.error) throw toWriteError(response.error, table);

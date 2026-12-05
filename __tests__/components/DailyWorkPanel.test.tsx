@@ -224,3 +224,43 @@ test('근무표가 그날 뒤에 바뀌었으면 근무표 줄과 차이를 보�
   expect(screen.getByText('10:35')).toBeTruthy();
   expect(screen.queryByText(/근무표보다/)).toBeNull();
 });
+describe('휴게·출퇴근 기록을 바꾼 뒤 이미 있는 명세(교차검증 1)', () => {
+  const payslip = { id: 'pay', employee_id: 'e', year_month: '2026-10', gross: 96000, daily_work_snapshot: [] };
+  const { getMyPayroll } = jest.requireMock('../../lib/services/payroll');
+  afterEach(() => getMyPayroll.mockResolvedValue(null));
+  test('그 달 명세가 있으면 휴게를 바꾼 뒤 급여에 다시 넣어 달라고 하고 급여에 넣기로 바로 잇는다', async () => {
+    getMyPayroll.mockResolvedValue(payslip);
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+    mockRows=[{...row, raw_minutes:510, break_minutes:30}];
+    render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+    await waitFor(() => expect(screen.getByText(/지금 만든 10월 급여/)).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('10월 2일(금) 8시간'));
+    fireEvent.press(screen.getByRole('button',{name:'휴게 못 줬어요'}));
+    expect(await screen.findByText('10월 2일(금) 휴게를 빼지 않고 다시 계산했어요. 급여에 다시 넣어 주세요.')).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', { name: '10월 급여에 다시 넣기' }));
+    expect((Alert.alert as jest.Mock).mock.calls.at(-1)[0]).toBe('10월 급여에 넣을까요?');
+  });
+  test('명세가 없으면 지금 문구 그대로이고 다시 넣기 버튼이 없다', async () => {
+    getMyPayroll.mockResolvedValue(null);
+    mockRows=[{...row, raw_minutes:510, break_minutes:30}];
+    render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+    fireEvent.press(screen.getByLabelText('10월 2일(금) 8시간'));
+    fireEvent.press(screen.getByRole('button',{name:'휴게 못 줬어요'}));
+    expect(await screen.findByText('10월 2일(금) 휴게를 빼지 않고 다시 계산했어요.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '10월 급여에 다시 넣기' })).toBeNull();
+  });
+  test('명세가 있는 달에 출퇴근 기록 시트로 넣은 뒤에도 같은 안내를 보인다', async () => {
+    getMyPayroll.mockResolvedValue(payslip);
+    mockRecord.mockResolvedValue({ status: 'success', data: { status: 'applied', applied_punch_id: 'p', confirmation_id: null, before_minutes: null, after_minutes: null, before_gross: null, after_gross: null } });
+    mockRows=[row]; mockSchedules=[friday]; mockPunches=[punch('clock_in','2026-10-02T01:35:00Z',1)];
+    render(<DailyWorkPanel employee={employee} yearMonth="2026-10" isAdmin />);
+    await waitFor(() => expect(screen.getByText(/지금 만든 10월 급여/)).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('10월 2일(금) 8시간'));
+    fireEvent.press(screen.getByRole('button', { name: '퇴근 시각 넣기' }));
+    await screen.findByText('파트 님 10월 2일(금) 퇴근 시각');
+    fireEvent.changeText(screen.getByLabelText('사유'), '퇴근을 안 찍었어요');
+    await act(async () => { fireEvent.press(screen.getByRole('button', { name: '저장하기' })); });
+    expect(await screen.findByText('바뀐 근무시간을 불러왔어요. 급여에 다시 넣어 주세요.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '10월 급여에 다시 넣기' })).toBeTruthy();
+  });
+});

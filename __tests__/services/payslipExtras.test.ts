@@ -1,6 +1,6 @@
 jest.mock('expo-file-system', () => ({ File: jest.fn(), Paths: {} }));
 import { buildPayrollCsv, exportRowCount, type PayrollExportSources } from '../../lib/services/payrollExport';
-import { hasPayslipExtras, payslipBaseAmount, payslipExtras } from '../../lib/components/payroll/payslipExtras';
+import { hasPayslipExtras, payslipBaseAmount, payslipExtras } from '../../lib/payroll/payslipExtras';
 import type { Payroll } from '../../types';
 
 const base = {
@@ -18,34 +18,49 @@ const regularSnapshot = {
     ...(i < 2 ? { deducted: true as const } : {}) })),
 };
 
-test('금액이 없으면 새 줄이 없고 CSV는 예전과 같다', () => {
-  const old = buildPayrollCsv(sources([base]));
+const HEADER_TAIL = ',실지급(예상),상태,계산버전,주휴수당,유급 결근,결근 공제';
+
+test('금액이 없으면 새 칸은 비고, 줄 수는 예전과 같다', () => {
+  const csv = buildPayrollCsv(sources([{ ...base, weekly_rest_pay: null, paid_absence_pay: 0 }]));
   expect(hasPayslipExtras(payslipExtras(base))).toBe(false);
   expect(hasPayslipExtras(payslipExtras({ ...base, weekly_rest_pay: 0, paid_absence_pay: 0 }))).toBe(false);
-  expect(buildPayrollCsv(sources([{ ...base, weekly_rest_pay: null, paid_absence_pay: 0 }]))).toBe(old);
-  expect(old.split('\r\n').filter(Boolean)).toHaveLength(2);
+  const lines = csv.split('\r\n').filter(Boolean);
+  expect(lines).toHaveLength(2);
+  expect(lines[0].endsWith(HEADER_TAIL)).toBe(true);
+  expect(lines[1]).toBe('월 급여,김직원,파트타임,근로자,2026-11,,,,1000000,1000000,0,0,0,0,0,0,0,1000000,정산 전,v,,,');
   expect(exportRowCount(sources([base]))).toBe(1);
 });
 
-test('주휴수당·유급 결근은 금액이 있을 때만 월 급여에 포함된 줄로 더한다', () => {
+test('주휴수당·유급 결근은 별도 줄 없이 월 급여 줄 맨 뒤 칸에 넣는다(세전 칸은 그대로)', () => {
   const payroll = { ...base, gross: 1_150_000, weekly_rest_pay: 100_000, paid_absence_pay: 50_000 } as Payroll;
   const extras = payslipExtras(payroll);
   expect(extras).toEqual({ weeklyRest: 100_000, paidAbsence: 50_000, absenceDeduction: null });
   expect(payslipBaseAmount(1_150_000, extras)).toBe(1_000_000);
   const lines = buildPayrollCsv(sources([payroll])).split('\r\n').filter(Boolean);
-  expect(lines).toHaveLength(4);
-  expect(lines[2]).toBe('주휴수당,김직원,파트타임,근로자,2026-11,,,,100000,,,,,,,,,,월 급여에 포함,v');
-  expect(lines[3]).toBe('유급 결근,김직원,파트타임,근로자,2026-11,,,,50000,,,,,,,,,,월 급여에 포함,v');
-  expect(exportRowCount(sources([payroll]))).toBe(3);
+  expect(lines).toHaveLength(2);
+  expect(lines[1]).toBe('월 급여,김직원,파트타임,근로자,2026-11,,,,1150000,1000000,0,0,0,0,0,0,0,1000000,정산 전,v,100000,50000,');
+  expect(exportRowCount(sources([payroll]))).toBe(1);
 });
 
-test('정규직 결근 공제는 공제한 날의 하루치 합을 음수로 넣는다', () => {
+test('정규직 결근 공제는 공제한 날의 하루치 합을 양수로 결근 공제 칸에 넣는다', () => {
   const payroll = { ...base, gross: 2_800_000, regular_wage_snapshot: regularSnapshot } as Payroll;
   const extras = payslipExtras(payroll);
   expect(extras.absenceDeduction).toBe(200_000);
   expect(payslipBaseAmount(2_800_000, extras)).toBe(3_000_000);
   const lines = buildPayrollCsv(sources([payroll])).split('\r\n').filter(Boolean);
-  expect(lines[2]).toBe("결근 공제,김직원,파트타임,근로자,2026-11,,,,-200000,,,,,,,,,,월 급여에 포함,v");
+  expect(lines).toHaveLength(2);
+  expect(lines[1].endsWith(',정산 전,v,,,200000')).toBe(true);
+});
+
+test('서버가 판을 글자로 돌려줘도(\'2\') 2판으로 본다', () => {
+  const payroll = { ...base, regular_wage_snapshot: { ...regularSnapshot, version: '2' as unknown as 2 } } as Payroll;
+  expect(payslipExtras(payroll).absenceDeduction).toBe(200_000);
+});
+
+test('파트 일별 근무 줄도 칸 수가 머리줄과 같다', () => {
+  const csv = buildPayrollCsv({ ...sources([]), dailyWork: [{ employee_id: 'e', work_date: '2026-11-03', worked_minutes: 60, applied_hourly_wage: 10_320, gross: 10_320, status: 'approved' }] });
+  const [head, row] = csv.replace('\uFEFF', '').split('\r\n');
+  expect(row.split(',')).toHaveLength(head.split(',').length);
 });
 
 test('공제한 날이 없는 1판 스냅샷은 공제 줄을 만들지 않는다', () => {

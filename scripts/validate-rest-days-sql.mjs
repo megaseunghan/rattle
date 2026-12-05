@@ -92,6 +92,8 @@ export async function prepareAbsenceChain({ db, users, store, migration }) {
     ${currentMember}
     ALTER TABLE notifications ADD COLUMN IF NOT EXISTS recipient_user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
       ADD COLUMN IF NOT EXISTS board_post_id uuid, ADD COLUMN IF NOT EXISTS board_comment_id uuid, ADD COLUMN IF NOT EXISTS push_claimed_at timestamptz;
+    -- 체인의 급여 변경 이력은 축약본이다. 130000 백필(정산됐다가 풀린 달)이 읽는 changed_at만 실제 정의(20261016)와 같게 더한다.
+    ALTER TABLE payroll_work_history ADD COLUMN IF NOT EXISTS changed_at timestamptz NOT NULL DEFAULT now();
     CREATE TABLE IF NOT EXISTS notification_user_settings(store_id uuid NOT NULL, user_id uuid NOT NULL, setting_key text NOT NULL,
       enabled boolean NOT NULL, PRIMARY KEY(store_id, user_id, setting_key));
     CREATE TABLE IF NOT EXISTS push_tokens(token text PRIMARY KEY, user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE, platform text NOT NULL DEFAULT 'ios');
@@ -185,7 +187,7 @@ export async function validateRestDays(ctx) {
   const gaps = (user, ym, today = TODAY) => claimed(user, 'SELECT private.get_payroll_close_gaps_on($1,$2,$3) g', [S, ym, today]).then(r => r.rows[0].g);
   const g = await gaps(users.owner, '2026-04');
   check('gaps.rest_days equals candidates', g.rest_days.length, april.length);
-  check('gaps keys', Object.keys(g).sort(), ['answered', 'open_punches', 'rest_days', 'store_closed_candidates']);
+  check('gaps keys', Object.keys(g).sort(), ['answered', 'needs_reapply', 'open_punches', 'rest_days', 'store_closed_candidates']);
   // 매장이 쉰 날 후보: 그날 매장에 기록이 하나도 없는 날 = 4/6~4/10(P2·P1도 기록 없음). 4/7은 R1 기록이 있어 아니다.
   check('store-closed candidates are days with no store record at all', g.store_closed_candidates.map(c => c.work_date), ['2026-04-06', '2026-04-08', '2026-04-09', '2026-04-10']);
   check('store-closed candidate lists everyone asked that day', g.store_closed_candidates[0].employee_ids.length, 4);
@@ -193,7 +195,7 @@ export async function validateRestDays(ctx) {
   for (const key of ['regular', 'part', 'outside']) await rejects(`${key} cannot read gaps`, 'PAYROLL_CLOSE_FORBIDDEN', () => gaps(users[key], '2026-04'));
   await rejects('bad month', 'INVALID_YEAR_MONTH', () => gaps(users.owner, '2026-13'));
   await rejects('anon cannot call the public gaps', 'permission denied', () => as(null, 'SELECT get_payroll_close_gaps($1,$2)', [S, '2026-04']));
-  check('public gaps callable by the owner', Object.keys((await as(users.owner, 'SELECT get_payroll_close_gaps($1,$2) g', [S, '2026-04'])).rows[0].g).length, 4);
+  check('public gaps callable by the owner', Object.keys((await as(users.owner, 'SELECT get_payroll_close_gaps($1,$2) g', [S, '2026-04'])).rows[0].g).length, 5);
 
   // ── 답하기 ──
   const answer = (user, eid, date, kind, paid = null, deduct = false, today = TODAY) =>
@@ -294,6 +296,26 @@ export async function validateRestDays(ctx) {
   await db().query("INSERT INTO payroll(store_id,employee_id,year_month,gross,is_settled) VALUES($1,$2,'2026-04',0,false)", [S, R1]);
   await db().query("UPDATE payroll SET settled_at=now() WHERE employee_id=$1 AND year_month='2026-04'", [R1]);
   await rejects('regular deduct in a settled-once month', 'PAYROLL_SETTLED_REDUCTION', () => answer(users.owner, R1, '2026-04-13', 'absence_unexcused', null, true));
+  // ── 예외로 정산을 푸는 것은 금액이 바뀔 수 있을 때만: 정규직 점장이 대타를 받아도 본인 명세는 그대로, 하루치 공제 줄은 푼다 ──
+  //    MGR 5월 1판 스냅샷(기본급 3,000,000, 31일) → 정산. 5월에 MGR 기록이 없어 쉰 날 후보가 아니다.
+  const mayDays = Array.from({ length: 31 }, (_, i) => ({ date: `2026-05-${String(i + 1).padStart(2, '0')}`, base_salary: 3000000, non_taxable: 0, factor: 1 }));
+  await as(users.owner, "INSERT INTO payroll(store_id,employee_id,year_month,gross,regular_wage_snapshot) VALUES($1,$2,'2026-05',3000000,$3::jsonb)",
+    [S, MGR, JSON.stringify({ version: 1, year_month: '2026-05', days: mayDays })]);
+  await settle(ctx, users.owner, MGR, '2026-05');
+  const mgrMay = async () => (await q("SELECT is_settled FROM payroll WHERE employee_id=$1 AND year_month='2026-05'", [MGR]))[0].is_settled;
+  check('regular manager May settled', await mgrMay(), true);
+  await db().query("INSERT INTO schedule_day_exceptions(store_id,employee_id,work_date,kind,start_time,end_time) VALUES($1,$2,'2026-05-12','cover_in','10:00','16:00')", [S, MGR]);
+  check('regular manager accepting a cover keeps own payslip settled', await mgrMay(), true);
+  const [{ id: dx }] = await q(`INSERT INTO schedule_day_exceptions(store_id,employee_id,work_date,kind,is_paid,deduct_pay,deduct_amount)
+    VALUES($1,$2,'2026-05-13','absence_unexcused',false,true,96774) RETURNING id`, [S, MGR]);
+  check('a deduction row for a regular unsettles the month', await mgrMay(), false);
+  await db().query('UPDATE schedule_day_exceptions SET revoked_at=now() WHERE id=$1', [dx]);
+  // 직원 행이 지워지는 연쇄 삭제 중에는 건너뛴다(오류 없이 지워진다).
+  const GONE = id(9598);
+  await employee(GONE, S, 'QA-abs-gone', 'part_time');
+  await db().query("INSERT INTO schedule_day_exceptions(store_id,employee_id,work_date,kind,start_time,end_time) VALUES($1,$2,'2026-04-22','cover_in','10:00','16:00')", [S, GONE]);
+  await db().query('DELETE FROM employees WHERE id=$1', [GONE]);
+  check('employee delete cascades exceptions without errors', (await q('SELECT count(*)::int n FROM schedule_day_exceptions WHERE employee_id=$1', [GONE]))[0].n, 0);
   ctx.restDays = { P1, P2, R1, LEFT, NOQR };
   console.log(`PASS rest days: ${kit.checks} checks (QA-20261206-ABSENCE-RULES, local PGlite, no remote).`);
   return kit.checks;

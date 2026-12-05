@@ -1,7 +1,8 @@
 import {
   getPaidAbsenceTotal, isWeeklyRestChanged,
   answerRestDay, answerStoreClosedDay, confirmAllWeeklyRest, confirmWeeklyRest, EMPTY_CLOSE_GAPS, getDeductedDates, getHeadcountReference,
-  getPayrollCloseGaps, getPayrollCloseNotices, getWeeklyRestEstimates, PAYROLL_CLOSE_ERROR_MESSAGES, settleBlockMessage,
+  getPayrollCloseGaps, getPayrollCloseNotices, getWeeklyRestEstimates, PAYROLL_CLOSE_ERROR_MESSAGES, settleBlockMessage, settleBlockCode,
+  WEEKLY_REST_REDUCTION_MESSAGE,
 } from '../../lib/services/payrollClose';
 import { NOT_READY_MESSAGE } from '../../lib/services/absenceRpc';
 
@@ -33,6 +34,13 @@ describe('마감 빠진 것', () => {
     expect(gaps.open_punches).toHaveLength(1);
     expect(gaps.rest_days).toEqual([]);
     expect(gaps.answered).toEqual([]);
+    expect(gaps.needs_reapply).toEqual([]);
+  });
+
+  test('다시 넣어야 하는 명세(needs_reapply)를 그대로 받는다', async () => {
+    const needs = [{ employee_id: 'e', payroll_id: 'p', kind: 'daily' }, { employee_id: 'r', payroll_id: 'q', kind: 'regular' }];
+    mockRpc.mockResolvedValueOnce({ data: { needs_reapply: needs }, error: null });
+    expect((await getPayrollCloseGaps('s', '2027-01')).needs_reapply).toEqual(needs);
   });
 
   test('서버 적용 전이면 빠진 것 없음, 권한 거절은 그대로 오류', async () => {
@@ -212,19 +220,20 @@ test('유급 결근 합계: 그 직원의 유급 승인 결근만 더하고, 금
     { id: 'c', employee_id: 'x', work_date: '2027-01-06', kind: 'absence_approved', is_paid: true, deduct_pay: false, deduct_amount: null, paid_amount: 9 },
     { id: 'd', employee_id: 'e', work_date: '2027-01-07', kind: 'absence_unexcused', is_paid: null, deduct_pay: true, deduct_amount: 50000, paid_amount: null },
   ];
-  mockRpc.mockResolvedValueOnce({ data: { answered }, error: null });
+  mockRpc.mockResolvedValueOnce(missing).mockResolvedValueOnce({ data: { answered }, error: null });
   expect(await getPaidAbsenceTotal('s', 'e', '2027-01')).toBe(64000);
+  expect(mockRpc).toHaveBeenCalledWith('get_paid_absence_total', { p_employee_id: 'e', p_year_month: '2027-01' });
   expect(mockRpc).toHaveBeenLastCalledWith('get_payroll_close_gaps', { p_store_id: 's', p_year_month: '2027-01' });
-  mockRpc.mockResolvedValueOnce({ data: { answered: [{ ...answered[0], paid_amount: null }] }, error: null });
+  mockRpc.mockResolvedValueOnce(missing).mockResolvedValueOnce({ data: { answered: [{ ...answered[0], paid_amount: null }] }, error: null });
   expect(await getPaidAbsenceTotal('s', 'e', '2027-01')).toBeNull();
-  mockRpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'missing' } });
+  mockRpc.mockResolvedValueOnce(missing).mockResolvedValueOnce(missing);
   expect(await getPaidAbsenceTotal('s', 'e', '2027-01')).toBe(0);
-  mockRpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'PAYROLL_CLOSE_FORBIDDEN' } });
+  mockRpc.mockResolvedValueOnce(missing).mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'PAYROLL_CLOSE_FORBIDDEN' } });
   await expect(getPaidAbsenceTotal('s', 'e', '2027-01')).rejects.toThrow('사장님이나 점장님');
 });
 
 test('주휴 확인이 WEEKLY_REST_CHANGED로 거절되면 급여에 다시 넣으라고 안내하고, 화면이 그 경우를 구분할 수 있다', async () => {
-  expect(PAYROLL_CLOSE_ERROR_MESSAGES.WEEKLY_REST_CHANGED).toContain('급여에 다시 넣은 뒤');
+  expect(PAYROLL_CLOSE_ERROR_MESSAGES.WEEKLY_REST_CHANGED).toBe('다시 불러온 뒤 다시 확인해 주세요. 근무가 바뀌었으면 급여에 다시 넣어야 해요.');
   const changed = await confirmWeeklyRestFailure();
   expect(isWeeklyRestChanged(changed)).toBe(true);
   expect(isWeeklyRestChanged(new Error('x'))).toBe(false);
@@ -233,3 +242,35 @@ async function confirmWeeklyRestFailure(): Promise<unknown> {
   mockRpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'WEEKLY_REST_CHANGED' } });
   return confirmWeeklyRest({ employee, payroll: payroll(), amount: 100, edited: false }).catch((error: unknown) => error);
 }
+
+describe('검증 뒤 보완 2', () => {
+  test('유급 결근 합계: 사람별 서버 함수를 먼저 쓰고 매장 전체 조회는 하지 않는다', async () => {
+    mockRpc.mockResolvedValueOnce({ data: '64000', error: null });
+    expect(await getPaidAbsenceTotal('s', 'e', '2027-01')).toBe(64000);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+  });
+
+  test('유급 결근 합계: 시급을 모르면(DAILY_WORK_RATE_REQUIRED) null, 그 밖의 오류는 그대로', async () => {
+    mockRpc.mockResolvedValueOnce({ data: null, error: { code: 'P0001', message: 'DAILY_WORK_RATE_REQUIRED' } });
+    expect(await getPaidAbsenceTotal('s', 'e', '2027-01')).toBeNull();
+    mockRpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'PAYROLL_CLOSE_FORBIDDEN' } });
+    await expect(getPaidAbsenceTotal('s', 'e', '2027-01')).rejects.toThrow(PAYROLL_CLOSE_ERROR_MESSAGES.PAYROLL_CLOSE_FORBIDDEN);
+    expect(mockRpc).toHaveBeenCalledTimes(2);
+  });
+
+  test('주휴 확인이 정산 마친 달 감액으로 거절되면 주휴수당 문구', async () => {
+    mockRpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'PAYROLL_SETTLED_REDUCTION' } });
+    await expect(confirmWeeklyRest({ employee, payroll: payroll(), amount: null, edited: false })).rejects.toThrow(WEEKLY_REST_REDUCTION_MESSAGE);
+    expect(WEEKLY_REST_REDUCTION_MESSAGE).toContain('주휴수당');
+  });
+
+  test('settleBlockCode: 정산 거절 고정 코드를 구분해 돌려준다', () => {
+    for (const code of ['PAYROLL_SETTLE_OPEN_PUNCH', 'PAYROLL_SETTLE_REST_DAY_PENDING', 'DAILY_WORK_REVIEW_REQUIRED', 'WEEKLY_REST_CHANGED',
+      'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH']) {
+      expect(settleBlockCode(new Error(code))).toBe(code);
+    }
+    expect(settleBlockCode(new Error('REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH'))).toBe('REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH');
+    expect(settleBlockCode(new Error('boom'))).toBeNull();
+    expect(settleBlockCode(null)).toBeNull();
+  });
+});

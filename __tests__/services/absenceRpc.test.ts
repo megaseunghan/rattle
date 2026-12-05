@@ -1,5 +1,6 @@
 import {
   AbsenceServiceError, callReadRpc, callWriteRpc, isFunctionMissing, isOutcomeUnknown, NOT_READY_MESSAGE, SAVE_UNKNOWN_MESSAGE, userMessageFor,
+  WRITE_TIMEOUT_MS,
 } from '../../lib/services/absenceRpc';
 import { getErrorMessage, UserFacingError } from '../../lib/utils/error';
 import { isAccessDenied } from '../../lib/query/client';
@@ -81,4 +82,29 @@ test('결과 모름은 응답을 못 받은 저장과 알 수 없는 오류뿐, 
   expect(isOutcomeUnknown(new AbsenceServiceError('x', { outcome: 'rejected' }))).toBe(false);
   expect(isOutcomeUnknown(new UserFacingError('휴게 시간은 0분에서 180분 사이로 적어 주세요.'))).toBe(false);
   expect(isOutcomeUnknown(new TypeError('Network request failed'))).toBe(true);
+});
+
+describe('저장 시간 제한(출퇴근 저장과 같은 15초)', () => {
+  afterEach(() => { jest.useRealTimers(); });
+
+  test('응답이 15초 안에 없으면 결과 모름으로 멈추고 요청을 취소한다', async () => {
+    jest.useFakeTimers();
+    const mockAbort = jest.fn((signal: AbortSignal) => new Promise(resolve => signal.addEventListener('abort', () => resolve({ data: null, error: null }))));
+    mockRpc.mockReturnValueOnce({ then: () => new Promise(() => undefined), abortSignal: mockAbort });
+    const pending = failure(callWriteRpc('set_x', {}, TABLE));
+    await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+    const error = await pending;
+    expect(error.outcome).toBe('unknown');
+    expect(error.message).toBe(SAVE_UNKNOWN_MESSAGE);
+    expect(mockAbort).toHaveBeenCalledTimes(1);
+    expect(mockAbort.mock.calls[0][0].aborted).toBe(true);
+  });
+
+  test('취소 기능이 없는 응답도 시간이 지나면 멈춘다', async () => {
+    jest.useFakeTimers();
+    mockRpc.mockReturnValueOnce(new Promise(() => undefined));
+    const pending = failure(callWriteRpc('set_x', {}, TABLE));
+    await jest.advanceTimersByTimeAsync(WRITE_TIMEOUT_MS);
+    expect((await pending).outcome).toBe('unknown');
+  });
 });

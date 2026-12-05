@@ -416,7 +416,8 @@ BEGIN
 END $$;
 
 -- 동의·관리자 기록 때 실제 적용. p_as_user로 적용한다(직원 동의 = 요청한 관리자, 관리자 기록 = 그 관리자).
--- 앱 오류(대상 기록이 이미 바뀜·권한이 없어짐 등 RAISE EXCEPTION)면 적용하지 않고 false. 잠금 시간 초과 같은 그 밖의 오류는 위로 올린다.
+-- 앱 오류(대상 기록이 이미 바뀜·권한이 없어짐 등 RAISE EXCEPTION, 입력이 이제 맞지 않음 22023 — 예: 퇴사 처리로
+-- ATTENDANCE_AFTER_LAST_DAY)면 적용하지 않고 false(요청은 cancelled로 닫힌다). 잠금 시간 초과 같은 그 밖의 오류는 위로 올린다.
 CREATE OR REPLACE FUNCTION private.apply_pay_reduction(p_c public.pay_reduction_confirmations, p_as_user uuid, OUT ok boolean, OUT applied uuid)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE prior text := current_setting('request.jwt.claim.sub', true);
@@ -429,7 +430,7 @@ BEGIN
     PERFORM set_config('request.jwt.claim.sub', coalesce(prior, ''), true);
     -- 정정 요청이 자동 반려된 경우(대상이 이미 바뀜)는 적용되지 않은 것이다.
     ok := NOT (p_c.change->>'op' = 'review_correction' AND applied IS NULL);
-  EXCEPTION WHEN raise_exception THEN
+  EXCEPTION WHEN raise_exception OR invalid_parameter_value THEN
     ok := false; applied := NULL; -- 안쪽 트랜잭션이 되돌려져 JWT 흉내도 원래 값으로 돌아간다
   END;
 END $$;

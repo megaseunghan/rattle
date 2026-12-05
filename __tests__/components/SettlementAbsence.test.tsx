@@ -242,7 +242,11 @@ describe('점장 본인 줄', () => {
     mockPayrolls = [...mockPayrolls, payroll('mgr')];
     mockGaps = { ...EMPTY, rest_days: [{ employee_id: 'mgr', work_date: '2027-01-20', start_time: '09:00:00', end_time: '18:00:00' }] };
     render(<Settlement />);
-    await waitFor(() => expect(screen.getByText('본인 쉰 날은 사장님이 확인해요')).toBeTruthy());
+    // 점장 본인 줄은 남은 건수·막힘에 들어가지 않는다. 1단계는 닫히고 '다시 보기'로 안내 줄을 본다.
+    await waitFor(() => expect(screen.getByText('모두 채웠어요 · 본인 것 1건은 사장님이 확인해요')).toBeTruthy());
+    expect(screen.getByLabelText('다음')).toBeTruthy();
+    fireEvent.press(screen.getByText('다시 보기'));
+    expect(screen.getByText('본인 쉰 날은 사장님이 확인해요')).toBeTruthy();
     expect(screen.queryByLabelText('가상점장 1월 20일(수) 승인한 결근')).toBeNull();
   });
 });

@@ -161,6 +161,14 @@ export async function validateWeeklyRest(ctx) {
   // 정산 → 일별 근무(그 주 마지막 날 시급)가 바뀌면 주휴 계산이 달라져 다시 확인 필요, 정산도 풀린다.
   await settle(ctx, users.owner, A, '2026-07');
   check('settled with weekly rest', (await q("SELECT is_settled FROM payroll WHERE id=$1", [pA.id]))[0].is_settled, true);
+  // 한 번 정산된 달: 지금 계산과 같은(stale 아닌) 주휴를 줄이거나 풀거나, 주휴를 뺀 세전으로 다시 반영하면 막는다.
+  // (위 c2·c3의 줄이기·풀기는 정산한 적 없는 달이라 허용. 아래 근무가 바뀐 뒤(stale)의 다시 반영은 허용.)
+  const ps = (await q("SELECT revision FROM payroll WHERE id=$1", [pA.id]))[0];
+  await rejects('settled month: lowering the current weekly rest', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, ps.revision, 100000, true, 865050));
+  await rejects('settled month: removing the current weekly rest', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, ps.revision, null, false, 765050));
+  await rejects('settled month: re-apply dropping the current weekly rest', 'PAYROLL_SETTLED_REDUCTION', () => applyMonth(ctx, users.owner, A, '2026-07', 765050, ps.revision));
+  check('rejected reductions keep the settlement and weekly rest', (await q("SELECT is_settled, weekly_rest_pay::int w, revision FROM payroll WHERE id=$1", [pA.id]))[0],
+    { is_settled: true, w: 141240, revision: ps.revision });
   await db.query("UPDATE payroll_daily_work SET applied_hourly_wage=11000, gross=round(330*11000/60.0) WHERE employee_id=$1 AND work_date='2026-07-18'", [A]);
   check('changed daily work unsettles the month with weekly rest', (await q("SELECT is_settled, weekly_rest_pay::int w FROM payroll WHERE id=$1", [pA.id]))[0], { is_settled: false, w: 141240 });
   const a2 = await est(A);

@@ -24,19 +24,29 @@ const monthInput = (exceptions?: ReturnType<typeof indexDayExceptions>, records 
 describe('근무표 예외 얹기', () => {
   it('예외가 없으면 근무표 그대로다', () => {
     const base = { start: '11:00', end: '17:00', overnight: false, minutes: 360 };
-    expect(applyDayExceptions(base, undefined)).toEqual({ planned: base, cover: null, absence: null });
-    expect(applyDayExceptions(base, [])).toEqual({ planned: base, cover: null, absence: null });
+    expect(applyDayExceptions(base, undefined)).toEqual({ planned: base, cover: null, absence: null, extra: null });
+    expect(applyDayExceptions(base, [])).toEqual({ planned: base, cover: null, absence: null, extra: null });
   });
 
   it('대타로 쉼은 근무를 없애고, 대타 근무는 근무표가 없어도 예외 시각으로 근무를 더한다', () => {
     const base = { start: '11:00', end: '17:00', overnight: false, minutes: 360 };
-    expect(applyDayExceptions(base, [ex('a', '2027-01-16', 'cover_out', '이도윤')])).toEqual({ planned: null, cover: { side: 'out', counterpart: '이도윤' }, absence: null });
+    expect(applyDayExceptions(base, [ex('a', '2027-01-16', 'cover_out', '이도윤')])).toEqual({ planned: null, cover: { side: 'out', counterpart: '이도윤' }, absence: null, extra: null });
     expect(applyDayExceptions(null, [ex('b', '2027-01-16', 'cover_in', '김하늘')]).planned).toEqual({ start: '11:00', end: '17:00', overnight: false, minutes: 360 });
   });
 
   it('결근·매장이 쉰 날은 근무표를 두고 표시만 붙인다', () => {
     const base = { start: '11:00', end: '17:00', overnight: false, minutes: 360 };
-    expect(applyDayExceptions(base, [ex('a', '2027-01-05', 'store_closed')])).toEqual({ planned: base, cover: null, absence: 'store_closed' });
+    expect(applyDayExceptions(base, [ex('a', '2027-01-05', 'store_closed')])).toEqual({ planned: base, cover: null, absence: 'store_closed', extra: null });
+  });
+
+  it('내 근무가 있는 날 맡은 대타는 내 근무를 덮지 않고 따로 더한다', () => {
+    const base = { start: '11:00', end: '17:00', overnight: false, minutes: 360 };
+    const shift = applyDayExceptions(base, [ex('a', '2027-01-16', 'cover_in', '이도윤', '18:00:00', '22:00:00')]);
+    expect(shift).toEqual({ planned: base, cover: { side: 'in', counterpart: '이도윤' }, absence: null,
+      extra: { start: '18:00', end: '22:00', overnight: false, minutes: 240 } });
+    // 내 근무를 대타로 내놓고 다른 대타를 맡았으면 대타 근무만 남는다
+    const swapped = applyDayExceptions(base, [ex('a', '2027-01-16', 'cover_out', '정하은'), ex('a', '2027-01-16', 'cover_in', '이도윤', '18:00:00', '22:00:00')]);
+    expect(swapped).toMatchObject({ planned: { start: '18:00', end: '22:00' }, extra: null, cover: { side: 'in' } });
   });
 
   it('시각 글자: 익일 근무는 익일을 붙이고, 시각을 모르면 빈 글자', () => {
@@ -65,6 +75,22 @@ describe('내 근무 달력에 예외 반영', () => {
     const index = indexDayExceptions([ex('a', '2027-01-15', 'cover_in', '정하은', '12:00:00', '18:00:00')]);
     const cell = monthCell('2027-01-15', monthInput(index));
     expect(cell).toMatchObject({ kind: 'planned', planned: { start: '12:00', end: '18:00' }, cover: { side: 'in', counterpart: '정하은' } });
+  });
+
+  it('내 근무가 있는 날 맡은 대타는 내 근무 칸에 대타 근무로 따로 붙는다', () => {
+    const index = indexDayExceptions([ex('a', '2027-01-16', 'cover_in', '정하은', '18:00:00', '22:00:00')]);
+    const cell = monthCell('2027-01-16', monthInput(index));
+    expect(cell).toMatchObject({ kind: 'planned', planned: { start: '11:00', end: '17:00' }, coverShift: { start: '18:00', end: '22:00' }, cover: { side: 'in', counterpart: '정하은' } });
+  });
+
+  it('예외를 못 받았으면 기록 없는 지난 근무는 기록 없음 대신 확인 중이고, 다른 칸은 그대로다', () => {
+    const plain = monthGrid(monthInput());
+    const unsure = monthGrid({ ...monthInput(), exceptionsUnavailable: true });
+    expect(monthCell('2027-01-09', { ...monthInput(), exceptionsUnavailable: true }).kind).toBe('checking');
+    expect(unsure.flat().filter(cell => cell?.kind === 'noRecord')).toHaveLength(0);
+    plain.flat().forEach((cell, index) => {
+      if (cell?.kind !== 'noRecord') expect(unsure.flat()[index]).toStrictEqual(cell);
+    });
   });
 
   it('승인한 결근·무단결근·매장이 쉰 날은 표시만 바꾼다', () => {
@@ -100,6 +126,12 @@ describe('근무 보드·오늘 근무자에 대타 반영', () => {
       .toStrictEqual(boardCell(person('a', '김하늘'), '2027-01-14', TODAY, new Map(), true));
   });
 
+  it('내 근무가 있는 날 맡은 대타 근무는 따로 붙고 시간도 더한다', () => {
+    const index = indexDayExceptions([ex('a', '2027-01-16', 'cover_in', '이도윤', '18:00:00', '22:00:00')]);
+    expect(boardCell(person('a', '김하늘'), '2027-01-16', TODAY, new Map(), true, index))
+      .toMatchObject({ state: 'planned', minutes: 600, planned: { start: '11:00' }, coverShift: { start: '18:00', end: '22:00' } });
+  });
+
   it('오늘 대타로 쉬는 사람은 출근 전이 아니라 대타로 쉼, 대타 근무자는 예정', () => {
     const index = indexDayExceptions([ex('a', TODAY, 'cover_out', '이도윤'), ex('b', TODAY, 'cover_in', '김하늘')]);
     const rows = todayCrew([person('a', '김하늘'), { ...person('b', '이도윤'), schedules: [] }], TODAY, 13 * 60, new Map(), true, index);
@@ -126,6 +158,25 @@ describe('홈 근무표 대타 줄', () => {
     expect(rows.find(row => row.employeeId === 'a')).toMatchObject({ coverOff: true, cover: { side: 'out', counterpart: '이도윤' } });
     expect(rows.find(row => row.employeeId === 'b')).toMatchObject({ name: '이도윤', type: 'part', label: '11:00–17:00', cover: { side: 'in', counterpart: '김하늘' } });
     expect(rows.find(row => row.employeeId === 'c')?.cover).toBeUndefined();
+  });
+
+  it('근무표가 있는 사람이 다른 시각 대타를 맡으면 대타 줄을 따로 더하고 키가 겹치지 않는다', () => {
+    const crew = crewForDay(crewRows as any, 6);
+    const rows = withCoverRows(crew, [ex('c', '2027-01-16', 'cover_in', '김하늘', '18:00:00', '22:00:00'), ex('a', '2027-01-16', 'cover_out', '정하은', '18:00:00', '22:00:00')], '2027-01-16', typeOf);
+    const mine = rows.filter(row => row.employeeId === 'c');
+    expect(mine).toHaveLength(2);
+    expect(mine.find(row => !row.coverExtra)).toMatchObject({ label: '11:00–17:00' });
+    expect(mine.find(row => row.coverExtra)).toMatchObject({ label: '18:00–22:00', cover: { side: 'in', counterpart: '김하늘' } });
+    expect(new Set(rows.map(crewRowKey)).size).toBe(rows.length);
+  });
+
+  it('대타 근무자 구분을 못 찾으면 이름·시각이 짝으로 맞는 쉬는 사람의 구분을 쓴다', () => {
+    const staffType = (id: string) => (id === 'a' ? 'staff' as const : null);
+    const paired = withCoverRows([], [ex('a', '2027-01-16', 'cover_out', '이도윤'), ex('b', '2027-01-16', 'cover_in', '김하늘')], '2027-01-16', staffType);
+    expect(paired.find(row => row.employeeId === 'b')?.type).toBe('staff');
+    // 이름만 같고 시각이 다르면 짝이 아니다(기본 파트타이머)
+    const other = withCoverRows([], [ex('a', '2027-01-16', 'cover_out', '이도윤', '09:00:00', '13:00:00'), ex('b', '2027-01-16', 'cover_in', '김하늘')], '2027-01-16', staffType);
+    expect(other.find(row => row.employeeId === 'b')?.type).toBe('part');
   });
 
   it('관리자 상태: 대타로 쉬는 사람은 빠짐이 아니라 대타로 쉼, 대타 근무자는 근무표처럼 판정한다', () => {

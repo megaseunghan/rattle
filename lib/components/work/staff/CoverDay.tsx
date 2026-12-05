@@ -108,7 +108,7 @@ export function CoverDayRow({ cell, record, nowMs, cover, flow, previewing, onCl
   const counterpart = cell.cover?.counterpart;
   const pair = cell.cover?.side === 'out'
     ? counterpart ? `${counterpart} 님이 대신 근무해요` : '동료가 대신 근무해요'
-    : cell.cover?.side === 'in' ? counterpart ? `${counterpart} 님 대신 근무해요` : '동료 대신 근무해요' : null;
+    : cell.cover?.side === 'in' ? `${cell.coverShift ? `${plannedText(cell.coverShift)} · ` : ''}${counterpart ? `${counterpart} 님 대신 근무해요` : '동료 대신 근무해요'}` : null;
   const canRequest = !!cover && canRequestCover(cell, record, nowMs);
   return <View>
     {pair && <View style={s.row}><Text style={s.label}>대타</Text><Text style={s.value}>{pair}</Text></View>}

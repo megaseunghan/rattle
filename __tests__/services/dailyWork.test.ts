@@ -1,3 +1,4 @@
+import { UserFacingError } from '../../lib/utils/error';
 import { dailyWorkSnapshot, dailyWorkTotals, parseDailyMinutes, saveDailyWork, applyDailyPayroll } from '../../lib/services/dailyWork';
 import { DailyWorkRecord, Employee } from '../../types';
 const mockRpc = jest.fn();
@@ -118,5 +119,37 @@ describe('유급 결근·확인한 주휴(20261206130000 apply_daily_payroll 세
     mockPaidAbsence.mockResolvedValue(null);
     await expect(applyDailyPayroll(employee, '2027-01', rows, previous)).rejects.toThrow('시급');
     expect(mockCalculate).not.toHaveBeenCalled(); expect(mockRpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('검증 뒤 보완 2: 주휴 유지 판단', () => {
+  const employee = { id: 'e', store_id: 's', employment_type: 'part_time' } as Employee;
+  const rows = [row('2027-01-04', 167)];
+  const previous = { id: 'pay', employee_id: 'e', store_id: 's', year_month: '2027-01', revision: 4, gross: 167 } as any;
+  beforeEach(() => { mockCalculate.mockImplementation(async (_e: unknown, _w: unknown, _m: unknown, gross: number) => ({ gross, net_pay: gross })); });
+
+  test('주휴 예상을 불러오지 못하면 합계 불일치 문구로 뭉개지 않고 그 오류를 그대로 던진다', async () => {
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'DAILY_PAYROLL_TOTAL_MISMATCH' } });
+    const denied = new UserFacingError('이 매장의 급여 마감을 볼 수 없어요.');
+    mockEstimates.mockRejectedValueOnce(denied);
+    await expect(applyDailyPayroll(employee, '2027-01', rows, { ...previous, weekly_rest_pay: 30000 })).rejects.toBe(denied);
+    expect(mockRpc).toHaveBeenCalledTimes(1);
+  });
+
+  test('0원으로 확인해 둔 주휴도 서버가 풀면 풀렸다고 알린다', async () => {
+    mockRpc.mockResolvedValueOnce({ data: { id: 'pay', gross: 167, weekly_rest_pay: null }, error: null });
+    const saved = await applyDailyPayroll(employee, '2027-01', rows, { ...previous, weekly_rest_pay: 0 });
+    expect(saved.weeklyRestReleased).toBe(true);
+  });
+
+  test('주휴를 확인한 적 없으면 풀렸다고 하지 않는다', async () => {
+    mockRpc.mockResolvedValueOnce({ data: { id: 'pay', gross: 167, weekly_rest_pay: null }, error: null });
+    const saved = await applyDailyPayroll(employee, '2027-01', rows, { ...previous, weekly_rest_pay: null });
+    expect(saved.weeklyRestReleased).toBeUndefined();
+  });
+
+  test('정산을 마친 달이라 줄어드는 반영이면 직원 확인 문구', async () => {
+    mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'PAYROLL_SETTLED_REDUCTION' } });
+    await expect(applyDailyPayroll(employee, '2027-01', rows, previous)).rejects.toThrow('직원 확인이 필요해요');
   });
 });

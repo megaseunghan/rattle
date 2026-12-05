@@ -120,3 +120,15 @@ describe('하루치 공제액', () => {
     expect(() => regularDayDeduction(input)).toThrow();
   });
 });
+
+describe('재입사(다시 켜진 직원)', () => {
+  it('is_active가 참이면 예전 퇴사일을 무시하고 한 달 전체로 1판 명세를 만든다', () => {
+    const snapshot = buildRegularWageSnapshot({ ...employee, is_active: true, resigned_on: '2026-06-30' }, [], '2027-01');
+    expect(snapshot.version).toBe(1);
+    expect(snapshot.days).toHaveLength(31);
+    expect(regularSnapshotGross(snapshot)).toBe(3_100_000);
+  });
+  it('is_active가 거짓이면 퇴사일을 그대로 본다', () => {
+    expect(() => buildRegularWageSnapshot({ ...employee, is_active: false, resigned_on: '2026-06-30' }, [], '2027-01')).toThrow('EMPLOYMENT_ENDED');
+  });
+});

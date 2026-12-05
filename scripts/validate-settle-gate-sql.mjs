@@ -145,6 +145,96 @@ export async function validateSettleGate(ctx) {
   await rejects('approving a removed employee\'s correction is refused', 'ATTENDANCE_NOT_EMPLOYEE', () => kit.as(users.owner, 'SELECT review_attendance_correction_v2($1,true,NULL,false)', [oldReq]));
   check('the stale request can still be rejected', [(await kit.as(users.owner, 'SELECT review_attendance_correction_v2($1,false,NULL,false) r', [oldReq])).rows[0].r.status,
     (await q('SELECT status FROM attendance_correction_requests WHERE id=$1', [oldReq]))[0].status], ['applied', 'rejected']);
+  // ── 다시 채용하면 마지막 근무일을 비운다(비활성 상태에서 마지막 근무일만 고치는 수정은 그대로) ──
+  await db.query("UPDATE employees SET resigned_on='2026-11-05' WHERE id=$1", [OLD]);
+  check('inactive employee: setting resigned_on alone is kept', (await q('SELECT resigned_on::text r FROM employees WHERE id=$1', [OLD]))[0].r, '2026-11-05');
+  // 다시 채용은 기존 규칙대로 급여 조건 이력이 있어야 한다(가짜 이력 한 줄).
+  await db.query("INSERT INTO employee_wage_history(store_id,employee_id,effective_date,hourly_wage) VALUES($1,$2,'2026-01-01',10700)", [S, RS]);
+  await kit.as(users.owner, 'UPDATE employees SET is_active=true WHERE id=$1', [RS]);
+  check('rehire clears resigned_on', (await q('SELECT is_active, resigned_on FROM employees WHERE id=$1', [RS]))[0], { is_active: true, resigned_on: null });
+  check('rehired employee can be recorded after the old last day', (await manual(users.owner, RS, 'clock_in', at('2026-11-04', '01:00'))).status, 'applied');
+
+  // ── 퇴근 없는 출근도 적용 시작일 이후 날짜만 묻고 막는다(쉰 날과 같은 기준). G4: 8/4 근무, 8/5 출근만 ──
+  const G4 = id(9804);
+  await employee(G4, S, 'QA-sg-old-punch', 'part_time');
+  await work(G4, S, '2026-08-04', 360, 10700);
+  await punch(G4, S, 'clock_in', '2026-08-05T01:00:00Z', '2026-08-05');
+  await applyMonth(ctx, users.owner, G4, '2026-08', 64200);
+  await rejects('open clock-in after the rules start blocks', 'PAYROLL_SETTLE_OPEN_PUNCH', () => settle(ctx, users.owner, G4, '2026-08'));
+  await setStart('2026-09-01');
+  check('open clock-in before the rules start is not listed', (await claimed(users.owner, "SELECT private.get_payroll_close_gaps_on($1,'2026-08',$2) g", [S, TODAY]))
+    .rows[0].g.open_punches.some(x => x.employee_id === G4), false);
+  await settle(ctx, users.owner, G4, '2026-08');
+  check('open clock-in before the rules start does not block', (await state(G4)).is_settled, true);
+  await setStart('2026-06-01');
+
+  // ── needs_reapply: 정산 전 명세 중 지금 정산하면 막히는 것(매장 F, 2026-08) ──
+  const reapply = async () => (await claimed(users.owner, "SELECT private.get_payroll_close_gaps_on($1,'2026-08',$2) g", [F, TODAY])).rows[0].g.needs_reapply;
+  const fpPay = async () => (await q("SELECT id, revision FROM payroll WHERE employee_id=$1 AND year_month='2026-08'", [FP]))[0];
+  check('needs_reapply empty while the payslip matches', await reapply(), []);
+  // 8/4 근무를 300분으로 고치면(53,500원) 저장된 명세와 달라진다 → daily. 다시 반영(256,800 − 64,200 + 53,500 = 246,100)하면 빠진다.
+  await db.query("UPDATE payroll_daily_work SET worked_minutes=300, gross=53500 WHERE employee_id=$1 AND work_date='2026-08-04'", [FP]);
+  const fp1 = await fpPay();
+  check('changed daily work → needs_reapply daily', await reapply(), [{ employee_id: FP, payroll_id: fp1.id, kind: 'daily' }]);
+  await rejects('the listed row is the one settling refuses', 'DAILY_WORK_REVIEW_REQUIRED', () => settle(ctx, users.owner, FP, '2026-08'));
+  await applyMonth(ctx, users.owner, FP, '2026-08', 246100, fp1.revision);
+  check('re-applied → removed from needs_reapply', await reapply(), []);
+  // 유급 결근 합계 미리 계산(명세와 같은 계산): 8/25 6시간 × 10,700 = 64,200.
+  check('get_paid_absence_total = statement paid absence', [Number((await kit.as(users.owner, "SELECT get_paid_absence_total($1,'2026-08') t", [FP])).rows[0].t),
+    Number((await q("SELECT paid_absence_pay FROM payroll WHERE employee_id=$1 AND year_month='2026-08'", [FP]))[0].paid_absence_pay)], [64200, 64200]);
+  check('store manager reads another employee\'s paid absence total (G1 8/25)', Number((await kit.as(users.manager, "SELECT get_paid_absence_total($1,'2026-08') t", [G1])).rows[0].t), 64200);
+  for (const key of ['regular', 'part', 'outside']) await rejects(`${key} cannot read the paid absence total`, 'DAILY_WORK_FORBIDDEN',
+    () => kit.as(users[key], "SELECT get_paid_absence_total($1,'2026-08')", [G1]));
+  await rejects('anon cannot call get_paid_absence_total', 'permission denied', () => kit.as(null, "SELECT get_paid_absence_total($1,'2026-08')", [G1]));
+  await rejects('bad month', 'DAILY_WORK_INVALID', () => kit.as(users.owner, "SELECT get_paid_absence_total($1,'2026-13')", [G1]));
+  // 점장 본인 행은 사장만(점장 직원 행을 잠시 파트타이머로 바꿔 본다).
+  const [{ mgr }] = await q("SELECT employee_id mgr FROM private.store_managers WHERE store_id=$1", [S]);
+  await db.query("UPDATE employees SET employment_type='part_time', hourly_wage=10700 WHERE id=$1", [mgr]);
+  await rejects('manager cannot read own paid absence total', 'DAILY_WORK_FORBIDDEN', () => kit.as(users.manager, "SELECT get_paid_absence_total($1,'2026-08')", [mgr]));
+  check('owner reads the manager\'s total', Number((await kit.as(users.owner, "SELECT get_paid_absence_total($1,'2026-08') t", [mgr])).rows[0].t), 0);
+  await db.query("UPDATE employees SET employment_type='regular', hourly_wage=NULL WHERE id=$1", [mgr]);
+  // 시급을 모르는 날의 유급 결근은 계산하지 않고 멈춘다(NW 시급을 지우고 일별 근무 없는 날에 유급 결근 줄을 둔다).
+  const NW = id(9904);
+  await employee(NW, F, 'QA-sg-no-wage', 'part_time');
+  await db.query("UPDATE employees SET hourly_wage=NULL WHERE id=$1", [NW]);
+  await db.query("INSERT INTO schedule_day_exceptions(store_id,employee_id,work_date,kind,is_paid,start_time,end_time) VALUES($1,$2,'2026-08-12','absence_approved',true,'10:00','16:00')", [F, NW]);
+  await rejects('unknown rate → DAILY_WORK_RATE_REQUIRED', 'DAILY_WORK_RATE_REQUIRED', () => kit.as(users.owner, "SELECT get_paid_absence_total($1,'2026-08')", [NW]));
+
+  // ── 정규직: 마지막 근무일 뒤 날짜가 든 스냅샷(1판)은 정산 때도 거절, needs_reapply regular. 2판으로 다시 저장하면 정산된다 ──
+  //    RF 기본급 2,600,000, 8월 31일. 8/20 퇴사 → 2판 1~20일: round(2,600,000 × 20 ÷ 31) = 1,677,419원.
+  const RF = id(9903);
+  await employee(RF, F, 'QA-sg-regular-left', 'regular');
+  const augDays = n => Array.from({ length: n }, (_, i) => ({ date: `2026-08-${String(i + 1).padStart(2, '0')}`, base_salary: 2600000, non_taxable: 0, factor: 1 }));
+  await kit.as(users.owner, "INSERT INTO payroll(store_id,employee_id,year_month,gross,regular_wage_snapshot) VALUES($1,$2,'2026-08',2600000,$3::jsonb)",
+    [F, RF, JSON.stringify({ version: 1, year_month: '2026-08', days: augDays(31) })]);
+  check('regular payslip matches before the resignation', await reapply(), []);
+  await db.query("UPDATE employees SET is_active=false, resigned_on='2026-08-20' WHERE id=$1", [RF]);
+  const rfId = (await q("SELECT id FROM payroll WHERE employee_id=$1 AND year_month='2026-08'", [RF]))[0].id;
+  check('resigned after saving → needs_reapply regular', await reapply(), [{ employee_id: RF, payroll_id: rfId, kind: 'regular' }]);
+  await rejects('settling a v1 snapshot past the last day', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH', () => settle(ctx, users.owner, RF, '2026-08'));
+  await kit.as(users.owner, "UPDATE payroll SET regular_wage_snapshot=$2::jsonb, gross=1677419 WHERE id=$1",
+    [rfId, JSON.stringify({ version: 2, year_month: '2026-08', employment_start: '2026-01-01', employment_end: '2026-08-20', days: augDays(20) })]);
+  check('v2 snapshot through the last day → not listed', await reapply(), []);
+  await rejects('saving a v1 snapshot past the last day', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH', () => kit.as(users.owner,
+    "UPDATE payroll SET regular_wage_snapshot=$2::jsonb, gross=2600000 WHERE id=$1", [rfId, JSON.stringify({ version: 1, year_month: '2026-08', days: augDays(31) })]));
+  await settle(ctx, users.owner, RF, '2026-08');
+  check('settles at 1,677,419', (await q('SELECT is_settled, gross::int g FROM payroll WHERE id=$1', [rfId]))[0], { is_settled: true, g: 1677419 });
+  check('settled rows are not listed', await reapply(), []);
+
+  // ── first_settled_at 백필: 정산됐다가 풀린 달은 급여 변경 이력의 첫 정산으로 채운다(130000 다시 실행) ──
+  //    G3 8월(정산됨)을 '마이그레이션 전 정산 해제된 줄'로 되돌리고 이력에 9/2 정산 기록을 둔다.
+  const [{ g3 }] = await q("SELECT id g3 FROM payroll WHERE employee_id=$1 AND year_month='2026-08'", [G3]);
+  await db.exec('ALTER TABLE payroll DISABLE TRIGGER USER');
+  await db.query('UPDATE payroll SET is_settled=false, settled_at=NULL, first_settled_at=NULL WHERE id=$1', [g3]);
+  await db.exec('ALTER TABLE payroll ENABLE TRIGGER USER');
+  await db.query(`INSERT INTO payroll_work_history(store_id,employee_id,year_month,new_record,changed_at) VALUES
+    ($1,$2,'2026-08','{"is_settled":false,"settled_at":null}','2026-09-01T00:00:00Z'),
+    ($1,$2,'2026-08','{"is_settled":true,"settled_at":"2026-09-02T00:00:00+00:00"}','2026-09-02T00:00:01Z'),
+    ($1,$2,'2026-08','{"is_settled":true,"settled_at":"2026-09-05T00:00:00+00:00"}','2026-09-05T00:00:01Z')`, [S, G3]);
+  await db.exec(await ctx.migration('20261206130000_rest_days_weekly_rest.sql'));
+  check('backfill uses the first settled history record', (await q("SELECT is_settled, first_settled_at = '2026-09-02T00:00:00Z'::timestamptz f FROM payroll WHERE id=$1", [g3]))[0],
+    { is_settled: false, f: true });
+
   console.log(`PASS settle gate: ${kit.checks} checks (QA-20261206-ABSENCE-RULES, local PGlite, no remote).`);
   return kit.checks;
 }

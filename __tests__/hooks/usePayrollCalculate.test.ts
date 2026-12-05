@@ -57,3 +57,11 @@ it('저장 중 쉰 날 답이 바뀌어 서버가 공제 날짜가 다르다고 
     await expect(result.current.calculate(employee)).rejects.toThrow('쉰 날 답이 바뀌었어요');
   });
 });
+
+it('정규직 명세에 마지막 근무일 뒤 날짜가 있다고 서버가 거절하면 다시 만들라고 안내한다', async () => {
+  mockUpsert.mockRejectedValueOnce(new Error('REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH'));
+  const { result } = renderHook(() => usePayroll('2027-01'));
+  await act(async () => {
+    await expect(result.current.calculate(employee)).rejects.toThrow('마지막 근무일이 바뀌었어요');
+  });
+});

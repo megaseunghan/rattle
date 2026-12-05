@@ -147,6 +147,16 @@ export async function validatePayReduction(ctx) {
     (await q('SELECT status, consent_note, responded_by FROM pay_reduction_confirmations WHERE id=$1', [sent4.confirmation_id]))[0]],
   [{ m: 240, g: 42800 }, false, { status: 'admin_recorded', consent_note: '10/5 전화로 동의 받음', responded_by: users.manager }]);
 
+  // ── 확인 요청 뒤 퇴사 처리로 날짜가 마지막 근무일 뒤가 되면(ATTENDANCE_AFTER_LAST_DAY, 22023) 적용하지 않고 cancelled로 닫는다 ──
+  //    PR2 10/5 퇴근 14시 → 13시(240 → 180분) 확인 요청 → 퇴사 처리(마지막 근무일 10/4) → 관리자 동의 기록 → cancelled, 기록 그대로.
+  await applyAndSettle(PR2);
+  const sent5 = await review(users.owner, await correction(PR2, '2026-10-05', '04:00', users.owner), true, true);
+  check('reduction request before the resignation', sent5.status, 'confirm_sent');
+  await db.query("UPDATE employees SET is_active=false, resigned_on='2026-10-04' WHERE id=$1", [PR2]);
+  check('consent after the last day closes the request as cancelled', (await kit.as(users.owner, "SELECT record_pay_reduction_consent($1,'퇴사 전 동의') r", [sent5.confirmation_id])).rows[0].r, { status: 'cancelled' });
+  check('cancelled: daily work unchanged, request closed', [await daily(PR2, '2026-10-05'),
+    (await q('SELECT status FROM pay_reduction_confirmations WHERE id=$1', [sent5.confirmation_id]))[0].status], [{ m: 240, g: 42800 }, 'cancelled']);
+
   // ── 권한: 관리자가 아니면 v2 함수도 예전과 같은 오류 ──
   await rejects('staff cannot record manual attendance', 'ATTENDANCE_ADMIN_REQUIRED', () => manual(users.part, PR1, 'clock_in', at('2026-10-09', '01:00')));
   console.log(`PASS pay reduction: ${kit.checks} checks (QA-20261206-ABSENCE-RULES, local PGlite, no remote).`);

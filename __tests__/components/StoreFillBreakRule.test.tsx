@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-
 import { notifyManager } from '@tanstack/react-query';
 import { queryClient as mockSharedQueryClient } from '../../lib/query/client';
 import { StoreFillScreen } from '../../lib/components/store-fill/StoreFillScreen';
+import { BreakRuleSheet } from '../../lib/components/store-fill/BreakRuleSheet';
 import {
   breakRuleInput, BREAK_MINUTE_OPTIONS, breakStartNote, initialBreakDraft, isBreakDraftChanged, isBreakMinutesValid,
 } from '../../lib/components/store-fill/breakRuleValues';
@@ -15,6 +16,8 @@ jest.mock('react-native-safe-area-context', () => {
 });
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
 jest.mock('../../lib/components/ui/SheetModal', () => ({ SheetModal: ({ visible, children }: { visible: boolean; children: unknown }) => (visible ? children : null) }));
+const mockConfirmDiscard = jest.fn();
+jest.mock('../../lib/utils/confirmDiscard', () => ({ confirmDiscard: (...args: unknown[]) => mockConfirmDiscard(...args) }));
 jest.mock('expo-router', () => ({ router: { canGoBack: () => true, back: jest.fn(), replace: jest.fn() } }));
 
 const FILLED = {
@@ -46,6 +49,7 @@ beforeEach(() => {
   mockRuleError = null;
   mockSetRule.mockReset().mockResolvedValue({ data: null, refreshRequired: false });
   mockRefetchRules.mockReset().mockResolvedValue({ error: null });
+  mockConfirmDiscard.mockReset();
 });
 
 describe('휴게 시간 값(순수 함수)', () => {
@@ -138,4 +142,33 @@ test('휴게 기준을 불러오지 못하면 없음으로 보이지 않고 다�
   render(<StoreFillScreen />);
   expect(await screen.findByText('휴게 시간을 불러오지 못했어요')).toBeTruthy();
   expect(screen.queryByLabelText(/^시급제/)).toBeNull();
+});
+
+test('처음 정할 때도 값을 바꾸고 닫으면 버릴지 묻는다', async () => {
+  render(<StoreFillScreen />);
+  fireEvent.press(await screen.findByRole('button', { name: /^시급제/ }));
+  fireEvent.press(screen.getByRole('button', { name: '4시간 이상 일하면, 30분' }));
+  fireEvent.press(screen.getByText('45분'));
+  fireEvent.press(screen.getByRole('button', { name: '닫기' }));
+  expect(mockConfirmDiscard).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('시급제 휴게 시간')).toBeTruthy();
+});
+
+test('처음 정할 때 아무것도 바꾸지 않았으면 묻지 않고 닫는다', async () => {
+  render(<StoreFillScreen />);
+  fireEvent.press(await screen.findByRole('button', { name: /^시급제/ }));
+  fireEvent.press(screen.getByRole('button', { name: '닫기' }));
+  expect(mockConfirmDiscard).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByText('시급제 휴게 시간')).toBeNull());
+});
+
+test('저장 중에는 펼쳐 둔 분 선택지도 누를 수 없다', () => {
+  const props = { visible: true, payType: 'hourly' as const, rule: HOURLY, today: '2026-12-05', error: null, onClose: jest.fn(), onSave: jest.fn() };
+  const view = render(<BreakRuleSheet {...props} saving={false} />);
+  fireEvent.press(screen.getByRole('button', { name: '4시간 이상 일하면, 30분' }));
+  view.rerender(<BreakRuleSheet {...props} saving />);
+  const option = screen.getByRole('radio', { name: '45분' });
+  expect(option).toBeDisabled();
+  fireEvent.press(option);
+  expect(screen.getByRole('radio', { name: '30분' })).toHaveProp('accessibilityState', expect.objectContaining({ checked: true }));
 });

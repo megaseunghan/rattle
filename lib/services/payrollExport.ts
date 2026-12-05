@@ -5,7 +5,7 @@ import { supabase } from '../supabase';
 import { readAllRows } from './readAllRows';
 import { UserFacingError } from '../utils/error';
 import { koreanDate } from '../utils/regularWages';
-import { payslipExtras, type PayslipExtras } from '../components/payroll/payslipExtras';
+import { payslipExtras } from '../payroll/payslipExtras';
 import { logPersonalInfoAccess } from './personalInfoAccessLog';
 
 /** 세무사 전달용 급여·근무 기록 CSV. 계좌번호·주민번호는 넣지 않는다. 금액은 앱이 계산한 예상값이다. */
@@ -26,15 +26,12 @@ export function csvCell(value: unknown): string {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** CSV에 더할 줄(라벨·금액). 공제는 음수. */
-function extraCsvItems(extras: PayslipExtras): [string, number][] {
-  const items: [string, number | null][] = [['주휴수당', extras.weeklyRest], ['유급 결근', extras.paidAbsence],
-    ['결근 공제', extras.absenceDeduction == null ? null : -extras.absenceDeduction]];
-  return items.filter((item): item is [string, number] => item[1] != null);
-}
-
 const HEADER = ['구분', '이름', '고용형태', '소득구분', '대상월', '근무일', '근무분', '적용시급', '세전', '과세기준', '국민연금', '건강보험', '장기요양', '고용보험',
-  '소득세', '지방소득세', '3.3%원천징수', '실지급(예상)', '상태', '계산버전'];
+  '소득세', '지방소득세', '3.3%원천징수', '실지급(예상)', '상태', '계산버전',
+  // 아래 세 칸은 '세전'에 이미 들어 있는 금액을 따로 보인다(세전 칸의 뜻은 그대로). 공제도 다른 공제 칸처럼 양수로 적는다.
+  '주휴수당', '유급 결근', '결근 공제'];
+/** 월 급여가 아닌 줄의 마지막 세 칸 */
+const NO_EXTRAS = ['', '', ''];
 
 export function buildPayrollCsv(sources: PayrollExportSources): string {
   const name = new Map(sources.employees.map(e => [e.id, e]));
@@ -44,29 +41,25 @@ export function buildPayrollCsv(sources: PayrollExportSources): string {
   const rows: unknown[][] = [];
   for (const p of [...sources.payrolls].sort((a, b) => a.year_month.localeCompare(b.year_month))) {
     const e = name.get(p.employee_id);
+    const extras = payslipExtras(p);
     rows.push(['월 급여', e?.name ?? '연결 해제된 직원', type(e), income(e), p.year_month, '', p.worked_minutes ?? '', p.applied_hourly_wage ?? '', p.gross,
       p.taxable_base, p.national_pension, p.health_insurance, p.long_term_care, p.employment_insurance, p.income_tax, p.local_income_tax, p.withholding_tax,
-      p.net_pay, p.is_settled ? '정산완료' : '정산 전', p.calculation_version ?? '']);
-    // 월 급여 세전에 들어 있는 금액을 따로 보인다(합계를 두 번 더하지 않게 상태를 '월 급여에 포함'으로 둔다).
-    for (const [label, amount] of extraCsvItems(payslipExtras(p))) {
-      rows.push([label, e?.name ?? '연결 해제된 직원', type(e), income(e), p.year_month, '', '', '', amount,
-        '', '', '', '', '', '', '', '', '', '월 급여에 포함', p.calculation_version ?? '']);
-    }
+      p.net_pay, p.is_settled ? '정산완료' : '정산 전', p.calculation_version ?? '', extras.weeklyRest, extras.paidAbsence, extras.absenceDeduction]);
   }
   for (const d of [...sources.dailyWork].sort((a, b) => a.work_date.localeCompare(b.work_date))) {
     const e = name.get(d.employee_id);
     rows.push(['파트 일별 근무', e?.name ?? '연결 해제된 직원', type(e), income(e), d.work_date.slice(0, 7), d.work_date, d.worked_minutes, d.applied_hourly_wage, d.gross,
-      '', '', '', '', '', '', '', '', '', d.status === 'approved' ? '확인' : d.status === 'rejected' ? '반려' : '확인 대기', '']);
+      '', '', '', '', '', '', '', '', '', d.status === 'approved' ? '확인' : d.status === 'rejected' ? '반려' : '확인 대기', '', ...NO_EXTRAS]);
   }
   const paidOn = new Map(sources.laborPayments.map(p => [p.id, p.paid_on]));
   for (const l of [...sources.laborEntries].sort((a, b) => a.work_date.localeCompare(b.work_date))) {
     rows.push(['일용 근무', laborer.get(l.laborer_id) ?? '삭제된 명단', '일용', '일용근로자', l.work_date.slice(0, 7), l.work_date, '', '', l.gross,
-      '', '', '', '', '', '', '', '', '', l.payment_id ? `지급 완료 ${paidOn.get(l.payment_id) ?? ''}` : '지급 대기', l.calculation_version]);
+      '', '', '', '', '', '', '', '', '', l.payment_id ? `지급 완료 ${paidOn.get(l.payment_id) ?? ''}` : '지급 대기', l.calculation_version, ...NO_EXTRAS]);
   }
   // 소득세·지방소득세는 지급 묶음 합계로 정하므로 지급 행에 적는다(취소한 지급은 제외).
   for (const p of [...sources.laborPayments].filter(p => !p.canceled_at).sort((a, b) => a.paid_on.localeCompare(b.paid_on))) {
     rows.push(['일용 지급', laborer.get(p.laborer_id) ?? '삭제된 명단', '일용', '일용근로자', p.paid_on.slice(0, 7), p.paid_on, '', '', p.gross,
-      '', '', '', '', p.employment_insurance, p.income_tax, p.local_income_tax, '', p.net_pay, '지급', p.calculation_version]);
+      '', '', '', '', p.employment_insurance, p.income_tax, p.local_income_tax, '', p.net_pay, '지급', p.calculation_version, ...NO_EXTRAS]);
   }
   // 엑셀에서 한글이 깨지지 않게 BOM을 붙인다.
   return '﻿' + [HEADER, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n';
@@ -74,8 +67,7 @@ export function buildPayrollCsv(sources: PayrollExportSources): string {
 
 /** CSV에 들어가는 기록 줄 수(머리줄 제외). 접근 기록의 대상 수로 쓴다. */
 export function exportRowCount(sources: PayrollExportSources): number {
-  const extras = sources.payrolls.reduce((sum, p) => sum + extraCsvItems(payslipExtras(p)).length, 0);
-  return sources.payrolls.length + extras + sources.dailyWork.length + sources.laborEntries.length + sources.laborPayments.filter(p => !p.canceled_at).length;
+  return sources.payrolls.length + sources.dailyWork.length + sources.laborEntries.length + sources.laborPayments.filter(p => !p.canceled_at).length;
 }
 
 export async function loadPayrollExportSources(storeId: string): Promise<PayrollExportSources> {

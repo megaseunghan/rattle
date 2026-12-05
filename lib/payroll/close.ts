@@ -68,9 +68,10 @@ export interface StoreClosedGapRow { kind: 'store_closed_day'; work_date: string
 export type CloseGapRow = GapRow | StoreClosedGapRow;
 
 /** 그 달에 재직한 날이 있는지: 재직자, 또는 마지막 근무일이 그 달 1일 이후인 퇴사자. 마지막 근무일이 없는 예전 퇴사자는 보지 않는다. */
+/** 다시 켜진 직원(재입사)은 예전 퇴사일이 남아 있어도 재직으로 본다(is_active가 참이면 resigned_on을 보지 않는다). */
 function employedInMonth(employee: Employee, yearMonth: string): boolean {
-  if (employee.resigned_on != null) return employee.resigned_on >= `${yearMonth}-01`;
-  return employee.is_active;
+  if (employee.is_active) return true;
+  return employee.resigned_on != null && employee.resigned_on >= `${yearMonth}-01`;
 }
 
 /**

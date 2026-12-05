@@ -1,6 +1,8 @@
 /** 마감 뒤 감액 정정(확정 시안 O9) 문구(순수 함수). 금액·분을 모르면(null) 그 줄을 만들지 않는다(0원으로 보이지 않게). */
 import { durationText } from '../../../work/payEstimate';
 import { shortDateText } from '../../../work/dates';
+import { PAY_REDUCTION_OUTCOME_MESSAGES } from '../../../services/payReduction';
+import type { PayReductionStatus } from '../../../../types';
 
 export interface ChangeAmounts {
   before_minutes: number | null;
@@ -41,4 +43,13 @@ export function consentNoteError(note: string): string | null {
   if (!trimmed) return '어떻게 동의를 받았는지 적어 주세요.';
   if (trimmed.length > CONSENT_NOTE_MAX) return `메모는 ${CONSENT_NOTE_MAX}자까지 적을 수 있어요.`;
   return null;
+}
+
+/**
+ * 관리자 동의 기록 결과 문구. 서버가 돌려준 상태 그대로(cancelled면 그사이 기록이 바뀌어 정정이 취소됐다).
+ * 저장은 됐는데 다시 받지 못했으면 그 사실을 덧붙인다.
+ */
+export function consentResultText(status: PayReductionStatus, refreshRequired: boolean): string {
+  const base = status === 'pending' ? '동의를 기록했어요.' : PAY_REDUCTION_OUTCOME_MESSAGES[status];
+  return refreshRequired ? `${base} 바뀐 내용을 불러오지 못했어요.` : base;
 }

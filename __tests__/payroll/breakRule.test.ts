@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { breakDeductionLabel, breakMinutes, breakMinutesOn, breakRuleLabel, ruleOn } from '../../lib/payroll/breakRule';
+import { breakDeductionLabel, breakMinutes, breakRuleLabel } from '../../lib/payroll/breakRule';
 import { durationLabel } from '../../lib/payroll/duration';
 import type { StoreBreakRule } from '../../types';
 
@@ -41,55 +41,6 @@ describe('breakMinutes (서버와 같은 사례 표)', () => {
 
 const rule = (extra: Partial<StoreBreakRule>): StoreBreakRule => ({
   pay_type: 'hourly', enabled: true, min4_minutes: 30, min8_minutes: 60, effective_from: '2026-12-10', ...extra,
-});
-
-describe('ruleOn: 날짜에 맞는 규칙 고르기', () => {
-  const rules = [
-    rule({ effective_from: '2026-12-10' }),
-    rule({ effective_from: '2027-01-05', min4_minutes: 20 }),
-    rule({ pay_type: 'monthly', effective_from: '2026-12-01', min8_minutes: 90 }),
-  ];
-
-  it('켠 날부터 적용하고 그 전 날짜는 규칙이 없다', () => {
-    expect(ruleOn(rules, 'hourly', '2026-12-09')).toBeNull();
-    expect(ruleOn(rules, 'hourly', '2026-12-10')?.min4_minutes).toBe(30);
-  });
-
-  it('같은 고용 형태 중 그 날짜까지 가장 늦게 켠 규칙을 쓴다', () => {
-    expect(ruleOn(rules, 'hourly', '2027-01-04')?.min4_minutes).toBe(30);
-    expect(ruleOn(rules, 'hourly', '2027-01-05')?.min4_minutes).toBe(20);
-  });
-
-  it('다른 고용 형태의 규칙은 쓰지 않는다', () => {
-    expect(ruleOn(rules, 'monthly', '2027-01-05')?.min8_minutes).toBe(90);
-    expect(ruleOn([rules[2]], 'hourly', '2027-01-05')).toBeNull();
-  });
-
-  it('받은 목록의 순서를 바꾸지 않는다', () => {
-    const copy = [...rules];
-    ruleOn(rules, 'hourly', '2027-02-01');
-    expect(rules).toEqual(copy);
-  });
-});
-
-describe('breakMinutesOn: 못 준 날·설정 전·꺼 둔 형태', () => {
-  const rules = [rule({}), rule({ pay_type: 'monthly', enabled: false })];
-
-  it('규칙이 켜진 날은 규칙만큼 뺀다', () => {
-    expect(breakMinutesOn({ raw: 480, gap: 0, rules, payType: 'hourly', date: '2026-12-11' })).toBe(60);
-  });
-
-  it("'휴게 못 줬어요'를 누른 날은 빼지 않는다", () => {
-    expect(breakMinutesOn({ raw: 480, gap: 0, rules, payType: 'hourly', date: '2026-12-11', waived: true })).toBe(0);
-  });
-
-  it('설정을 켜기 전 날짜는 빼지 않는다', () => {
-    expect(breakMinutesOn({ raw: 480, gap: 0, rules, payType: 'hourly', date: '2026-12-09' })).toBe(0);
-  });
-
-  it('꺼 둔 고용 형태는 빼지 않는다', () => {
-    expect(breakMinutesOn({ raw: 480, gap: 0, rules, payType: 'monthly', date: '2026-12-11' })).toBe(0);
-  });
 });
 
 describe('표시 문구', () => {

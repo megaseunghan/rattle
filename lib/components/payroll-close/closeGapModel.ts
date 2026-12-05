@@ -3,11 +3,12 @@
  * 서버 호출은 하지 않는다. 금액 미리보기는 서버 답(deduct_amount)이 오기 전까지만 쓴다.
  */
 import type { AnsweredRestDay, Employee, Payroll, PayrollCloseRestDay } from '../../../types';
-import { closeGapKey, restDayDefaultPaid, type CloseGapRow, type RestDayGapRow } from '../../payroll/close';
+import { closeGapKey, currentStep, restDayDefaultPaid, type CloseGapRow, type CloseRow, type CloseStep, type RestDayGapRow } from '../../payroll/close';
 import { probationFactorOn } from '../../payroll/probation';
 import { regularDayDeduction } from '../../utils/regularWages';
 import { formatMonthDayWeekday } from '../../utils/payday';
 import { UserFacingError } from '../../utils/error';
+import type { PayrollNeedsReapply } from '../../types/payrollAbsence';
 
 export type AnsweredPerson = AnsweredRestDay & { employee: Employee };
 
@@ -17,9 +18,14 @@ export type RestItem =
   | { type: 'answered'; key: string; date: string; answer: AnsweredPerson }
   | { type: 'answered_closed'; key: string; date: string; answers: AnsweredPerson[] };
 
+/** 명세를 넣은 뒤 근무·쉰 날 답·휴게·마지막 근무일이 바뀌어 다시 넣어야 하는 사람(서버 needs_reapply). */
+export interface ReapplyRow { key: string; employee: Employee; payrollId: string; kind: 'daily' | 'regular' }
+
 export interface GapSections {
   slips: CloseGapRow[];
   openPunches: CloseGapRow[];
+  /** 급여에 다시 넣을 명세(파트타이머 daily) · 다시 만들 명세(정규직 regular) */
+  reapply: ReapplyRow[];
   rest: RestItem[];
 }
 
@@ -39,7 +45,8 @@ export function splitStoreClosed(rows: readonly CloseGapRow[], dates: ReadonlySe
 }
 
 /** 1단계 줄을 묶음으로 나눈다. 매장이 쉰 날로 답한 날은 한 줄로 묶고, dates(펼친 날짜)는 사람별로 보인다. */
-export function buildGapSections(pending: readonly CloseGapRow[], answered: readonly AnsweredPerson[], dates: ReadonlySet<string>): GapSections {
+export function buildGapSections(pending: readonly CloseGapRow[], answered: readonly AnsweredPerson[], dates: ReadonlySet<string>,
+  reapply: readonly ReapplyRow[] = []): GapSections {
   const slips = pending.filter(g => g.kind === 'regular_slip' || g.kind === 'part_minutes');
   const openPunches = pending.filter(g => g.kind === 'open_punch');
   const rest: RestItem[] = pending.flatMap((gap): RestItem[] =>
@@ -55,7 +62,7 @@ export function buildGapSections(pending: readonly CloseGapRow[], answered: read
   for (const [date, answers] of closedByDate) rest.push({ type: 'answered_closed', key: `answered_closed:${date}`, date, answers });
   const order = (item: RestItem) => (item.type === 'answered_closed' || (item.type === 'gap' && item.gap.kind === 'store_closed_day') ? 0 : 1);
   const nameOf = (item: RestItem) => (item.type === 'answered' ? item.answer.employee.name : item.type === 'gap' && 'employee' in item.gap ? item.gap.employee.name : '');
-  return { slips, openPunches, rest: [...rest].sort((a, b) => a.date.localeCompare(b.date) || order(a) - order(b) || nameOf(a).localeCompare(nameOf(b))) };
+  return { slips, openPunches, reapply: [...reapply], rest: [...rest].sort((a, b) => a.date.localeCompare(b.date) || order(a) - order(b) || nameOf(a).localeCompare(nameOf(b))) };
 }
 
 /** 한 사람·한 날의 key(답하기 전 줄과 답한 줄이 같은 자리 문구를 쓴다). */
@@ -186,19 +193,69 @@ export function friendlyReason(error: unknown): string | null {
 export interface SettleBlock { text: string; step: 1 | 2; back: string }
 
 const BACK_TO_GAPS = '빠진 것 다시 보기';
+/** 원인(일별 근무·쉰 날 답·휴게·정규직 공제 날짜·마지막 근무일)이 여러 가지라 단정하지 않는다. 1단계 '다시 넣을 명세' 줄로 간다. */
+const REAPPLY_BLOCK: SettleBlock = { text: '근무가 바뀐 명세가 있어요. 급여에 다시 넣은 뒤 정산해 주세요.', step: 1, back: BACK_TO_GAPS };
 const REVIEW_BLOCKS: Readonly<Record<string, SettleBlock>> = {
-  DAILY_WORK_REVIEW_REQUIRED: { text: '쉰 날 답이 바뀐 명세가 있어요. 다시 넣은 뒤 정산해 주세요.', step: 1, back: BACK_TO_GAPS },
+  DAILY_WORK_REVIEW_REQUIRED: REAPPLY_BLOCK,
+  REGULAR_SNAPSHOT_DEDUCTION_MISMATCH: REAPPLY_BLOCK,
+  REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH: REAPPLY_BLOCK,
   WEEKLY_REST_CHANGED: { text: '주휴수당을 다시 확인해야 하는 명세가 있어요.', step: 2, back: '주휴수당 다시 보기' },
 };
 
 /**
- * 정산 거절을 화면 안내로. gateMessage는 퇴근 없는 날·답 안 한 쉰 날(서비스 settleBlockMessage) 문구다.
- * 쉰 날 답이 바뀐 명세는 1단계, 주휴를 다시 확인해야 하는 명세는 2단계로 돌아간다. 해당하지 않으면 null.
+ * 정산 거절을 화면 안내로. code는 서비스 settleBlockCode, gateMessage는 퇴근 없는 날·답 안 한 쉰 날 문구(settleBlockMessage).
+ * code가 없으면 오류 글에서 코드를 찾는다. 해당하지 않으면 null(기존 실패 안내).
  */
-export function settleBlockOf(error: unknown, gateMessage: string | null): SettleBlock | null {
+export function settleBlockOf(error: unknown, code: string | null, gateMessage: string | null): SettleBlock | null {
   if (gateMessage) return { text: gateMessage, step: 1, back: BACK_TO_GAPS };
+  if (code && REVIEW_BLOCKS[code]) return REVIEW_BLOCKS[code];
   const raw = (error as { message?: unknown } | null | undefined)?.message;
   const message = typeof raw === 'string' ? raw : '';
-  const code = Object.keys(REVIEW_BLOCKS).find(key => message.includes(key));
-  return code ? REVIEW_BLOCKS[code] : null;
+  const found = Object.keys(REVIEW_BLOCKS).find(key => message.includes(key));
+  return found ? REVIEW_BLOCKS[found] : null;
+}
+
+// ─── 다시 넣을 명세·점장 본인 줄 ─────────────────────────────────────
+
+export function reapplyKey(employeeId: string): string {
+  return `reapply:${employeeId}`;
+}
+
+/** 서버 needs_reapply를 줄로. 직원 목록에 없는 사람은 unknown(다시 불러오게 한다). 없는 응답은 빈 목록. */
+export function reapplyRows(list: readonly PayrollNeedsReapply[] | null | undefined, employees: readonly Employee[]): { rows: ReapplyRow[]; unknown: string[] } {
+  const byId = new Map(employees.map(e => [e.id, e]));
+  const rows: ReapplyRow[] = [];
+  const unknown: string[] = [];
+  for (const item of list ?? []) {
+    const employee = byId.get(item.employee_id);
+    if (!employee) { unknown.push(item.employee_id); continue; }
+    rows.push({ key: reapplyKey(employee.id), employee, payrollId: item.payroll_id, kind: item.kind === 'regular' ? 'regular' : 'daily' });
+  }
+  return { rows: [...rows].sort((a, b) => a.employee.name.localeCompare(b.employee.name)), unknown };
+}
+
+/** 내가 채울 수 있는 줄인지. 점장 본인 줄(canChange=false)은 남은 건수·막힘에서 빼고 '사장님이 확인해요'로만 보인다. */
+export function canFillGap(gap: CloseGapRow, canChange: (employee: Employee) => boolean): boolean {
+  return gap.kind === 'store_closed_day' ? gap.employees.some(canChange) : canChange(gap.employee);
+}
+
+/** 매장이 쉰 날 묶음에 내가 답할 사람이 없으면(점장 본인만 남음) 그 날짜는 사람별 줄로 펼친다. */
+export function ownerOnlyClosedDates(rows: readonly CloseGapRow[], canChange: (employee: Employee) => boolean): Set<string> {
+  return new Set(rows.flatMap(row => (row.kind === 'store_closed_day' && !row.employees.some(canChange) ? [row.work_date] : [])));
+}
+
+/**
+ * 지금 단계. 1단계가 막혀 있으면 1단계지만, 모두 정산한 달을 다시 열었을 때 빠진 것 조회가 실패한 것은 막힘으로 보지 않는다
+ * (완료를 보이고 gapUnchecked로 '확인하지 못했어요 · 다시 불러오기'를 붙인다). 새 후보가 실제로 있으면 1단계.
+ */
+export function closeStepOf(blocking: boolean, gapState: 'loading' | 'error' | 'ready', rows: CloseRow[], chosen: 2 | 3 | null): { step: CloseStep; gapUnchecked: boolean } {
+  const allSettled = rows.length > 0 && rows.every(r => r.payroll.is_settled);
+  const gapUnchecked = allSettled && gapState === 'error';
+  return { step: blocking && !gapUnchecked ? 1 : currentStep(rows, [], chosen), gapUnchecked };
+}
+
+/** 3단계 주휴 안내 한 줄. 조회 실패는 '없음'이 아니다. */
+export function weeklyRestSettleNote(failed: boolean, notAdded: number): string | null {
+  if (failed) return '주휴수당을 확인하지 못했어요';
+  return notAdded > 0 ? `주휴수당을 아직 더하지 않은 사람이 ${notAdded}명 있어요.` : null;
 }

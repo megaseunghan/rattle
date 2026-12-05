@@ -56,12 +56,18 @@ export type DayExceptionLike = Pick<ScheduleDayException, 'employee_id' | 'emplo
 export interface CoverMark { side: 'in' | 'out'; counterpart: string | null }
 /** 표시만 하는 예외: 승인한 결근 / 무단결근 / 매장이 쉰 날 */
 export type AbsenceKind = Exclude<ScheduleDayExceptionKind, 'cover_in' | 'cover_out'>;
-export interface DayShift { planned: PlannedShift | null; cover: CoverMark | null; absence: AbsenceKind | null }
+/**
+ * planned: 그날 근무(본인 근무가 없으면 대타 근무). extra: 본인 근무가 있는 날 따로 맡은 대타 근무(겹치지 않는 다른 시간).
+ * cover가 side 'in'이고 extra가 있으면 그 표시는 extra(대타 근무)를 가리킨다.
+ */
+export interface DayShift { planned: PlannedShift | null; cover: CoverMark | null; absence: AbsenceKind | null; extra: PlannedShift | null }
 /** 직원·날짜 → 그날 예외 줄 */
 export type DayExceptionIndex = ReadonlyMap<string, readonly DayExceptionLike[]>;
 
 export const COVER_OFF_TEXT = '대타로 쉼';
 export const COVER_TEXT = '대타';
+/** 본인 근무에 더해 따로 맡은 대타 근무가 있는 날 칸 표시 */
+export const COVER_EXTRA_TEXT = '+대타';
 /** 달력·근무 보드 칸에 쓰는 짧은 말 */
 export const ABSENCE_TEXT: Readonly<Record<AbsenceKind, string>> = {
   absence_approved: '쉰 날', absence_unexcused: '무단결근', store_closed: '매장 쉰 날',
@@ -101,11 +107,17 @@ export function shiftTimeText(start: string | null, end: string | null): string 
  * 결근·매장이 쉰 날은 근무표를 그대로 두고 표시만 붙인다.
  */
 export function applyDayExceptions(base: PlannedShift | null, rows: readonly DayExceptionLike[] | undefined): DayShift {
-  if (!rows?.length) return { planned: base, cover: null, absence: null };
+  if (!rows?.length) return { planned: base, cover: null, absence: null, extra: null };
   const coverIn = rows.find(row => row.kind === 'cover_in');
-  if (coverIn) return { planned: base ?? exceptionShift(coverIn), cover: { side: 'in', counterpart: coverIn.counterpart_name }, absence: null };
   const coverOut = rows.find(row => row.kind === 'cover_out');
-  if (coverOut) return { planned: null, cover: { side: 'out', counterpart: coverOut.counterpart_name }, absence: null };
+  if (coverIn) {
+    // 대타 근무는 본인 근무와 별개다. 본인 근무를 대타로 내놓았으면(cover_out) 대타 근무만 남는다.
+    const own = coverOut ? null : base;
+    const shift = exceptionShift(coverIn);
+    const cover: CoverMark = { side: 'in', counterpart: coverIn.counterpart_name };
+    return own ? { planned: own, cover, absence: null, extra: shift } : { planned: shift, cover, absence: null, extra: null };
+  }
+  if (coverOut) return { planned: null, cover: { side: 'out', counterpart: coverOut.counterpart_name }, absence: null, extra: null };
   const absence = rows.find(row => row.kind !== 'cover_in' && row.kind !== 'cover_out');
-  return { planned: base, cover: null, absence: (absence?.kind as AbsenceKind | undefined) ?? null };
+  return { planned: base, cover: null, absence: (absence?.kind as AbsenceKind | undefined) ?? null, extra: null };
 }

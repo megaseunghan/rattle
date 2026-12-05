@@ -62,12 +62,16 @@ export interface CoverAcceptSheetProps {
   onClose: () => void;
 }
 
+/** 수락하려던 요청이 그사이 닫혔을 때(버튼을 막은 이유) */
+export const COVER_CLOSED_TEXT = '이미 다른 분이 수락했거나 취소된 요청이에요.';
+
 export function CoverAcceptSheet({ request, saving, stillOpen, message, onAccept, onClose }: CoverAcceptSheetProps) {
   const name = request?.requester_name || '동료';
   return <WorkSheet visible={!!request} title={request ? `${coverWhen(request)}\n${name} 님 대신 근무할까요?` : ''} onClose={() => { if (!saving) onClose(); }}>
     {request && <View>
       <Text style={s.body}>수락하면 내 근무표에 이 날이 더해지고, {name} 님과 사장님·점장님에게 알려요.</Text>
       {!!message && <Text style={s.error} accessibilityLiveRegion="polite">{message}</Text>}
+      {!message && !stillOpen && <Text style={s.closed} accessibilityLiveRegion="polite">{COVER_CLOSED_TEXT}</Text>}
       <Buttons left="닫기" right="수락하기" saving={saving} rightDisabled={!stillOpen} onLeft={onClose} onRight={onAccept} />
     </View>}
   </WorkSheet>;
@@ -137,4 +141,5 @@ const s = StyleSheet.create({
   buttonText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.md, color: Colors.gray700 },
   primaryText: { color: Colors.white },
   error: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, lineHeight: 21, color: Colors.danger, marginTop: 12 },
+  closed: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, lineHeight: 21, color: Colors.gray600, marginTop: 12 },
 });

@@ -42,6 +42,12 @@ export function isBreakDraftChanged(rule: StoreBreakRule | null, draft: BreakDra
   return draft.enabled && (rule.min4_minutes !== draft.min4 || rule.min8_minutes !== draft.min8);
 }
 
+/** 시트를 연 뒤 값을 바꿨는지(닫을 때 버릴지 묻는 기준). 처음 정할 때는 기본값과 비교한다. */
+export function isBreakDraftEdited(rule: StoreBreakRule | null, draft: BreakDraft): boolean {
+  const start = initialBreakDraft(rule);
+  return start.enabled !== draft.enabled || start.min4 !== draft.min4 || start.min8 !== draft.min8;
+}
+
 export function isBreakMinutesValid(minutes: number): boolean {
   return Number.isInteger(minutes) && minutes >= 0 && minutes <= 180;
 }

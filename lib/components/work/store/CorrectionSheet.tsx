@@ -78,6 +78,9 @@ export interface CorrectionSheetProps {
 
 interface Confirming { id: string; name: string; workDate: string; preview: ChangePreview }
 
+/** 전·후를 받지 못했을 때(서버가 확인 필요 오류로만 알려 옴): 시간·금액 줄만 감추고 확인 요청은 보낼 수 있게 한다. */
+const NO_PREVIEW: ChangePreview = { before_minutes: null, after_minutes: null, before_gross: null, after_gross: null };
+
 /** 확인 요청 화면 상태: 보내는 중 → 보냄/바로 반영/실패/모름 */
 function confirmStatus(outcome: ReviewOutcomeV2): ConfirmStatus {
   if (outcome === 'saving') return 'sending';
@@ -95,9 +98,9 @@ export function CorrectionSheet({ visible, rows, managerEmployeeId, isOwner, out
   useEffect(() => { if (!visible) { setRejecting(null); setNote(''); setConfirming(null); } }, [visible]);
   // v2가 confirm_required를 돌려주면 그 요청의 이름·날짜를 붙잡아 둔다(보낸 뒤 목록에서 빠져도 화면을 유지).
   useEffect(() => {
-    if (outcome.outcome !== 'confirm_required' || !outcome.preview || !onSendConfirm) return;
+    if (outcome.outcome !== 'confirm_required' || !onSendConfirm) return;
     const row = rows.find(item => item.id === outcome.id);
-    if (row) setConfirming({ id: row.id, name: row.employee?.name ?? '직원', workDate: requestDate(row), preview: outcome.preview });
+    if (row) setConfirming({ id: row.id, name: row.employee?.name ?? '직원', workDate: requestDate(row), preview: outcome.preview ?? NO_PREVIEW });
   }, [outcome.outcome, outcome.id, outcome.preview]); // eslint-disable-line react-hooks/exhaustive-deps
   const today = kstDate();
   const busy = outcome.outcome === 'saving';

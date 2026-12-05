@@ -13,10 +13,12 @@
 -- 바꾸는 것:
 --   1) employees: probation_contract_1y·probation_simple_labor(수습 조건 두 질문, NULL=답 안 함)·resigned_on(마지막 근무일).
 --      직원 수정 길(RLS·트리거)은 그대로다. 점장 본인 직원 행은 기존 가드가 연락처·계좌 밖의 칸을 막으므로 이 칸도 사장만 바꾼다.
+--      다시 채용(is_active false→true)하면 resigned_on을 비운다(BEFORE UPDATE OF is_active 트리거).
 --   2) payroll: weekly_rest_pay(NULL=아직 안 더함, 0원과 다르다)·weekly_rest_snapshot(더할 때의 서버 주별 계산)·
 --      weekly_rest_confirmed_by/_at·weekly_rest_edited·paid_absence_pay(기본 0)·absence_snapshot·first_settled_at.
 --      이 칸들은 서버 함수만 쓴다(앱 직접 쓰기 거절 PAYROLL_SERVER_OWNED). first_settled_at은 처음 정산 완료될 때 채우고 비우지 않는다.
---      이미 정산된 줄은 settled_at으로 한 번 채운다(이 백필 문장만 payroll 트리거를 잠시 끄고 돈다 — 정산이 풀리지 않게).
+--      백필: 지금 정산된 줄은 settled_at으로, 정산됐다가 풀린 줄은 급여 변경 이력(payroll_work_history, 20261016부터 남음)의
+--      첫 정산 기록으로 채운다. 이력이 생기기 전에 정산했다가 풀린 달은 알 수 없어 비어 있다(이 백필 문장만 payroll 트리거를 잠시 끈다).
 --   3) 파트타이머 명세 금액 검증: gross = 일별 근무 합계 + paid_absence_pay + coalesce(weekly_rest_pay, 0).
 --      새 칸이 모두 0/NULL이면 예전과 같은 결과다. 일별 근무 금액 제약·daily_work_snapshot 모양은 그대로다.
 --      검증할 때(정산 포함) absence_snapshot·paid_absence_pay가 지금 예외와 같아야 하고(아니면 DAILY_WORK_REVIEW_REQUIRED),
@@ -30,16 +32,19 @@
 --   7) apply_daily_payroll: 유급 승인 결근 금액·absence_snapshot을 함께 저장한다. 더한 주휴가 지금 계산과 같고 앱이 그 금액을 포함한
 --      세전을 보내면 유지하고, 주휴를 뺀 세전을 보내면 주휴 확인을 푼다.
 --   8) set_daily_break_waived: '정산된 적 있음'을 first_settled_at 기준으로 본다(20261206120000의 TODO).
+--   9) get_payroll_close_gaps의 needs_reapply(지금 정산하면 막히는 정산 전 명세)와 get_paid_absence_total(유급 결근 합계 미리 계산).
 -- 바꾸지 않는 것: get_financial_summaries_v2·get_daily_labor_sources(주휴·유급 결근·공제는 명세 gross로 손익에 따라간다),
 --   prepare_payroll_work, 점장 본인 급여 가드, daily_work_month_snapshot, 이미 작성된 월 명세 금액.
 -- 적용 시작: 쉰 날·주휴·공제·유급 결근 계산은 private.absence_rules_start()(기본 2027-01-01) 이후 근무일만 본다.
 --   주휴는 주의 일요일이 시작일 이후인 주부터(그 주의 시작일 전 날짜는 개근으로 본다).
 -- 오류(고정 코드): PAYROLL_CLOSE_FORBIDDEN·REST_DAY_FORBIDDEN·WEEKLY_REST_FORBIDDEN·PAYROLL_SERVER_OWNED(42501),
 --   REST_DAY_INVALID·WEEKLY_REST_INVALID·INVALID_YEAR_MONTH(22023), REST_DAY_NOT_CANDIDATE(P0002),
---   PAYROLL_SETTLED_REDUCTION·WEEKLY_REST_CHANGED(55000), REGULAR_SNAPSHOT_DEDUCTION_MISMATCH(23514) + 기존 코드.
+--   PAYROLL_SETTLED_REDUCTION·WEEKLY_REST_CHANGED(55000),
+--   REGULAR_SNAPSHOT_DEDUCTION_MISMATCH·REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH(23514) + 기존 코드(DAILY_WORK_* 등).
+--   PAYROLL_SETTLED_REDUCTION은 한 번이라도 정산된 달에서 지금 계산과 같은 주휴를 줄이거나 빼는 confirm_weekly_rest·apply_daily_payroll에도 난다.
 -- 잠금: employees·payroll에 칸·검사 추가(짧은 ACCESS EXCLUSIVE). 백필은 payroll 트리거를 이 트랜잭션 안에서만 끈다. 5초 안에 못 잡으면 멈춘다.
 -- 재실행: 칸 IF NOT EXISTS, 검사 이름 확인 뒤 추가, 함수 CREATE OR REPLACE, 트리거 DROP IF EXISTS 뒤 생성, 백필은 비어 있는 줄만.
--- 원격 적용은 별도 승인 필요. 적용 순서: 100000 → 110000 → 120000 → 이 파일 → 140000 → 150000.
+-- 원격 적용은 별도 승인 필요. 적용 순서: 100000 → 110000 → 120000 → 이 파일 → 140000 → 150000 → 160000.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -57,6 +62,20 @@ END $$;
 COMMENT ON COLUMN public.employees.probation_contract_1y IS '수습 조건: 계약이 1년 이상인가(NULL=답 안 함)';
 COMMENT ON COLUMN public.employees.probation_simple_labor IS '수습 조건: 설거지·주방 보조 같은 단순 업무만 하는가(NULL=답 안 함)';
 COMMENT ON COLUMN public.employees.resigned_on IS '마지막 근무일(퇴사 처리 때 받음). 정규직 그 달은 이 날까지 날짜로 나눠 계산';
+
+-- 다시 채용(is_active false → true)하면 마지막 근무일을 비운다. 남겨 두면 재입사 뒤 기록·정산이 그 날짜에 막힌다.
+-- 비활성 상태에서 resigned_on만 넣거나 고치는 수정은 건드리지 않는다. BEFORE 트리거라 이름 순서상 점장 본인 행 판정(a_…) 뒤에 돌고,
+-- 출퇴근 휴대폰 트리거(track_attendance_device_*·revoke_attendance_devices_on_resign)는 AFTER라 서로 영향이 없다.
+CREATE OR REPLACE FUNCTION private.clear_resigned_on_rehire() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF NOT OLD.is_active AND NEW.is_active THEN NEW.resigned_on := NULL; END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION private.clear_resigned_on_rehire() FROM PUBLIC, anon, authenticated, service_role;
+DROP TRIGGER IF EXISTS employees_rehire_clear_resigned_on ON public.employees;
+CREATE TRIGGER employees_rehire_clear_resigned_on BEFORE UPDATE OF is_active ON public.employees
+  FOR EACH ROW EXECUTE FUNCTION private.clear_resigned_on_rehire();
 
 ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS weekly_rest_pay numeric(12,0);
 ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS weekly_rest_snapshot jsonb;
@@ -329,13 +348,34 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
 $$;
 
 -- ── 5. 명세 검증·쓰기 ─────────────────────────────────────────────────
+-- 파트타이머 명세를 지금 정산하면 DAILY_WORK_REVIEW_REQUIRED로 막히는지(= '월 급여에 다시 반영' 필요).
+-- 아래 검증 트리거와 빠진 것 목록(needs_reapply)이 같은 함수를 쓴다. 주휴만 바뀐 것(WEEKLY_REST_CHANGED)은 넣지 않는다.
+--   · 일별 명세 스냅샷이 없는데 그 달 일별 근무가 있음, 또는 스냅샷 ≠ 지금 일별 근무(빈 달·승인 전 줄 포함)
+--   · 예외 복사(absence_snapshot)·유급 결근 금액(paid_absence_pay)이 지금 예외와 다름
+CREATE OR REPLACE FUNCTION private.daily_payroll_needs_reapply(p public.payroll) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+DECLARE expected jsonb; abs jsonb;
+BEGIN
+  IF p.daily_work_snapshot IS NULL THEN
+    RETURN EXISTS (SELECT 1 FROM public.payroll_daily_work w WHERE w.employee_id = p.employee_id AND to_char(w.work_date, 'YYYY-MM') = p.year_month);
+  END IF;
+  expected := public.daily_work_month_snapshot(p.employee_id, p.year_month);
+  IF expected = '[]'::jsonb OR p.daily_work_snapshot IS DISTINCT FROM expected
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(expected) x WHERE x->>'status' <> 'approved') THEN
+    RETURN true;
+  END IF;
+  abs := private.payroll_absence_snapshot(p.employee_id, p.year_month);
+  RETURN p.absence_snapshot IS DISTINCT FROM abs OR p.paid_absence_pay IS DISTINCT FROM private.paid_absence_total(abs);
+END $$;
+
 -- 파트타이머 명세 검증(20261027011000 유일 정의 바탕). 바뀐 점: gross 식에 paid_absence_pay·weekly_rest_pay를 더하고,
 -- 바꾸지 않은 저장(정산 해제 등) 판정에 새 칸을 넣고, 전체 검증 때 예외 복사·유급 결근 금액·더한 주휴가 지금과 같은지 본다.
+-- '다시 반영 필요' 판정은 private.daily_payroll_needs_reapply 한 곳에 둔다(예전 판정 두 줄 + 예외 복사 판정).
 CREATE OR REPLACE FUNCTION public.validate_daily_payroll_snapshot() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
-DECLARE expected jsonb; total_minutes integer; total_gross numeric; abs jsonb;
+DECLARE expected jsonb; total_minutes integer; total_gross numeric;
 BEGIN
- IF NEW.is_settled AND EXISTS(SELECT 1 FROM public.payroll_daily_work WHERE employee_id=NEW.employee_id AND to_char(work_date,'YYYY-MM')=NEW.year_month) AND NEW.daily_work_snapshot IS NULL THEN RAISE EXCEPTION 'DAILY_WORK_REVIEW_REQUIRED'; END IF;
  IF NEW.daily_work_snapshot IS NULL THEN
+   IF NEW.is_settled AND private.daily_payroll_needs_reapply(NEW) THEN RAISE EXCEPTION 'DAILY_WORK_REVIEW_REQUIRED'; END IF;
    IF TG_OP='UPDATE' AND OLD.daily_work_snapshot IS NOT NULL THEN RAISE EXCEPTION 'DAILY_PAYROLL_LEGACY_OVERWRITE'; END IF;
    RETURN NEW;
  END IF;
@@ -345,14 +385,11 @@ BEGIN
  AND NEW.paid_absence_pay IS NOT DISTINCT FROM OLD.paid_absence_pay AND NEW.weekly_rest_pay IS NOT DISTINCT FROM OLD.weekly_rest_pay
  AND NEW.absence_snapshot IS NOT DISTINCT FROM OLD.absence_snapshot AND NEW.weekly_rest_snapshot IS NOT DISTINCT FROM OLD.weekly_rest_snapshot THEN RETURN NEW; END IF;
  PERFORM 1 FROM public.employees WHERE id=NEW.employee_id FOR UPDATE;
+ IF private.daily_payroll_needs_reapply(NEW) THEN RAISE EXCEPTION 'DAILY_WORK_REVIEW_REQUIRED'; END IF;
  expected:=public.daily_work_month_snapshot(NEW.employee_id,NEW.year_month);
- IF expected='[]'::jsonb OR NEW.daily_work_snapshot IS DISTINCT FROM expected OR EXISTS(SELECT 1 FROM jsonb_array_elements(expected) x WHERE x->>'status'<>'approved') THEN RAISE EXCEPTION 'DAILY_WORK_REVIEW_REQUIRED'; END IF;
  SELECT sum((x->>'worked_minutes')::integer),sum((x->>'gross')::numeric) INTO total_minutes,total_gross FROM jsonb_array_elements(expected) x;
  IF NEW.worked_minutes IS DISTINCT FROM total_minutes OR NEW.gross IS DISTINCT FROM total_gross + NEW.paid_absence_pay + coalesce(NEW.weekly_rest_pay,0)
  OR NEW.applied_hourly_wage IS NOT NULL OR NEW.work_submission_id IS NOT NULL THEN RAISE EXCEPTION 'DAILY_PAYROLL_TOTAL_MISMATCH'; END IF;
- -- 유급 결근·예외 복사는 지금 예외와 같아야 한다(다르면 '월 급여에 다시 반영'). 시작일 전 달은 둘 다 비어 있어 예전과 같다.
- abs:=private.payroll_absence_snapshot(NEW.employee_id,NEW.year_month);
- IF NEW.absence_snapshot IS DISTINCT FROM abs OR NEW.paid_absence_pay IS DISTINCT FROM private.paid_absence_total(abs) THEN RAISE EXCEPTION 'DAILY_WORK_REVIEW_REQUIRED'; END IF;
  IF NOT private.weekly_rest_is_current(NEW,private.kst_today(now())) THEN RAISE EXCEPTION 'WEEKLY_REST_CHANGED' USING ERRCODE='55000'; END IF;
  RETURN NEW;
 END $$;
@@ -360,7 +397,8 @@ REVOKE ALL ON FUNCTION public.validate_daily_payroll_snapshot() FROM PUBLIC,anon
 
 -- 일별 근무 합계를 월 명세에 반영(20261027011000 유일 정의 바탕). 바뀐 점: 유급 승인 결근 금액·예외 복사를 함께 저장하고
 -- 세전 검증을 '일별 합계 + 유급 결근(+ 유지하는 주휴)'로 한다. 더한 주휴는 지금 계산과 같고 앱이 그 금액을 포함한 세전을 보낼 때만
--- 유지하고, 아니면 확인을 푼다(주휴는 confirm_weekly_rest로 다시 더한다).
+-- 유지하고, 아니면 확인을 푼다(주휴는 confirm_weekly_rest로 다시 더한다). 단 주휴가 지금 계산과 같은데(바뀌지 않음) 빼려는 세전이고
+-- 그 달이 한 번이라도 정산됐으면 PAYROLL_SETTLED_REDUCTION으로 막는다.
 CREATE OR REPLACE FUNCTION public.apply_daily_payroll(p_employee_id uuid,p_year_month text,p_snapshot jsonb,p_calculated jsonb,p_revision integer DEFAULT NULL)
 RETURNS public.payroll LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE e public.employees; prior public.payroll; saved public.payroll; calc public.payroll; expected jsonb; minutes integer; amount numeric; deductions numeric;
@@ -378,8 +416,12 @@ BEGIN
  IF EXISTS(SELECT 1 FROM jsonb_array_elements(coalesce(abs,'[]'::jsonb)) x WHERE x->>'kind'='absence_approved' AND (x->>'is_paid')::boolean AND x->'paid_amount'='null'::jsonb) THEN RAISE EXCEPTION 'DAILY_WORK_RATE_REQUIRED'; END IF;
  paid:=private.paid_absence_total(abs);
  calc:=jsonb_populate_record(NULL::public.payroll,p_calculated);
- IF prior.weekly_rest_pay IS NOT NULL AND calc.gross IS NOT DISTINCT FROM amount+paid+prior.weekly_rest_pay
- AND private.weekly_rest_is_current(prior,private.kst_today(now())) THEN keep_rest:=true; END IF;
+ IF prior.weekly_rest_pay IS NOT NULL AND private.weekly_rest_is_current(prior,private.kst_today(now())) THEN
+  IF calc.gross IS NOT DISTINCT FROM amount+paid+prior.weekly_rest_pay THEN keep_rest:=true;
+  -- 지금 계산과 같은 주휴를 빼는 세전은, 한 번이라도 정산된 달이면 급여를 줄이는 것이라 막는다(주휴가 바뀐 뒤면 풀린다).
+  ELSIF prior.weekly_rest_pay>0 AND private.payroll_settled_once(e.id,p_year_month) THEN RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE='55000';
+  END IF;
+ END IF;
  total:=amount+paid+CASE WHEN keep_rest THEN prior.weekly_rest_pay ELSE 0 END;
  IF calc.gross IS DISTINCT FROM total THEN RAISE EXCEPTION 'DAILY_PAYROLL_TOTAL_MISMATCH'; END IF;
  IF EXISTS(SELECT 1 FROM jsonb_each_text(jsonb_build_object('taxable',calc.taxable_base,'np',calc.national_pension,'hi',calc.health_insurance,'lt',calc.long_term_care,'ei',calc.employment_insurance,'it',calc.income_tax,'ltax',calc.local_income_tax,'wh',calc.withholding_tax,'net',calc.net_pay)) x WHERE x.value IS NULL OR x.value::numeric<0 OR x.value::numeric>=1000000000000 OR x.value::numeric<>trunc(x.value::numeric) OR x.value IN ('NaN','Infinity','-Infinity')) THEN RAISE EXCEPTION 'DAILY_PAYROLL_INVALID_DEDUCTIONS'; END IF;
@@ -412,25 +454,41 @@ $$;
 REVOKE ALL ON FUNCTION public.regular_snapshot_gross(jsonb,date) FROM PUBLIC,anon;
 GRANT EXECUTE ON FUNCTION public.regular_snapshot_gross(jsonb,date) TO authenticated;
 
+-- 정규직 스냅샷이 지금 직원·예외와 어긋나는지(빠진 것 목록의 needs_reapply와 검증 트리거가 같이 쓴다).
+--   'employment_end': 마지막 근무일(employees.resigned_on) 뒤 날짜가 days에 있음(1판·2판 모두).
+--   'deduction': deducted 날짜 ≠ 그 직원 그 달의 살아 있는 공제 예외(deduct_pay) 날짜. 맞으면 NULL.
+CREATE OR REPLACE FUNCTION private.regular_snapshot_mismatch(p_employee_id uuid, p_year_month text, p_snapshot jsonb) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+  WITH days AS (SELECT x FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_snapshot->'days') = 'array' THEN p_snapshot->'days' ELSE '[]'::jsonb END) x)
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM days JOIN public.employees e ON e.id = p_employee_id
+      WHERE e.resigned_on IS NOT NULL AND (days.x->>'date')::date > e.resigned_on) THEN 'employment_end'
+    WHEN (SELECT coalesce(array_agg((x->>'date')::date ORDER BY (x->>'date')::date), '{}') FROM days WHERE x->>'deducted' = 'true')
+      IS DISTINCT FROM (SELECT coalesce(array_agg(w.work_date ORDER BY w.work_date), '{}') FROM public.schedule_day_exceptions w
+        WHERE w.employee_id = p_employee_id AND w.revoked_at IS NULL AND w.deduct_pay AND to_char(w.work_date, 'YYYY-MM') = btrim(p_year_month))
+      THEN 'deduction'
+  END;
+$$;
+
 -- 정규직 스냅샷 검증(20261027010000 유일 정의 바탕). 1판 검사는 그대로다. 더한 것:
---   · 2판: employment_start(날짜), employment_end(없거나 그 달 날짜), 퇴사일(employment_end·employees.resigned_on) 뒤 날짜 없음,
---     deducted는 true만, 공제 날짜 = 그 직원 그 달의 살아 있는 공제 예외(deduct_pay) 날짜.
---   · 1판이라도 그 달에 살아 있는 공제 예외가 있으면 거절(예전 설치본이 공제를 빠뜨리고 저장하지 않게).
---   · 정산 완료로 바뀔 때는 스냅샷이 그대로여도 공제 날짜 일치를 다시 본다(답이 바뀐 뒤 그대로 정산하지 않게).
-CREATE OR REPLACE FUNCTION public.validate_regular_snapshot() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$
-DECLARE d jsonb; seen date[]:='{}'; work_day date; v text; snap jsonb; emp_end date; snap_end date; want date[]; got date[];
+--   · 2판: employment_start(날짜), employment_end(없거나 그 달 날짜), employment_end 뒤 날짜 없음, deducted는 true만.
+--   · 1판·2판 모두: 마지막 근무일(resigned_on) 뒤 날짜가 있으면 REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH,
+--     공제 날짜 ≠ 그 달의 살아 있는 공제 예외(deduct_pay) 날짜면 REGULAR_SNAPSHOT_DEDUCTION_MISMATCH
+--     (1판이라도 공제 예외가 있으면 거절해 예전 설치본이 공제를 빠뜨리고 저장하지 않게).
+--   · 정산 완료로 바뀔 때는 스냅샷이 그대로여도 위 두 가지를 다시 본다(답·퇴사일이 바뀐 뒤 그대로 정산하지 않게).
+--   · 예외·직원 행을 RLS와 무관하게 읽도록 SECURITY DEFINER(읽기만 한다).
+CREATE OR REPLACE FUNCTION public.validate_regular_snapshot() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
+DECLARE d jsonb; seen date[]:='{}'; work_day date; v text; snap jsonb; snap_end date; mm text;
 BEGIN
  IF TG_OP='UPDATE' AND OLD.regular_wage_snapshot IS NOT NULL AND NEW.regular_wage_snapshot IS NULL THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_LEGACY_OVERWRITE'; END IF;
  IF NEW.regular_wage_snapshot IS NULL THEN RETURN NEW; END IF;
  IF to_jsonb(NEW)->'daily_work_snapshot' IS NOT NULL AND to_jsonb(NEW)->'daily_work_snapshot'<>'null'::jsonb THEN RAISE EXCEPTION 'PAYROLL_SNAPSHOT_TYPE_CONFLICT'; END IF;
  snap:=NEW.regular_wage_snapshot; v:=snap->>'version';
- SELECT coalesce(array_agg(x.work_date ORDER BY x.work_date),'{}') INTO want FROM public.schedule_day_exceptions x
-  WHERE x.employee_id=NEW.employee_id AND x.revoked_at IS NULL AND x.deduct_pay AND to_char(x.work_date,'YYYY-MM')=btrim(NEW.year_month);
  IF TG_OP='UPDATE' AND snap IS NOT DISTINCT FROM OLD.regular_wage_snapshot AND NEW.gross IS NOT DISTINCT FROM OLD.gross THEN
   IF NEW.is_settled AND NOT OLD.is_settled THEN
-   SELECT coalesce(array_agg((x->>'date')::date ORDER BY (x->>'date')::date),'{}') INTO got
-    FROM jsonb_array_elements(CASE WHEN jsonb_typeof(snap->'days')='array' THEN snap->'days' ELSE '[]'::jsonb END) x WHERE x->>'deducted'='true';
-   IF got IS DISTINCT FROM want THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH' USING ERRCODE='23514'; END IF;
+   mm:=private.regular_snapshot_mismatch(NEW.employee_id,NEW.year_month,snap);
+   IF mm='employment_end' THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH' USING ERRCODE='23514'; END IF;
+   IF mm='deduction' THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH' USING ERRCODE='23514'; END IF;
   END IF;
   RETURN NEW;
  END IF;
@@ -441,23 +499,23 @@ BEGIN
   OR (snap ? 'employment_end' AND snap->'employment_end'<>'null'::jsonb AND ((snap->>'employment_end') !~ '^\d{4}-\d{2}-\d{2}$'
    OR to_char((snap->>'employment_end')::date,'YYYY-MM')<>btrim(NEW.year_month))) THEN RAISE EXCEPTION 'INVALID_REGULAR_SNAPSHOT'; END IF;
   snap_end:=CASE WHEN snap->'employment_end' IS NULL OR snap->'employment_end'='null'::jsonb THEN NULL ELSE (snap->>'employment_end')::date END;
-  SELECT resigned_on INTO emp_end FROM public.employees WHERE id=NEW.employee_id;
  END IF;
  FOR d IN SELECT value FROM jsonb_array_elements(snap->'days') LOOP
    work_day:=(d->>'date')::date;
    IF work_day IS NULL OR to_char(work_day,'YYYY-MM')<>btrim(NEW.year_month) OR work_day=ANY(seen)
    OR (d->>'base_salary') IS NULL OR (d->>'non_taxable') IS NULL OR (d->>'non_taxable')::numeric<0 OR (d->>'non_taxable')::numeric::text IN ('NaN','Infinity','-Infinity') OR (d->>'factor') IS NULL OR (d->>'base_salary')::numeric<0 OR (d->>'factor')::numeric<0
    OR (d->>'base_salary')::numeric::text IN ('NaN','Infinity','-Infinity') OR (d->>'factor')::numeric::text IN ('NaN','Infinity','-Infinity') THEN RAISE EXCEPTION 'INVALID_REGULAR_SNAPSHOT'; END IF;
-   IF v='2' AND ((d ? 'deducted' AND d->'deducted'<>'true'::jsonb) OR work_day>snap_end OR work_day>emp_end) THEN RAISE EXCEPTION 'INVALID_REGULAR_SNAPSHOT'; END IF;
+   IF v='2' AND ((d ? 'deducted' AND d->'deducted'<>'true'::jsonb) OR work_day>snap_end) THEN RAISE EXCEPTION 'INVALID_REGULAR_SNAPSHOT'; END IF;
    IF v='1' AND d ? 'deducted' THEN RAISE EXCEPTION 'INVALID_REGULAR_SNAPSHOT'; END IF;
    seen:=array_append(seen,work_day);
  END LOOP;
- SELECT coalesce(array_agg((x->>'date')::date ORDER BY (x->>'date')::date),'{}') INTO got
-  FROM jsonb_array_elements(snap->'days') x WHERE x->>'deducted'='true';
- IF got IS DISTINCT FROM want THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH' USING ERRCODE='23514'; END IF;
+ mm:=private.regular_snapshot_mismatch(NEW.employee_id,NEW.year_month,snap);
+ IF mm='employment_end' THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH' USING ERRCODE='23514'; END IF;
+ IF mm='deduction' THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH' USING ERRCODE='23514'; END IF;
  IF public.regular_snapshot_gross(snap,NULL) IS DISTINCT FROM NEW.gross THEN RAISE EXCEPTION 'REGULAR_SNAPSHOT_GROSS_MISMATCH'; END IF;
  RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION public.validate_regular_snapshot() FROM PUBLIC,anon,authenticated;
 
 -- 서버 칸은 앱이 직접 쓰지 못한다(서버 함수 안은 current_user가 함수 소유자라 통과). 바뀌지 않은 값을 함께 보내는 것은 허용.
 CREATE OR REPLACE FUNCTION private.guard_payroll_server_columns() RETURNS trigger
@@ -504,7 +562,7 @@ DROP TRIGGER IF EXISTS z_payroll_server_fill ON public.payroll;
 CREATE TRIGGER z_payroll_server_fill BEFORE INSERT OR UPDATE ON public.payroll
   FOR EACH ROW EXECUTE FUNCTION private.fill_payroll_server_columns();
 
--- 백필: 지금 정산된 줄의 first_settled_at = settled_at. 이 문장이 정산을 풀거나(prepare_payroll_work) 다른 검증을 돌리지 않게
+-- 백필: 지금 정산된 줄의 first_settled_at = settled_at, 풀린 줄은 급여 변경 이력의 첫 정산(이력 시작 전 것은 알 수 없음). 이 문장이 정산을 풀거나(prepare_payroll_work) 다른 검증을 돌리지 않게
 -- 이 트랜잭션 안에서만 사용자 트리거를 끄고 다시 켠다(켜져 있던 것만). 다시 실행하면 비어 있는 줄만 채운다.
 DO $$
 DECLARE t text; enabled text[];
@@ -514,15 +572,26 @@ BEGIN
   FOREACH t IN ARRAY enabled LOOP EXECUTE format('ALTER TABLE public.payroll DISABLE TRIGGER %I', t); END LOOP;
   UPDATE public.payroll SET first_settled_at = coalesce(settled_at, updated_at, now())
     WHERE first_settled_at IS NULL AND (is_settled OR settled_at IS NOT NULL);
+  -- 정산됐다가 풀린 달: 급여 변경 이력(새 값이 정산 완료인 가장 이른 기록)으로 채운다. 같은 직원·같은 달이면 명세를 다시 만든 경우도 포함.
+  IF to_regclass('public.payroll_work_history') IS NOT NULL THEN
+    UPDATE public.payroll p SET first_settled_at = h.first_at
+    FROM (SELECT hh.store_id, hh.employee_id, btrim(hh.year_month) AS year_month,
+            min(coalesce((hh.new_record->>'settled_at')::timestamptz, hh.changed_at)) AS first_at
+          FROM public.payroll_work_history hh
+          WHERE hh.employee_id IS NOT NULL AND hh.new_record->>'is_settled' = 'true'
+          GROUP BY hh.store_id, hh.employee_id, btrim(hh.year_month)) h
+    WHERE p.first_settled_at IS NULL AND h.store_id = p.store_id AND h.employee_id = p.employee_id AND h.year_month = btrim(p.year_month);
+  END IF;
   FOREACH t IN ARRAY enabled LOOP EXECUTE format('ALTER TABLE public.payroll ENABLE TRIGGER %I', t); END LOOP;
 END $$;
 
 -- 일별 근무·날짜별 예외가 바뀌면 영향받는 달의 정산을 푼다(정산만 푸는 서버 해제, 금액 칸은 그대로).
 --   · 일별 근무: 그 주와 다음 4주(직전 4주 평균에 들어감)의 일요일이 든 달 중, 주휴를 더해 둔 명세만(그 날짜의 달은 기존 흐름이 푼다).
---   · 예외(적용 시작일 이후): 그 날짜의 달(유급 결근·공제·예외 복사) + 위와 같은 주휴 달.
+--   · 예외(적용 시작일 이후): 그 날짜의 달(파트타이머이거나 하루치 공제가 걸린 줄만) + 위와 같은 주휴 달.
+--   · 직원 행이 이미 없으면(연쇄 삭제) 건너뛴다.
 CREATE OR REPLACE FUNCTION private.absence_change_unsettle() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
-DECLARE r jsonb; d date; emp uuid; rest_months text[]; v_start date := private.absence_rules_start();
+DECLARE r jsonb; d date; emp uuid; emp_type text; rest_months text[]; v_start date := private.absence_rules_start();
 BEGIN
   -- 두 표가 같은 함수를 쓰므로 칸은 jsonb로 읽는다(일별 근무는 금액에 영향 주는 칸만 비교).
   IF TG_OP = 'UPDATE' AND (CASE WHEN TG_TABLE_NAME = 'payroll_daily_work'
@@ -537,12 +606,18 @@ BEGIN
     CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END]) x WHERE x IS NOT NULL LOOP
     d := (r->>'work_date')::date; emp := (r->>'employee_id')::uuid;
     IF d IS NULL OR emp IS NULL OR d + 34 < v_start THEN CONTINUE; END IF;
+    -- 직원 행이 이미 지워졌으면(연쇄 삭제 중) 풀 명세도 없다.
+    SELECT e.employment_type INTO emp_type FROM public.employees e WHERE e.id = emp;
+    IF NOT FOUND THEN CONTINUE; END IF;
     SELECT array_agg(DISTINCT to_char(private.week_monday(d) + 6 + 7 * k, 'YYYY-MM')) INTO rest_months
       FROM generate_series(0, 4) k WHERE private.week_monday(d) + 6 + 7 * k >= v_start;
     UPDATE public.payroll p SET is_settled = false, settled_at = NULL
       WHERE p.employee_id = emp AND p.is_settled
         AND ((p.year_month = ANY (coalesce(rest_months, '{}')) AND p.weekly_rest_pay IS NOT NULL)
-          OR (TG_TABLE_NAME = 'schedule_day_exceptions' AND d >= v_start AND p.year_month = to_char(d, 'YYYY-MM')));
+          -- 예외로 그 날짜의 달을 푸는 것은 금액이 바뀔 수 있는 경우만: 파트타이머(유급 결근·예외 복사), 또는 하루치 공제가 걸린 줄.
+          -- 정규직의 대타·공제 없는 결근·매장 쉰 날은 월급이 그대로라 풀지 않는다(점장이 대타를 받아도 본인 명세가 풀리지 않게).
+          OR (TG_TABLE_NAME = 'schedule_day_exceptions' AND d >= v_start AND p.year_month = to_char(d, 'YYYY-MM')
+            AND (emp_type = 'part_time' OR coalesce((r->>'deduct_pay')::boolean, false))));
   END LOOP;
   RETURN NULL;
 END $$;
@@ -584,12 +659,24 @@ BEGIN
         ORDER BY x.work_date, x.employee_id), '[]'::jsonb)
       FROM public.schedule_day_exceptions x JOIN public.employees e ON e.id = x.employee_id AND e.store_id = p_store_id
       WHERE x.revoked_at IS NULL AND x.kind IN ('absence_approved', 'absence_unexcused', 'store_closed')
-        AND x.work_date BETWEEN b.month_from AND b.month_to))
+        AND x.work_date BETWEEN b.month_from AND b.month_to),
+    -- 정산 전 명세 중 지금 정산하면 막히는 것(검증 트리거와 같은 함수). daily = 파트타이머 '월 급여에 다시 반영',
+    -- regular = 정규직 명세 다시 저장(공제 날짜·마지막 근무일이 지금과 다름). 주휴만 바뀐 것은 넣지 않는다.
+    'needs_reapply', (SELECT coalesce(jsonb_agg(jsonb_build_object('employee_id', n.employee_id, 'payroll_id', n.id, 'kind', n.kind)
+        ORDER BY n.employee_id, n.id), '[]'::jsonb)
+      FROM (SELECT p.employee_id, p.id, CASE
+          WHEN e.employment_type = 'part_time' AND private.daily_payroll_needs_reapply(p) THEN 'daily'
+          WHEN p.regular_wage_snapshot IS NOT NULL AND private.regular_snapshot_mismatch(p.employee_id, p.year_month, p.regular_wage_snapshot) IS NOT NULL THEN 'regular'
+        END AS kind
+        FROM public.payroll p JOIN public.employees e ON e.id = p.employee_id
+        WHERE p.store_id = p_store_id AND p.year_month = p_year_month AND NOT p.is_settled) n
+      WHERE n.kind IS NOT NULL))
   INTO result;
   RETURN result;
 END $$;
 
 -- 퇴근 없는 출근(파트타이머만): 그 기간·오늘 전 날짜의 유효한 출근 중 짝 퇴근이 없는 것. 정산 막기 트리거와 같은 기준.
+-- 쉰 날 후보와 같이 적용 시작일(absence_rules_start) 이후 근무 날짜만 본다(시작 전 달의 오래된 출근이 마감을 막지 않게).
 CREATE OR REPLACE FUNCTION private.open_clock_ins(p_store_id uuid, p_employee_id uuid, p_from date, p_to date, p_today date)
 RETURNS TABLE(employee_id uuid, work_date date, clock_in_at timestamptz, punch_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
@@ -601,7 +688,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
     AND (e.is_active OR (e.resigned_on IS NOT NULL AND p.work_date <= e.resigned_on))
   CROSS JOIN LATERAL public.attendance_shift_partner(p.id) pr
   WHERE (p_store_id IS NULL OR p.store_id = p_store_id) AND (p_employee_id IS NULL OR p.employee_id = p_employee_id)
-    AND p.kind = 'clock_in' AND p.work_date BETWEEN p_from AND least(p_to, p_today - 1)
+    AND p.kind = 'clock_in' AND p.work_date BETWEEN greatest(p_from, private.absence_rules_start()) AND least(p_to, p_today - 1)
     AND pr.kind IS DISTINCT FROM 'clock_out';
 $$;
 
@@ -769,6 +856,7 @@ END $$;
 -- 주휴 확인(더하기·고치기·풀기). 앱이 새 세전으로 공제를 다시 계산해 p_calculated로 보낸다(apply_daily_payroll과 같은 모양).
 -- 명세 바탕(일별 근무·예외 복사·세전 식)이 지금과 같아야 한다(아니면 WEEKLY_REST_CHANGED → 다시 반영·다시 불러오기).
 -- p_edited=false면 금액이 서버 계산 합계와 같아야 하고, true면 0 이상 아무 금액. p_amount NULL이면 확인을 푼다.
+-- 한 번이라도 정산된 달에서 지금 계산과 같은 주휴를 줄이거나 풀면 PAYROLL_SETTLED_REDUCTION(바뀐 뒤 다시 확인은 허용).
 CREATE OR REPLACE FUNCTION private.confirm_weekly_rest_on(p_payroll_id uuid, p_revision integer, p_amount numeric, p_edited boolean,
   p_calculated jsonb, p_today date) RETURNS public.payroll
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
@@ -804,6 +892,12 @@ BEGIN
      OR (NOT p_edited AND p_amount <> server_total)) THEN
     RAISE EXCEPTION 'WEEKLY_REST_INVALID' USING ERRCODE = '22023';
   END IF;
+  -- 한 번이라도 정산된 달에서, 지금 계산과 같은(다시 확인할 필요 없는) 주휴를 줄이거나 푸는 것은 막는다.
+  -- 근무·답이 바뀌어 주휴가 달라진 뒤(stale)의 다시 확인은 그대로 허용한다.
+  IF pr.weekly_rest_pay IS NOT NULL AND coalesce(p_amount, 0) < pr.weekly_rest_pay AND pr.weekly_rest_snapshot IS NOT DISTINCT FROM weeks
+     AND private.payroll_settled_once(e.id, pr.year_month) THEN
+    RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE = '55000';
+  END IF;
   new_gross := daily_total + pr.paid_absence_pay + coalesce(p_amount, 0);
   IF p_calculated IS NULL OR jsonb_typeof(p_calculated) <> 'object' THEN RAISE EXCEPTION 'WEEKLY_REST_INVALID' USING ERRCODE = '22023'; END IF;
   calc := jsonb_populate_record(NULL::public.payroll, p_calculated);
@@ -829,6 +923,26 @@ BEGIN
     weekly_rest_edited = p_amount IS NOT NULL AND p_edited
   WHERE id = pr.id RETURNING * INTO saved;
   RETURN saved;
+END $$;
+
+-- 유급 승인 결근 합계 미리 계산(앱이 apply_daily_payroll에 보낼 세전을 만들 때). 서버가 명세에 넣는 것과 같은 함수로 계산한다.
+-- 그날 시급을 모르면 DAILY_WORK_RATE_REQUIRED. 권한: 사장, 또는 본인이 아닌 점장(apply_daily_payroll의 점장 본인 제외와 같은 결과).
+CREATE OR REPLACE FUNCTION public.get_paid_absence_total(p_employee_id uuid, p_year_month text) RETURNS numeric
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+DECLARE e public.employees; abs jsonb;
+BEGIN
+  SELECT * INTO e FROM public.employees WHERE id = p_employee_id;
+  IF auth.uid() IS NULL OR e.id IS NULL OR e.employment_type <> 'part_time'
+     OR NOT coalesce(public.can_manage_employee_attendance(e.store_id, e.id), false) THEN
+    RAISE EXCEPTION 'DAILY_WORK_FORBIDDEN';
+  END IF;
+  IF p_year_month IS NULL OR p_year_month !~ '^\d{4}-(0[1-9]|1[0-2])$' THEN RAISE EXCEPTION 'DAILY_WORK_INVALID'; END IF;
+  abs := private.payroll_absence_snapshot(e.id, p_year_month);
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(abs, '[]'::jsonb)) x
+      WHERE x->>'kind' = 'absence_approved' AND (x->>'is_paid')::boolean AND x->'paid_amount' = 'null'::jsonb) THEN
+    RAISE EXCEPTION 'DAILY_WORK_RATE_REQUIRED';
+  END IF;
+  RETURN private.paid_absence_total(abs);
 END $$;
 
 CREATE OR REPLACE FUNCTION public.get_weekly_rest_estimates(p_store_id uuid, p_year_month text) RETURNS jsonb
@@ -892,6 +1006,7 @@ REVOKE ALL ON FUNCTION private.week_monday(date), private.month_bounds(text), pr
   private.payroll_absence_snapshot(uuid, text), private.paid_absence_total(jsonb), private.payroll_settled_once(uuid, text),
   private.rest_day_slot(uuid, date, date), private.rest_day_candidates(uuid, date, date, date),
   private.weekly_rest_for_period(uuid, date, date, date), private.weekly_rest_is_current(public.payroll, date),
+  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb),
   private.guard_payroll_server_columns(), private.fill_payroll_server_columns(), private.absence_change_unsettle(),
   private.get_payroll_close_gaps_on(uuid, text, date), private.open_clock_ins(uuid, uuid, date, date, date),
   private.answer_rest_day_on(uuid, date, text, boolean, boolean, date), private.answer_store_closed_day_on(uuid, date, date),
@@ -899,16 +1014,20 @@ REVOKE ALL ON FUNCTION private.week_monday(date), private.month_bounds(text), pr
   FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.get_payroll_close_gaps(uuid, text), public.answer_rest_day(uuid, date, text, boolean, boolean),
   public.answer_store_closed_day(uuid, date), public.get_weekly_rest_estimates(uuid, text),
-  public.confirm_weekly_rest(uuid, integer, numeric, boolean, jsonb), public.set_daily_break_waived(uuid, date, boolean)
+  public.confirm_weekly_rest(uuid, integer, numeric, boolean, jsonb), public.set_daily_break_waived(uuid, date, boolean),
+  public.get_paid_absence_total(uuid, text)
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.get_payroll_close_gaps(uuid, text), public.answer_rest_day(uuid, date, text, boolean, boolean),
   public.answer_store_closed_day(uuid, date), public.get_weekly_rest_estimates(uuid, text),
-  public.confirm_weekly_rest(uuid, integer, numeric, boolean, jsonb), public.set_daily_break_waived(uuid, date, boolean)
+  public.confirm_weekly_rest(uuid, integer, numeric, boolean, jsonb), public.set_daily_break_waived(uuid, date, boolean),
+  public.get_paid_absence_total(uuid, text)
   TO authenticated;
 COMMENT ON FUNCTION public.get_payroll_close_gaps(uuid, text) IS
-  '급여 마감 빠진 것: open_punches(파트타이머 퇴근 없는 출근), rest_days(답 안 한 쉰 날), store_closed_candidates, answered. 사장·점장';
+  '급여 마감 빠진 것: open_punches(파트타이머 퇴근 없는 출근), rest_days(답 안 한 쉰 날), store_closed_candidates, answered, needs_reapply(정산하면 막히는 정산 전 명세 [{employee_id,payroll_id,kind:daily|regular}]). 사장·점장';
 COMMENT ON FUNCTION public.answer_rest_day(uuid, date, text, boolean, boolean) IS
   '쉰 날 답(absence_approved·absence_unexcused, NULL=지우기). 답 바꾸기는 앞 줄 취소 + 새 줄. 사장 또는 본인이 아닌 점장';
+COMMENT ON FUNCTION public.get_paid_absence_total(uuid, text) IS
+  '유급 승인 결근 합계(파트타이머, 명세에 넣는 것과 같은 계산). 시급을 모르면 DAILY_WORK_RATE_REQUIRED. 사장 또는 본인이 아닌 점장';
 COMMENT ON FUNCTION public.answer_store_closed_day(uuid, date) IS '매장이 쉰 날: 그날 후보 각각 store_closed 한 줄. 답한 사람 수';
 COMMENT ON FUNCTION public.get_weekly_rest_estimates(uuid, text) IS
   '주휴 예상과 주별 내역(서버 계산). 관리자는 매장 전체, 직원은 본인. confirmed·confirmed_amount·edited·stale';

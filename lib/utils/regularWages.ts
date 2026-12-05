@@ -23,7 +23,7 @@ export interface RegularWageSnapshot {
   days: RegularWageDay[];
 }
 type WageEmployee = Pick<Employee, 'id' | 'store_id' | 'joined_at' | 'created_at' | 'base_salary' | 'hourly_wage' | 'non_taxable'>
-  & { resigned_on?: string | null };
+  & { resigned_on?: string | null; is_active?: boolean };
 const ISO_DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 function monthDayCount(yearMonth: string): number {
   const [year, month] = yearMonth.split('-').map(Number);
@@ -73,7 +73,8 @@ export interface RegularSnapshotOptions {
  * (lib/payroll/close.ts employedInMonth), 서버도 다른 달 퇴사일을 담은 스냅샷을 거절한다.
  */
 function employmentEndIn(employee: WageEmployee, yearMonth: string): string | null {
-  const end = employee.resigned_on;
+  // 다시 켜진 직원(재입사)은 예전 퇴사일이 남아 있어도 보지 않는다.
+  const end = employee.is_active === true ? null : employee.resigned_on;
   if (end == null) return null;
   if (!ISO_DATE.test(end)) throw new Error('INVALID_WAGE_PERIOD');
   if (end < `${yearMonth}-01`) throw new Error('EMPLOYMENT_ENDED');

@@ -9,7 +9,7 @@ import { usePayrollDeductionDraft } from '../../hooks/usePayrollDeductionDraft';
 import { deductionMode, monthWeeklyRest } from '../../payroll';
 import { payrollStatus } from '../../payroll/adminLabor';
 import type { PayrollDeductions } from '../../services/payroll';
-import { hasPayslipExtras, payslipBaseAmount, payslipExtras } from './payslipExtras';
+import { hasPayslipExtras, payslipBaseAmount, payslipExtras } from '../../payroll/payslipExtras';
 import { durationText } from '../../work/payEstimate';
 import { Chip, InfoNote, StatusChip, payrollText } from './payrollUi';
 

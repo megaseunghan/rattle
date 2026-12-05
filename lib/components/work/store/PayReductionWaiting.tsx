@@ -10,7 +10,8 @@ import { Radius, Type } from '../../../../constants/designTokens';
 import { NumericText } from '../../ui/NumericText';
 import { getErrorMessage } from '../../../utils/error';
 import type { PayReductionRequestV2 } from '../../../types/payrollAbsence';
-import { changeLine, CONSENT_NOTE_MAX, consentNoteError, grossChangeText } from './payReductionText';
+import type { PayReductionStatus } from '../../../../types';
+import { changeLine, CONSENT_NOTE_MAX, consentNoteError, consentResultText, grossChangeText } from './payReductionText';
 
 export interface PayReductionWaitingProps {
   rows: readonly PayReductionRequestV2[];
@@ -18,8 +19,11 @@ export interface PayReductionWaitingProps {
   failed: boolean;
   saving: boolean;
   onRetry: () => void;
-  /** 성공하면 resolve(refreshRequired = 저장은 됐는데 다시 받지 못함), 실패하면 throw(문구는 서비스가 해요체로 만든다) */
-  onConsent: (id: string, note: string) => Promise<{ refreshRequired: boolean }>;
+  /**
+   * 성공하면 resolve(status = 서버 처리 결과, cancelled면 그사이 기록이 바뀌어 취소됨 / refreshRequired = 저장은 됐는데 다시 받지 못함),
+   * 실패하면 throw(문구는 서비스가 해요체로 만든다)
+   */
+  onConsent: (id: string, note: string) => Promise<{ refreshRequired: boolean; status: PayReductionStatus }>;
 }
 
 export function PayReductionWaiting({ rows, failed, saving, onRetry, onConsent }: PayReductionWaitingProps) {
@@ -31,14 +35,15 @@ export function PayReductionWaiting({ rows, failed, saving, onRetry, onConsent }
     <Text style={s.head}>직원 확인을 기다리는 정정을 불러오지 못했어요</Text>
     <Pressable accessibilityRole="button" onPress={onRetry} style={s.link}><Text style={s.linkText}>다시 불러오기</Text></Pressable>
   </View>;
-  if (!rows.length) return message?.ok ? <Text accessibilityLiveRegion="polite" style={s.result}>{message.text}</Text> : null;
+  // 마지막 건을 처리해 목록이 비어도 결과(반영됨·취소됨)는 남긴다.
+  if (!rows.length) return message ? <Text accessibilityLiveRegion="polite" style={[s.result, !message.ok && s.bad]}>{message.text}</Text> : null;
 
   async function submit(id: string) {
     if (saving || consentNoteError(note)) return;
     try {
-      const { refreshRequired } = await onConsent(id, note);
+      const { refreshRequired, status } = await onConsent(id, note);
       setOpen(null); setNote('');
-      setMessage({ id, ok: true, text: refreshRequired ? '동의를 기록했어요. 바뀐 내용을 불러오지 못했어요' : '동의를 기록했어요. 정정이 반영됐어요' });
+      setMessage({ id, ok: status !== 'cancelled', text: consentResultText(status, refreshRequired) });
     } catch (e) {
       setMessage({ id, ok: false, text: getErrorMessage(e, '기록하지 못했어요. 다시 시도해 주세요.') });
     }

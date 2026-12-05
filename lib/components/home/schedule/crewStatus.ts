@@ -51,12 +51,15 @@ const DAY_STATUS: Record<Exclude<BoardState, 'off'>, Pick<CrewStatusInfo, 'text'
   coverOff: { text: COVER_OFF_TEXT, chip: 'plan', bar: 'done' },
 };
 
-/** 홈 근무표 줄 + 대타 표시. coverOff: 대타로 쉼(막대 대신 회색 글자), cover: 대타 근무(칩 '대타' + 'n 님 대신') */
-export type CoverCrewRow = CrewRow & { coverOff?: boolean; cover?: CoverMark };
+/**
+ * 홈 근무표 줄 + 대타 표시. coverOff: 대타로 쉼(막대 대신 회색 글자), cover: 대타 근무(칩 '대타' + 'n 님 대신').
+ * coverExtra: 본인 근무 줄이 따로 있는 날의 대타 근무 줄(같은 사람 두 줄이라 키를 나눈다).
+ */
+export type CoverCrewRow = CrewRow & { coverOff?: boolean; cover?: CoverMark; coverExtra?: boolean };
 
 /**
  * 그날 대타 예외를 홈 근무표 줄에 얹는다(어제부터 이어진 줄은 그대로). 예외가 없으면 줄을 그대로 돌려준다.
- * 대타로 쉬는 사람 줄은 coverOff로 바꾸고, 근무표에 없는 대타 근무는 예외에 복사된 시각으로 줄을 더한다.
+ * 대타로 쉬는 사람 줄은 coverOff로 바꾸고, 대타 근무는 본인 근무와 별개로 예외에 복사된 시각의 줄을 더한다.
  * 대타 근무자의 구분은 근무표에서 찾고, 없으면 같은 구분끼리만 대타를 주고받으므로 쉬는 사람의 구분을 쓴다.
  */
 export function withCoverRows(crew: readonly CrewRow[], exceptions: readonly DayExceptionLike[], date: string, typeOf: (employeeId: string) => CrewType | null): CoverCrewRow[] {
@@ -65,23 +68,24 @@ export function withCoverRows(crew: readonly CrewRow[], exceptions: readonly Day
   const coverIn = new Map(day.filter(row => row.kind === 'cover_in').map(row => [row.employee_id, row]));
   const coverOut = new Map(day.filter(row => row.kind === 'cover_out').map(row => [row.employee_id, row]));
   const rows: CoverCrewRow[] = crew.map(row => {
-    if (row.carry) return row;
-    const taken = coverIn.get(row.employeeId);
-    if (taken) return { ...row, cover: { side: 'in', counterpart: taken.counterpart_name } };
-    const given = coverOut.get(row.employeeId);
+    const given = row.carry ? undefined : coverOut.get(row.employeeId);
     return given ? { ...row, coverOff: true, cover: { side: 'out', counterpart: given.counterpart_name } } : row;
   });
   const present = new Set(crew.filter(row => !row.carry).map(row => row.employeeId));
   for (const taken of coverIn.values()) {
-    if (present.has(taken.employee_id)) continue;
     const added = coverRow(taken, typeOf(taken.employee_id) ?? partnerType(taken, day, typeOf));
-    if (added) rows.push(added);
+    if (added) rows.push(present.has(taken.employee_id) ? { ...added, coverExtra: true } : added);
   }
   return rows.sort((a, b) => a.start - b.start || a.end - b.end || a.name.localeCompare(b.name));
 }
 
+/**
+ * 대타 근무자의 구분을 근무표에서 못 찾았을 때 쉬는 사람(짝)의 구분을 쓴다. 예외 조회가 상대 id를 주지 않아
+ * 같은 날·같은 시각이고 서로의 이름이 짝으로 맞는 cover_out 줄만 짝으로 본다(동명이인 오인을 줄인다).
+ */
 function partnerType(taken: DayExceptionLike, day: readonly DayExceptionLike[], typeOf: (employeeId: string) => CrewType | null): CrewType {
-  const partner = day.find(row => row.kind === 'cover_out' && row.employee_name === taken.counterpart_name);
+  const partner = day.find(row => row.kind === 'cover_out' && row.employee_name === taken.counterpart_name && row.counterpart_name === taken.employee_name
+    && row.start_time === taken.start_time && row.end_time === taken.end_time);
   return (partner && typeOf(partner.employee_id)) ?? 'part';
 }
 
@@ -96,8 +100,8 @@ function coverRow(taken: DayExceptionLike, type: CrewType): CoverCrewRow | null 
   };
 }
 
-export function crewRowKey(row: Pick<CrewRow, 'employeeId' | 'carry'>): string {
-  return `${row.carry ? 'carry:' : ''}${row.employeeId}`;
+export function crewRowKey(row: Pick<CoverCrewRow, 'employeeId' | 'carry' | 'coverExtra'>): string {
+  return `${row.coverExtra ? 'cover:' : ''}${row.carry ? 'carry:' : ''}${row.employeeId}`;
 }
 
 /** 근무표 없이 출근한 기록을 막대로: 출근~퇴근(근무 중이면 지금까지). 어제 시작한 기록은 앞에 '어제'. */
@@ -165,7 +169,7 @@ export function managerDay({ people, crew, date, kind, today, nowMinutes, record
     for (const row of todayCrew(people, today, nowMinutes, records, tracks, exceptions)) {
       const key = crewRowKey({ employeeId: row.person.employeeId, carry: row.carry });
       const day: PersonDay = { person: row.person, date: row.carry ? addDays(today, -1) : today, planned: row.planned, record: row.record, minutes: row.planned?.minutes ?? null,
-        ...(row.cover ? { cover: row.cover } : {}) };
+        ...(row.cover ? { cover: row.cover } : {}), ...(row.coverShift ? { coverShift: row.coverShift } : {}) };
       if (!keys.has(key)) {
         // 근무표 줄이 없는데 출근 기록이 있으면 초록 막대로 더한다(예정만 있고 기록이 없으면 서버 근무표와 어긋난 것이라 그리지 않는다).
         const extra = row.record ? extraRow(row.person, typeOf(row.person.employeeId), row.record, row.carry, nowMinutes, true) : null;
@@ -194,7 +198,7 @@ export function managerDay({ people, crew, date, kind, today, nowMinutes, record
       if (cell.state === 'off') continue;
       const key = crewRowKey({ employeeId: person.employeeId });
       const day: PersonDay = { person, date, planned: cell.planned, record: cell.record, minutes: cell.minutes,
-        ...(cell.cover ? { cover: cell.cover } : {}), ...(cell.absence ? { absence: cell.absence } : {}) };
+        ...(cell.cover ? { cover: cell.cover } : {}), ...(cell.coverShift ? { coverShift: cell.coverShift } : {}), ...(cell.absence ? { absence: cell.absence } : {}) };
       if (!keys.has(key)) {
         const extra = cell.record ? extraRow(person, typeOf(person.employeeId), cell.record, false, nowMinutes, false) : null;
         if (!extra) continue;

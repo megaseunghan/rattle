@@ -66,11 +66,14 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   useEffect(() => { onBusyChange?.(busy); return () => onBusyChange?.(false); }, [busy, onBusyChange]);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  /** reapply: 그 달 명세가 이미 있어 근무가 바뀐 만큼 급여에 다시 넣어야 한다(안 넣으면 급여 마감에서 정산이 거절된다). */
+  const [message, setMessage] = useState<{ ok: boolean; text: string; reapply?: boolean } | null>(null);
   const sheetRowId = useRef<string | null>(null);
   const [history, setHistory] = useState<DailyWorkHistory[] | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [savedPayroll, setSavedPayroll] = useState(payroll);
+  /** 다시 받은 뒤 바로 읽을 수 있는 그 달 명세(상태는 다음 그리기에서야 바뀐다). */
+  const payrollNow = useRef(payroll);
   const [payrollLoaded, setPayrollLoaded] = useState(!isAdmin);
   const payrollRequest = useRef(0);
   const refreshPayroll = useCallback(async () => {
@@ -80,6 +83,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
     try {
       const saved = await getMyPayroll(employee.id, yearMonth);
       if (request !== payrollRequest.current) return false;
+      payrollNow.current = saved ?? undefined;
       setSavedPayroll(saved ?? undefined); setPayrollLoaded(true); return true;
     } catch { return false; }
   }, [employee.id, yearMonth, isAdmin]);
@@ -113,10 +117,14 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       const loaded = await refetch(); await refreshPayroll();
       try { await onApplied?.(); } catch { /* 휴게는 이미 저장됐다. */ }
       const done = waived ? `${shortDate(row.work_date)} 휴게를 빼지 않고 다시 계산했어요.` : `${shortDate(row.work_date)} 휴게를 다시 빼고 계산했어요.`;
-      if (result.refreshRequired || !loaded) { setSheetDate(null); setMessage({ ok: true, text: '저장했어요. 바뀐 내용을 불러오지 못했어요. 목록을 다시 불러와 주세요.' }); }
-      else setMessage({ ok: true, text: done });
+      if (result.refreshRequired || !loaded) { setSheetDate(null); setMessage(changedMessage('저장했어요. 바뀐 내용을 불러오지 못했어요. 목록을 다시 불러와 주세요.')); }
+      else setMessage(changedMessage(done));
     } catch (e) { setSheetMessage(getErrorMessage(e, '휴게를 바꾸지 못했어요. 다시 시도해 주세요.')); }
     finally { lock.current = false; setBusy(false); }
+  }
+  /** 근무가 바뀐 뒤 결과 문구. 그 달 명세가 있으면 급여에 다시 넣어 달라고 덧붙이고 '급여에 다시 넣기'를 보인다. */
+  function changedMessage(text: string): { ok: boolean; text: string; reapply?: boolean } {
+    return isAdmin && payrollNow.current ? { ok: true, text: `${text} 급여에 다시 넣어 주세요.`, reapply: true } : { ok: true, text };
   }
   async function review(status: 'approved' | 'rejected') {
     const row = sheetRow;
@@ -149,7 +157,8 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   async function afterManualSaved() {
     const loaded = await refetch(); await refreshPayroll();
     try { await onApplied?.(); } catch { /* 기록은 이미 저장됐다. */ }
-    if (!loaded) setMessage({ ok: true, text: '바뀐 근무시간을 불러오지 못했어요. 목록을 다시 불러와 주세요.' });
+    if (!loaded) setMessage(changedMessage('바뀐 근무시간을 불러오지 못했어요. 목록을 다시 불러와 주세요.'));
+    else if (isAdmin && payrollNow.current) setMessage(changedMessage('바뀐 근무시간을 불러왔어요.'));
   }
   function loadHistory() {
     const row = sheetRow;
@@ -171,6 +180,10 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       catch { setMessage({ ok: true, text: '급여에 넣었어요. 급여 목록을 다시 불러와 주세요.' }); }
     } catch (e) { setMessage({ ok: false, text: getErrorMessage(e) }); }
     finally { lock.current = false; setBusy(false); }
+  }
+  function confirmApply() {
+    Alert.alert(`${month}월 급여에 넣을까요?`, `확인한 ${rows.length}일, 세전 ${won(totals.gross)}으로 급여·공제를 계산해요.${savedPayroll ? ' 지금 명세의 고치기 전 내용은 기록에 남고, 끝낸 정산은 다시 열려요.' : ''}`,
+      [{ text: '취소', style: 'cancel' }, { text: '넣기', onPress: () => void apply() }]);
   }
   function close() {
     if (busy) return;
@@ -208,6 +221,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       {isAdmin && !payrollLoaded && <Button label="월 급여 다시 불러오기" variant="text" onPress={() => void refreshPayroll()} disabled={busy} />}
       {savedPayroll && <InfoNote>지금 만든 {month}월 급여 세전 {won(Number(savedPayroll.gross))}{!savedPayroll.daily_work_snapshot ? ' · 예전 월 합계 기록은 날짜별로 나누지 않고 그대로 둬요.' : ''}</InfoNote>}
       {message && <Text accessibilityRole="alert" style={[styles.message, !message.ok && styles.messageBad]}>{message.text}</Text>}
+      {message?.reapply && isAdmin && <Button label={`${month}월 급여에 다시 넣기`} variant="text" disabled={applyDisabled} onPress={confirmApply} />}
       {!error && toCheck.length > 0 && <>
         <Text style={styles.section} accessibilityRole="header">확인할 날</Text>
         <View style={styles.list}>{toCheck.map((row, i) => <DayRow key={row.id} row={row} first={i === 0} onPress={() => openSheet(row)} />)}</View>
@@ -223,8 +237,7 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
       </>}
     </ScrollView>
     {isAdmin && <View style={styles.footer}>
-      <Button label={`확인한 날을 ${month}월 급여에 넣기`} disabled={applyDisabled}
-        onPress={() => Alert.alert(`${month}월 급여에 넣을까요?`, `확인한 ${rows.length}일, 세전 ${won(totals.gross)}으로 급여·공제를 계산해요.${savedPayroll ? ' 지금 명세의 고치기 전 내용은 기록에 남고, 끝낸 정산은 다시 열려요.' : ''}`, [{ text: '취소', style: 'cancel' }, { text: '넣기', onPress: () => void apply() }])} />
+      <Button label={`확인한 날을 ${month}월 급여에 넣기`} disabled={applyDisabled} onPress={confirmApply} />
       {totals.pending > 0 && <Text style={styles.footerHint}>확인할 날을 먼저 확인해 주세요</Text>}
     </View>}
     <DailyWorkSheet visible={!!sheetRow} row={sheetRow} employeeName={employee.name} isAdmin={isAdmin} busy={busy} readOnly={readOnly}

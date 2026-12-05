@@ -12,7 +12,7 @@ import { usePreviewWriteGuard } from '../../lib/hooks/usePreviewWriteGuard';
 import { usePayrollCloseData } from '../../lib/hooks/usePayrollCloseData';
 import { usePayrollCloseNotices } from '../../lib/hooks/usePayrollClose';
 import { useStoreFill } from '../../lib/components/store-fill/useStoreFill';
-import { settleBlockMessage } from '../../lib/services/payrollClose';
+import { settleBlockCode, settleBlockMessage } from '../../lib/services/payrollClose';
 import { useExpectedDeductions } from '../../lib/hooks/useExpectedDeductions';
 import { PayrollRevisionConflictError, SettledRefreshError, settlePayrolls } from '../../lib/services/payroll';
 import { sharePayrollCsv } from '../../lib/services/payrollExport';
@@ -20,11 +20,11 @@ import { revealAccountNumber } from '../../lib/services/accountNumbers';
 import { canRevealAccount } from '../../lib/utils/accountReveal';
 import { getErrorMessage } from '../../lib/utils/error';
 import { formatMonthDayWeekday, kstToday } from '../../lib/utils/payday';
-import { currentStep, deductionsOf, DEDUCTION_LABELS, failedToSettle, monthNumber, namesOf, needsHours, periodLabel, stepProgress, totalDeductions, uncalculatedRows,
+import { deductionsOf, DEDUCTION_LABELS, failedToSettle, monthNumber, namesOf, needsHours, periodLabel, stepProgress, totalDeductions, uncalculatedRows,
   type CloseRow, type DeductionKey, type GapRow } from '../../lib/payroll/close';
 import { useCloseFlows } from '../../lib/components/payroll-close/useCloseFlows';
 import { weeklyRestNote } from '../../lib/components/payroll-close/useWeeklyRestFlow';
-import { deductedNote, settleBlockOf, type SettleBlock } from '../../lib/components/payroll-close/closeGapModel';
+import { closeStepOf, deductedNote, settleBlockOf, weeklyRestSettleNote, type SettleBlock } from '../../lib/components/payroll-close/closeGapModel';
 import { RecordFillSheet } from '../../lib/components/payroll-close/RecordFill';
 import { RestDaySheet } from '../../lib/components/payroll-close/RestDaySheet';
 import { WeeklyRestBanner, WeeklyRestLines, WeeklyRestSheet } from '../../lib/components/payroll-close/WeeklyRest';
@@ -83,7 +83,7 @@ export default function PayrollCloseScreen() {
   const { notices } = usePayrollCloseNotices(yearMonth, data.isAdmin);
   const fiveOrMore = useStoreFill(store?.id ?? null, data.isAdmin).query.data?.headcount_class === 'five_or_more';
 
-  const step = gapFlow.blocking ? 1 : currentStep(rows, [], chosen);
+  const { step, gapUnchecked } = closeStepOf(gapFlow.blocking, gapFlow.state, rows, chosen);
   const failed = requested ? failedToSettle(requested, rows) : [];
   const expectedOf = useCallback((row: CloseRow) => {
     const state = expected.stateOf(row.employee, row.payroll);
@@ -186,8 +186,8 @@ export default function PayrollCloseScreen() {
     setSettleBlock(null);
     try { await settlePayrolls(ids); }
     catch (e) {
-      // 서버가 막으면(퇴근 없는 날·답 안 한 쉰 날·쉰 날 답이 바뀐 명세·주휴 다시 확인) 아무도 바뀌지 않았다. 이유를 보이고 그 단계 자료를 다시 받는다.
-      const block = settleBlockOf(e, settleBlockMessage(e));
+      // 서버가 막으면(퇴근 없는 날·답 안 한 쉰 날·근무가 바뀐 명세·주휴 다시 확인) 아무도 바뀌지 않았다. 이유를 보이고 그 단계 자료를 다시 받는다.
+      const block = settleBlockOf(e, settleBlockCode(e), settleBlockMessage(e));
       if (block) { setSettleBlock(block); if (block.step === 1) void gapFlow.refetch(); else restFlow.retry(); return; }
       const message = getErrorMessage(e, '다시 시도해 주세요.');
       // 정산은 모두 저장됐고 화면 갱신만 실패한 경우는 실패한 사람이 없다.
@@ -267,11 +267,12 @@ export default function PayrollCloseScreen() {
       )}
       <ProgressBar value={stepProgress(step, rows.filter(r => seen.has(r.payroll.id)).length, rows.length)} />
       {step === 'done' && <DoneCard month={month} total={data.total} count={rows.length} settledOn={settledOn} />}
-      <GapStep state={gapFlow.state} sections={gapFlow.sections} unknownCount={gapFlow.unknownCount} remaining={gapFlow.remaining}
+      {gapUnchecked ? <GrayNote text="빠진 것을 확인하지 못했어요" action="다시 불러오기" onAction={() => { void gapFlow.refetch(); }} />
+      : <GapStep state={gapFlow.state} sections={gapFlow.sections} unknownCount={gapFlow.unknownCount} remaining={gapFlow.remaining} ownerOnly={gapFlow.ownerOnly}
         reviewing={gapFlow.reviewing} hasAnswered={gapFlow.hasAnswered} fiveOrMore={fiveOrMore} busy={gapFlow.busy} notices={gapFlow.notices}
         slipBusyId={calcId} canChange={canChange} onFill={fill} onAnswer={gapFlow.answerGap} onStoreClosed={gapFlow.answerStoreClosed}
         onSplit={gapFlow.split} onChangeAnswer={gapFlow.openChange} onRetry={() => { void gapFlow.refetch(); void emp.refetch(true); }}
-        onToggleReview={gapFlow.toggleReview} onRecord={record.open} />
+        onToggleReview={gapFlow.toggleReview} onRecord={record.open} onReapply={gapFlow.fixReapply} />}
       <ReviewStep rows={rows} look={step === 2 ? 'open' : step === 1 ? 'locked' : 'closed'} seen={seen} expandedId={expandedId}
         onToggle={id => setExpandedId(prev => (prev === id ? null : id))} daily={data.daily} dailyFailed={data.dailyFailed}
         onOpenDaily={() => router.push({ pathname: '/payroll/daily-laborers', params: { yearMonth } })}
@@ -295,7 +296,7 @@ export default function PayrollCloseScreen() {
         settling={settling} exporting={exporting} noteAction={noteAction}
         onExport={() => void exportCsv()} onSettle={() => setConfirming(true)}
         notices={<CloseNoticeGroup notices={notices} isOwner={isOwner} onOpenSettings={isOwner ? () => router.push('/store-fill' as never) : undefined} />}
-        weeklyRestNote={restFlow.notAdded > 0 ? `주휴수당을 아직 더하지 않은 사람이 ${restFlow.notAdded}명 있어요.` : null}
+        weeklyRestNote={weeklyRestSettleNote(restFlow.failed, restFlow.notAdded)}
         block={settleBlock ? { ...settleBlock, onBack: () => backFrom(settleBlock) } : null} />
       {step === 'done' && isOwner && <CsvRow busy={exporting} onPress={() => void exportCsv()} month={month} />}
 

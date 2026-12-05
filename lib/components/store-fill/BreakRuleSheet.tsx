@@ -11,7 +11,7 @@ import { GrayNotice } from '../join/GrayNotice';
 import { FillSheet } from './FillSheet';
 import { SheetNote } from './FillParts';
 import {
-  BREAK_MINUTE_OPTIONS, BREAK_TITLES, breakMinuteText, breakStartNote, initialBreakDraft, isBreakDraftChanged, type BreakDraft,
+  BREAK_MINUTE_OPTIONS, BREAK_TITLES, breakMinuteText, breakStartNote, initialBreakDraft, isBreakDraftChanged, isBreakDraftEdited, type BreakDraft,
 } from './breakRuleValues';
 
 const DESCRIPTIONS: Readonly<Record<BreakPayType, string>> = {
@@ -38,7 +38,7 @@ export function BreakRuleSheet({ visible, payType, rule, today, saving, error, o
   const [open, setOpen] = useState<'min4' | 'min8' | null>(null);
   useEffect(() => { if (visible) { setDraft(initialBreakDraft(rule)); setOpen(null); } }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
   const changed = isBreakDraftChanged(rule, draft);
-  const dirty = changed && !!rule;
+  const dirty = isBreakDraftEdited(rule, draft);
   const close = () => {
     if (saving) return;
     if (dirty) confirmDiscard(onClose, '고친 휴게 시간은 저장되지 않아요.');
@@ -94,8 +94,8 @@ function MinutePick({ label, value, open, disabled, onToggle, onPick }: {
       {open && <View style={styles.options} accessibilityRole="radiogroup" accessibilityLabel={label}>
         {BREAK_MINUTE_OPTIONS.map(minutes => {
           const checked = minutes === value;
-          return <Pressable key={minutes} accessibilityRole="radio" accessibilityState={{ checked }} onPress={() => onPick(minutes)}
-            style={[styles.option, checked && styles.optionOn]}>
+          return <Pressable key={minutes} accessibilityRole="radio" accessibilityState={{ checked, disabled }} disabled={disabled} onPress={() => onPick(minutes)}
+            style={[styles.option, checked && styles.optionOn, disabled && styles.off]}>
             <Text style={[styles.optionText, checked && styles.optionTextOn]}>{breakMinuteText(minutes)}</Text>
           </Pressable>;
         })}

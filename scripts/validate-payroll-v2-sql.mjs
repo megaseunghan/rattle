@@ -298,8 +298,19 @@ check(savedRows((await as(owner, "SELECT public.get_daily_labor_sources($1,'2026
 await rejects(as(stranger, "SELECT public.get_daily_labor_sources($1,'2026-10')", [store]), 'DAILY_LABOR_FORBIDDEN', 'labor sources still admin only');
 check((await db.query("SELECT has_function_privilege('anon','public.get_daily_labor_sources(uuid,text)','EXECUTE') a, has_function_privilege('authenticated','public.get_daily_labor_sources(uuid,text)','EXECUTE') u")).rows[0],
   { a: false, u: true }, 'labor sources grants unchanged');
-await rejects(db.exec(absenceLaborMigration), 'PAYROLL_LABOR_SOURCES_BASE_CHANGED', 'absence labor sources guard on rerun');
-await db.exec('ROLLBACK');  // 가드가 멈춘 재실행 트랜잭션을 닫는다.
+// 다시 실행: 이미 바꾼 본문이면 아무것도 하지 않고 지나간다(두 칸이 한 번만 붙어 있어야 함).
+const laborSrc = async () => (await db.query("SELECT md5(prosrc) m, prosrc FROM pg_proc WHERE oid='public.get_daily_labor_sources(uuid,text)'::regprocedure")).rows[0];
+const laborApplied = await laborSrc();
+check(laborApplied.m, '3a3ef037e276a751914cad9224a2f24c', 'absence labor sources: post-change md5 matches the rerun no-op value');
+await db.exec(absenceLaborMigration);
+const laborRerun = await laborSrc();
+check([laborRerun.m, laborRerun.prosrc.split("'paid_absence_pay'").length - 1], [laborApplied.m, 1], 'absence labor sources rerun is a no-op');
+// 다른 사람이 본문을 바꿨으면 멈춘다(바꾸기 전 값도 바꾼 뒤 값도 아님).
+await db.exec('BEGIN');
+await db.exec(`DO $$ BEGIN EXECUTE replace(pg_get_functiondef('public.get_daily_labor_sources(uuid,text)'::regprocedure), '''saved_payroll''', '''saved_payroll'' '); END $$`);
+await rejects(db.exec(absenceLaborMigration), 'PAYROLL_LABOR_SOURCES_BASE_CHANGED', 'absence labor sources guard on a changed body');
+await db.exec('ROLLBACK');  // 가드가 멈춘 트랜잭션을 닫는다(바꾼 본문도 되돌림).
+check((await laborSrc()).m, laborApplied.m, 'absence labor sources body restored after guarded rerun');
 await db.query("UPDATE public.payroll SET paid_absence_pay=0, weekly_rest_pay=NULL WHERE store_id=$1", [store]);
 
 // 10) 매장 삭제 연쇄: 지급된 일용 기록이 있어도 매장을 지우면 함께 지워진다.

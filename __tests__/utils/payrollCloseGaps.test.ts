@@ -154,3 +154,10 @@ describe('빠진 것 합치기·요약·단계', () => {
     expect(restDayDefaultPaid('regular')).toBe(true);
   });
 });
+
+describe('splitCloseRows: 재입사(다시 켜진 직원)', () => {
+  it('is_active가 참이면 예전 퇴사일이 남아 있어도 이번 달 재직으로 보고 빠진 것에 잡는다', () => {
+    const { gaps } = splitCloseRows([emp('back', 'regular', { is_active: true, resigned_on: '2026-06-30' })], [], '2027-01');
+    expect(gaps.map(gap => gap.employee.id)).toEqual(['back']);
+  });
+});

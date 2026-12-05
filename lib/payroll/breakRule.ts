@@ -4,7 +4,7 @@
  * (scripts/fixtures/break-rule-cases.json)로 양쪽 테스트를 함께 돌린다.
  * 금액 계산(시급제)은 서버가 하고, 앱은 화면 표시와 월급제 근무시간 표시에만 쓴다.
  */
-import type { BreakPayType, StoreBreakRule } from '../../types';
+import type { StoreBreakRule } from '../../types';
 import { durationLabel } from './duration';
 
 /** 그날 찍힌 시간이 이 분 이상이면 min4 규칙(4시간). */
@@ -30,33 +30,6 @@ export function breakMinutes({ raw, gap = 0, min4, min8 }: BreakInput): number {
   assertMinutes(raw, gap, min4, min8);
   const rule = raw >= BREAK_THRESHOLD_8H_MINUTES ? min8 : raw >= BREAK_THRESHOLD_4H_MINUTES ? min4 : 0;
   return Math.min(raw, Math.max(0, rule - gap));
-}
-
-/** 그 날짜에 적용되는 규칙: 같은 고용 형태 중 그 날짜까지 가장 늦게 켠 줄. 없으면 null(설정 전). */
-export function ruleOn(rules: readonly StoreBreakRule[], payType: BreakPayType, date: string): StoreBreakRule | null {
-  return rules
-    .filter(rule => rule.pay_type === payType && rule.effective_from <= date)
-    .reduce<StoreBreakRule | null>((latest, rule) => (!latest || rule.effective_from > latest.effective_from ? rule : latest), null);
-}
-
-export interface BreakOnInput {
-  raw: number;
-  gap?: number;
-  rules: readonly StoreBreakRule[];
-  payType: BreakPayType;
-  date: string;
-  /** '휴게 못 줬어요'를 누른 날 */
-  waived?: boolean;
-}
-
-/** 못 준 날, 설정을 켜기 전 날짜, 꺼 둔 고용 형태는 빼지 않는다. */
-export function breakMinutesOn({ raw, gap = 0, rules, payType, date, waived = false }: BreakOnInput): number {
-  const rule = ruleOn(rules, payType, date);
-  if (waived || !rule || !rule.enabled) {
-    assertMinutes(raw, gap);
-    return 0;
-  }
-  return breakMinutes({ raw, gap, min4: rule.min4_minutes, min8: rule.min8_minutes });
 }
 
 const NO_BREAK_LABEL = '휴게를 빼지 않아요';

@@ -62,6 +62,8 @@ interface WeeklyRestLinesProps {
 export function WeeklyRestLines({ view, yearMonth, canEdit, canAdd, busy, notice, onAdd, onEdit }: WeeklyRestLinesProps) {
   const chip = weeklyRestChip(view);
   const shown = view.confirmed ? view.confirmedAmount : view.total;
+  // 더하기 전 금액은 명세에 들어간 금액이 아니다. '예상'을 붙이고 흐리게 보인다.
+  const estimate = !view.confirmed && shown != null;
   const editable = canEdit && canAdd;
   // 주휴가 0원이 된 '다시 확인'은 더할 금액 없이 급여에 다시 넣기만 한다.
   const addLabel = view.stale && view.total <= 0 ? '급여에 다시 넣기'
@@ -69,12 +71,13 @@ export function WeeklyRestLines({ view, yearMonth, canEdit, canAdd, busy, notice
   return (
     <View>
       <Pressable disabled={!editable} onPress={onEdit} accessibilityRole={editable ? 'button' : 'text'}
-        accessibilityLabel={`주휴수당 ${shown == null ? '확인 필요' : won(shown)}, ${chip.label}${editable ? ', 고치기' : ''}`}
+        accessibilityLabel={`주휴수당 ${shown == null ? '확인 필요' : `${estimate ? '예상 ' : ''}${won(shown)}`}, ${chip.label}${editable ? ', 고치기' : ''}`}
         style={({ pressed }) => [s.line, pressed && s.pressed]}>
         <Text style={s.key}>주휴수당</Text>
         <Chip label={chip.label} tone={chip.tone} />
         <View style={s.flex} />
-        <NumericText style={s.value}>{shown == null ? '확인 필요' : won(shown)}</NumericText>
+        {estimate && <Text style={s.estimateTag}>예상</Text>}
+        <NumericText style={[s.value, estimate && s.valueEstimate]}>{shown == null ? '확인 필요' : won(shown)}</NumericText>
         {editable && <AppIcon name="pencil-outline" size={16} color={Colors.gray400} />}
       </Pressable>
       {view.weeks.length > 0 && (
@@ -172,6 +175,8 @@ const s = StyleSheet.create({
   line: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
   key: { fontSize: 15, color: Colors.gray600 },
   value: { fontSize: 15, fontWeight: '600', color: Colors.black },
+  valueEstimate: { color: Colors.gray500, fontWeight: '500' },
+  estimateTag: { fontSize: 13, color: Colors.gray500 },
   weeks: { backgroundColor: Colors.white, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 4, marginTop: 2 },
   week: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 },
   weekLabel: { fontSize: 14, color: Colors.gray700 },

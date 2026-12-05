@@ -33,7 +33,9 @@ export async function validateRegularSnapshotV2(ctx) {
 
   // ── 퇴사 일할: 7/15 퇴사 → 7/1~7/15, 15 × 2,600,000 ÷ 31 = 1,258,064.52 → 1,258,065원 ──
   await employee(R3, S, 'QA-rs-left', 'regular', { active: false, resigned: '2026-07-15' });
-  await rejects('v2 day after resigned_on', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1341935, v2(julyDays(16).map(d => day(d)))));
+  // 마지막 근무일(resigned_on) 뒤 날짜는 1판·2판 모두 고정 코드로 거절한다(31일짜리 1판 = 예전 설치본).
+  await rejects('v2 day after resigned_on', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH', () => insert(R3, 1341935, v2(julyDays(16).map(d => day(d)))));
+  await rejects('v1 full month for a resigned employee', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH', () => insert(R3, 2600000, v1(julyDays().map(d => day(d)))));
   await rejects('v2 day after employment_end', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1173871, v2(julyDays(15).map(d => day(d)), '2026-07-14')));
   await rejects('v2 employment_end in another month', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1258065, v2(julyDays(15).map(d => day(d)), '2026-08-15')));
   await rejects('v2 without employment_start', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1258065, { version: 2, year_month: '2026-07', days: julyDays(15).map(d => day(d)) }));

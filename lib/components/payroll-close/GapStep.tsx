@@ -7,8 +7,8 @@ import type { Employee } from '../../../types';
 import { closeGapKey, type GapRow, type RestDayGapRow, type StoreClosedGapRow } from '../../payroll/close';
 import { ErrorMessage } from '../ErrorMessage';
 import { Skeleton } from '../skeleton';
-import { hhmm, restItemKey, type AnsweredPerson, type GapSections, type RestItem } from './closeGapModel';
-import { AnsweredClosedRow, AnsweredRow, employmentLabel, OpenPunchRow, RestGapRow, StoreClosedRow, type RowNotice } from './GapRows';
+import { hhmm, reapplyKey, restItemKey, type AnsweredPerson, type GapSections, type ReapplyRow, type RestItem } from './closeGapModel';
+import { AnsweredClosedRow, AnsweredRow, employmentLabel, NeedsReapplyRow, OpenPunchRow, RestGapRow, StoreClosedRow, type RowNotice } from './GapRows';
 import { ActionText, Chip, GrayNote, StepCard } from './parts';
 import type { RecordTarget } from './RecordFill';
 
@@ -21,8 +21,10 @@ export interface GapStepProps {
   sections: GapSections;
   /** 직원 목록에 없어 줄로 만들지 못한 사람 수(다시 불러와야 한다) */
   unknownCount: number;
-  /** 남은 건수 */
+  /** 남은 건수(내가 채울 수 있는 줄만) */
   remaining: number;
+  /** 점장 본인 줄 수(남은 건수에서 빠지고 '사장님이 확인해요'로만 보인다) */
+  ownerOnly: number;
   /** 남은 것이 없어도 펼쳐 보는 중(답한 줄 '바꾸기') */
   reviewing: boolean;
   hasAnswered: boolean;
@@ -43,6 +45,8 @@ export interface GapStepProps {
   onToggleReview: () => void;
   /** 퇴근 시각 넣기·기록 넣기(관리자 출퇴근 기록 시트) */
   onRecord: (target: RecordTarget) => void;
+  /** 근무가 바뀐 명세: 급여에 다시 넣기·명세 다시 만들기 */
+  onReapply: (row: ReapplyRow) => void;
 }
 
 const TITLE = '빠진 것 채우기';
@@ -53,10 +57,15 @@ function subOf({ state, remaining }: Pick<GapStepProps, 'state' | 'remaining'>):
   return remaining > 0 ? `${remaining}건을 채우면 다음으로 넘어가요` : '모두 채웠어요';
 }
 
+function closedSub(ownerOnly: number): string {
+  return ownerOnly > 0 ? `모두 채웠어요 · 본인 것 ${ownerOnly}건은 사장님이 확인해요` : '모두 채웠어요';
+}
+
 export function GapStep(props: GapStepProps) {
-  const { state, sections, remaining, reviewing, hasAnswered } = props;
+  const { state, sections, remaining, reviewing, hasAnswered, ownerOnly } = props;
   if (state === 'ready' && remaining === 0 && !reviewing) {
-    return <StepCard n={1} title={TITLE} sub="모두 채웠어요" look="closed" right={hasAnswered ? { label: '다시 보기', onPress: props.onToggleReview } : undefined} />;
+    return <StepCard n={1} title={TITLE} sub={closedSub(ownerOnly)} look="closed"
+      right={hasAnswered || ownerOnly > 0 ? { label: '다시 보기', onPress: props.onToggleReview } : undefined} />;
   }
   const right = state === 'ready' && remaining === 0 ? { label: '접기', onPress: props.onToggleReview } : undefined;
   return (
@@ -65,6 +74,8 @@ export function GapStep(props: GapStepProps) {
       {props.unknownCount > 0 && (
         <GrayNote style={s.inset} text="확인하지 못한 직원 기록이 있어요" action="다시 불러오기" onAction={props.onRetry} />
       )}
+      {sections.reapply.length > 0 && <Section title="근무가 바뀐 명세" />}
+      {sections.reapply.map((row, index) => <ReapplyItem key={row.key} row={row} divider={index > 0} {...props} />)}
       {sections.openPunches.length > 0 && <Section title="퇴근 기록이 없는 날" />}
       {sections.openPunches.map((gap, index) => (gap.kind === 'open_punch' ? <OpenPunchRow key={closeGapKey(gap)} gap={gap} divider={index > 0}
         canRecord={props.canChange(gap.employee)} disabled={props.busy !== null}
@@ -96,6 +107,12 @@ function SlipRow({ gap, divider, slipBusyId, canChange, onFill }: { gap: GapRow;
         disabled={slipBusyId !== null} onPress={() => onFill(gap)} />}
     </View>
   );
+}
+
+function ReapplyItem({ row, divider, ...props }: { row: ReapplyRow; divider: boolean } & GapStepProps) {
+  const key = reapplyKey(row.employee.id);
+  return <NeedsReapplyRow row={row} divider={divider} canFix={props.canChange(row.employee)} busy={props.busy === `${key}:0`}
+    disabled={props.busy !== null} notice={props.notices[key]} onFix={() => props.onReapply(row)} />;
 }
 
 function RestItemRow({ item, divider, ...props }: { item: RestItem; divider: boolean } & GapStepProps) {

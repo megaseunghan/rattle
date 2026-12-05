@@ -7,12 +7,16 @@
 import type {
   Employee, HeadcountReference, Payroll, PayrollCloseNotices, RestDayAnswer, RestDayAnswerKind, WeeklyRestWeek,
 } from '../../types';
-import type { AbsenceBatchResult, AnsweredRestDayV2, PayrollCloseGapsV2, WeeklyRestEstimateV2 } from '../types/payrollAbsence';
+import type {
+  AbsenceBatchResult, AnsweredRestDayV2, PayrollCloseGapsV2, PayrollNeedsReapply, WeeklyRestEstimateV2,
+} from '../types/payrollAbsence';
 import { supabase } from '../supabase';
 import { UserFacingError } from '../utils/error';
 import { regularSnapshotNonTaxable } from '../utils/regularWages';
 import { calculatePayroll } from './payroll';
-import { AbsenceServiceError, callReadRpc, callWriteRpc, SAVE_FAILED_MESSAGE, serverCodeIn, type ErrorTable } from './absenceRpc';
+import {
+  AbsenceServiceError, callReadRpc, callWriteRpc, isFunctionMissing, SAVE_FAILED_MESSAGE, serverCodeIn, toReadError, type ErrorTable,
+} from './absenceRpc';
 
 const SETTLED_REDUCTION = '정산을 마친 달이라 급여가 줄어드는 변경은 직원 확인이 필요해요.';
 
@@ -25,12 +29,17 @@ export const PAYROLL_CLOSE_ERROR_MESSAGES: ErrorTable = {
   REST_DAY_INVALID: '답을 다시 골라 주세요.',
   PAYROLL_SETTLED_REDUCTION: SETTLED_REDUCTION,
   WEEKLY_REST_FORBIDDEN: '이 직원의 주휴수당은 사장님이 더해요. 사장님에게 요청해 주세요.',
-  WEEKLY_REST_CHANGED: '근무 내역이 바뀌었어요. 일별 근무를 급여에 다시 넣은 뒤 주휴를 확인해 주세요.',
+  // 명세가 그사이 바뀐 경우(다시 불러오면 됨)와 근무가 바뀐 경우(급여에 다시 넣어야 함)를 서버가 같은 코드로 준다. 두 경우 모두 맞는 문구.
+  WEEKLY_REST_CHANGED: '다시 불러온 뒤 다시 확인해 주세요. 근무가 바뀌었으면 급여에 다시 넣어야 해요.',
   WEEKLY_REST_INVALID: '주휴수당 금액을 다시 확인해 주세요.',
   PAYROLL_OWNER_REQUIRED: '점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.',
   PAYROLL_SETTLE_OPEN_PUNCH: '퇴근 기록이 없는 날이 있어요. 퇴근 시각을 먼저 넣어 주세요.',
   PAYROLL_SETTLE_REST_DAY_PENDING: '쉰 날을 먼저 확인해 주세요.',
 };
+
+/** 정산을 마친 달의 주휴수당을 줄이거나 풀 때 서버가 PAYROLL_SETTLED_REDUCTION으로 거절하면 보여 줄 문구. */
+export const WEEKLY_REST_REDUCTION_MESSAGE = '정산을 마친 달이라 주휴수당을 줄이려면 직원 확인이 필요해요.';
+const WEEKLY_REST_CONFIRM_MESSAGES: ErrorTable = { ...PAYROLL_CLOSE_ERROR_MESSAGES, PAYROLL_SETTLED_REDUCTION: WEEKLY_REST_REDUCTION_MESSAGE };
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 function assertMonth(yearMonth: string): void {
@@ -40,7 +49,7 @@ const list = <T>(value: unknown): T[] => (Array.isArray(value) ? value as T[] : 
 const numberOrNull = (value: unknown): number | null => (value == null ? null : Number(value));
 
 // ─── 빠진 것(쉰 날·퇴근 누락) ─────────────────────────────────────
-export const EMPTY_CLOSE_GAPS: PayrollCloseGapsV2 = Object.freeze({ open_punches: [], rest_days: [], store_closed_candidates: [], answered: [] });
+export const EMPTY_CLOSE_GAPS: PayrollCloseGapsV2 = Object.freeze({ open_punches: [], rest_days: [], store_closed_candidates: [], answered: [], needs_reapply: [] });
 
 function toAnswered(row: AnsweredRestDayV2): AnsweredRestDayV2 {
   return { ...row, deduct_pay: row.deduct_pay === true, deduct_amount: numberOrNull(row.deduct_amount), paid_amount: numberOrNull(row.paid_amount) };
@@ -53,7 +62,8 @@ export async function getPayrollCloseGaps(storeId: string, yearMonth: string): P
     () => EMPTY_CLOSE_GAPS, PAYROLL_CLOSE_ERROR_MESSAGES, data => {
       const value = data as Partial<PayrollCloseGapsV2>;
       return { open_punches: list(value.open_punches), rest_days: list(value.rest_days),
-        store_closed_candidates: list(value.store_closed_candidates), answered: list<AnsweredRestDayV2>(value.answered).map(toAnswered) };
+        store_closed_candidates: list(value.store_closed_candidates), answered: list<AnsweredRestDayV2>(value.answered).map(toAnswered),
+        needs_reapply: list<PayrollNeedsReapply>(value.needs_reapply) };
     });
 }
 
@@ -82,11 +92,26 @@ export async function answerStoreClosedDay(storeId: string, workDate: string): P
   return Number(await callWriteRpc<number>('answer_store_closed_day', { p_store_id: storeId, p_work_date: workDate }, PAYROLL_CLOSE_ERROR_MESSAGES));
 }
 
+/** 사람별 유급 결근 합계(get_paid_absence_total). 서버에 없으면 undefined(매장 전체 조회로 돌아간다). 시급을 모르면 null. */
+async function paidAbsenceFromServer(employeeId: string, yearMonth: string): Promise<number | null | undefined> {
+  const { data, error } = await supabase.rpc('get_paid_absence_total', { p_employee_id: employeeId, p_year_month: yearMonth });
+  if (error) {
+    if (isFunctionMissing(error)) return undefined;
+    if (String((error as { message?: string }).message ?? '').includes('DAILY_WORK_RATE_REQUIRED')) return null;
+    throw toReadError(error, PAYROLL_CLOSE_ERROR_MESSAGES);
+  }
+  const value = data == null ? NaN : Number(data);
+  return Number.isFinite(value) ? value : null;
+}
+
 /**
- * 그 직원·그 달 유급으로 답한 결근 금액 합계(월 급여 반영 때 세전에 더한다, 20261206130000 apply_daily_payroll과 같은 기준).
- * 답한 결근이 없거나 서버 적용 전이면 0. 금액을 모르는 줄(그날 시급 없음)이 있으면 null — 서버도 반영을 거절한다.
+ * 파트타이머 한 사람의 그 달 유급 승인 결근 합계(급여 반영 때 세전에 더한다). 금액을 모르는 날이 있으면 null(0으로 만들지 않는다).
+ * 사람별 서버 함수를 먼저 쓰고, 서버에 아직 없으면 '빠진 것'의 이미 답한 날에서 더한다. 둘 다 없으면 0(유급 결근이 없던 때와 같다).
  */
 export async function getPaidAbsenceTotal(storeId: string, employeeId: string, yearMonth: string): Promise<number | null> {
+  assertMonth(yearMonth);
+  const direct = await paidAbsenceFromServer(employeeId, yearMonth);
+  if (direct !== undefined) return direct;
   const gaps = await getPayrollCloseGaps(storeId, yearMonth);
   const paid = gaps.answered.filter(row => row.employee_id === employeeId && row.kind === 'absence_approved' && row.is_paid === true);
   if (paid.some(row => row.paid_amount == null)) return null;
@@ -141,7 +166,7 @@ export async function confirmWeeklyRest(input: WeeklyRestConfirmInput): Promise<
     : await calculatePayroll(employee, { minutes: 0, hourlyWage: 1 }, payroll.year_month, gross);
   return callWriteRpc<Payroll>('confirm_weekly_rest', {
     p_payroll_id: payroll.id, p_revision: payroll.revision ?? null, p_amount: amount, p_edited: edited, p_calculated: calculated,
-  }, PAYROLL_CLOSE_ERROR_MESSAGES);
+  }, WEEKLY_REST_CONFIRM_MESSAGES);
 }
 
 export interface WeeklyRestConfirmItem { employee: Employee; payroll: Payroll; amount: number }
@@ -213,6 +238,21 @@ export async function getDeductedDates(employeeId: string, yearMonth: string): P
  */
 export function isWeeklyRestChanged(error: unknown): boolean {
   return error instanceof AbsenceServiceError && error.serverCode === 'WEEKLY_REST_CHANGED';
+}
+
+/** 정산 완료(settlePayrolls)를 서버가 막을 때의 고정 코드. 문구는 화면이 정한다. */
+export const SETTLE_BLOCK_CODES = [
+  'PAYROLL_SETTLE_OPEN_PUNCH', 'PAYROLL_SETTLE_REST_DAY_PENDING', 'DAILY_WORK_REVIEW_REQUIRED', 'WEEKLY_REST_CHANGED',
+  'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH',
+] as const;
+export type SettleBlockCode = typeof SETTLE_BLOCK_CODES[number];
+
+/** 정산 완료 오류에서 막힌 이유 코드를 꺼낸다(settlePayrolls는 서버 메시지를 그대로 Error.message에 담는다). 모르면 null. */
+export function settleBlockCode(error: unknown): SettleBlockCode | null {
+  const message = String((error as { message?: unknown } | null | undefined)?.message ?? '');
+  if (!message) return null;
+  // 긴 코드부터 본다(짧은 코드가 긴 코드의 일부여도 섞이지 않게).
+  return [...SETTLE_BLOCK_CODES].sort((a, b) => b.length - a.length).find(code => message.includes(code)) ?? null;
 }
 
 export function settleBlockMessage(error: unknown): string | null {

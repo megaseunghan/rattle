@@ -54,6 +54,8 @@ export function useCorrectionReviewV2(refresh: () => Promise<unknown>) {
   /** true면 서버에 v2가 없어 v1 결과(legacy)를 보인다. */
   const [usingV1, setUsingV1] = useState(false);
   const busy = useRef(false);
+  /** confirm_required를 받은 승인 때 적은 메모. 확인 요청을 보낼 때 그대로 넘긴다. */
+  const confirmNote = useRef<{ id: string; note: string } | null>(null);
 
   const send = useCallback(async (id: string, approve: boolean, note: string, sendConfirm: boolean) => {
     if (busy.current || !canWrite()) return;
@@ -70,6 +72,7 @@ export function useCorrectionReviewV2(refresh: () => Promise<unknown>) {
       }
       const outcome = outcomeOf(result, approve);
       setUsingV1(false);
+      if (outcome === 'confirm_required') confirmNote.current = { id, note };
       setState({ id, outcome, preview: outcome === 'confirm_required' ? previewOf(result) : null });
       if (result.status !== 'success' || result.refreshRequired) await refresh().catch(() => undefined);
     } catch {
@@ -81,10 +84,11 @@ export function useCorrectionReviewV2(refresh: () => Promise<unknown>) {
   }, [canWrite, change, legacy, refresh]);
 
   const review = useCallback((id: string, approve: boolean, note: string) => send(id, approve, note, false), [send]);
-  /** confirm_required 화면의 '확인 요청 보내기'. 승인으로 다시 보내며 p_send_confirm=true. */
-  const sendConfirm = useCallback((id: string) => send(id, true, '', true), [send]);
+  /** confirm_required 화면의 '확인 요청 보내기'. 처음 승인할 때 적은 메모와 함께 승인으로 다시 보내며 p_send_confirm=true. */
+  const sendConfirm = useCallback((id: string) =>
+    send(id, true, confirmNote.current?.id === id ? confirmNote.current.note : '', true), [send]);
   const { reset: resetLegacy } = legacy;
-  const reset = useCallback(() => { setState(EMPTY); setUsingV1(false); resetLegacy(); }, [resetLegacy]);
+  const reset = useCallback(() => { setState(EMPTY); setUsingV1(false); confirmNote.current = null; resetLegacy(); }, [resetLegacy]);
   const shown: ReviewStateV2 = usingV1 ? { id: legacy.id, outcome: legacy.outcome, preview: null } : state;
   return { ...shown, review, sendConfirm, reset };
 }

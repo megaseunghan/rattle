@@ -68,8 +68,11 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
   const dateInput = useMemo(() => ({ employeeId: employee.id, records, schedules: schedules.data, context }), [employee.id, records, schedules.data, context]);
   const pending = useMemo(() => pendingDates(corrections.rows, dateInput), [corrections.rows, dateInput]);
   const requestDate = useCallback((request: Parameters<typeof requestWorkDate>[0]) => requestWorkDate(request, dateInput), [dateInput]);
-  const grid = useMemo(() => monthGrid({ month, employeeId: employee.id, records, schedules: schedules.data, context, pending, tracksAttendance: tracking.tracks, exceptions: myExceptions }),
-    [month, employee.id, records, schedules.data, context, pending, tracking.tracks, myExceptions]);
+  // 예외를 못 받아도 달력은 그린다. 그동안 기록 없는 지난 근무는 '확인 중'(대타로 쉰 날을 빠짐으로 몰지 않는다).
+  const exceptionsFailed = !!dayExceptions.error;
+  const grid = useMemo(() => monthGrid({ month, employeeId: employee.id, records, schedules: schedules.data, context, pending, tracksAttendance: tracking.tracks,
+    exceptions: myExceptions, exceptionsUnavailable: exceptionsFailed }),
+  [month, employee.id, records, schedules.data, context, pending, tracking.tracks, myExceptions, exceptionsFailed]);
 
   // 급여 요약은 늘 이번 달 기준이다(달력을 넘겨도 바뀌지 않는다).
   const payDaily = month === currentMonth ? dailyWork : payMonth.dailyWork;
@@ -96,15 +99,15 @@ export function StaffWork({ employee, active, previewing }: { employee: Employee
   const isManager = storeRole === 'manager';
   const earliest = shiftMonth(currentMonth, -MONTHS_BACK);
   return <View style={{ gap: 14 }}>
-    <StaffNotices cover={cover} reductions={reductions} previewing={previewing} active={active} />
+    <StaffNotices cover={cover} reductions={reductions} previewing={previewing} active={active} scope={employee.id} />
     <TodayCard today={today} roleLabel={roleLabelFor(employee, isManager)} loading={todayRecord.loading || todayRecord.scheduleLoading} error={!!todayRecord.error}
       start={todayRecord.start} end={todayRecord.end} schedule={todayRecord.schedule} scheduleError={todayRecord.scheduleError}
       onRetry={() => { void todayRecord.refetch(); }} />
     <MonthCalendarCard month={month} grid={grid} loading={punches.isPending || schedules.isPending || tracking.loading || dayExceptions.loading}
-      error={punches.isError || schedules.isError || !!dayExceptions.error}
+      error={punches.isError || schedules.isError} exceptionsError={exceptionsFailed} onRetryExceptions={() => { void dayExceptions.refetch(); }}
       canPrev={month > earliest} canNext={month < shiftMonth(currentMonth, 1)}
       onPrev={() => setMonth(value => shiftMonth(value, -1))} onNext={() => setMonth(value => shiftMonth(value, 1))}
-      onRetry={() => { void punches.refetch(); void schedules.refetch(); void dayExceptions.refetch(); }}
+      onRetry={() => { void punches.refetch(); void schedules.refetch(); }}
       onSelect={cell => { if (cell.date <= today || cell.planned || cell.cover) setSelected(cell); }} />
     <PayCard employee={employee} month={currentMonth} estimate={estimate} loading={payLoading} unavailable={payUnavailable}
       onRetry={() => { void payDaily.refetch(); void paySchedules.refetch(); }} />

@@ -38,6 +38,7 @@ function buildSnapshotWithDeductions(employee: Employee, history: Parameters<typ
 /** 서버가 정규직 명세 저장을 거절한 고정 코드(20261206130000). 원문 대신 다음 행동을 안내한다. */
 const REGULAR_SAVE_MESSAGES: Record<string, string> = {
   REGULAR_SNAPSHOT_DEDUCTION_MISMATCH: '쉰 날 답이 바뀌었어요. 명세를 다시 만들어 주세요.',
+  REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH: '마지막 근무일이 바뀌었어요. 명세를 다시 만들어 주세요.',
   PAYROLL_SERVER_OWNED: '주휴·유급 결근 금액은 급여 마감에서만 바꿀 수 있어요. 급여 마감에서 다시 확인해 주세요.',
 };
 

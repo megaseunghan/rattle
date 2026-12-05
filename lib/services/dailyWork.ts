@@ -24,6 +24,7 @@ export function dailyWorkTotals(rows: DailyWorkSnapshot[]) {
 function fail(error: { message?: string }) {
   const code = error.message ?? '';
   const message = code.includes('TOTAL_MISMATCH') ? '쉰 날이나 주휴 내역이 바뀌었어요. 다시 불러온 뒤 반영해 주세요.'
+    : code.includes('PAYROLL_SETTLED_REDUCTION') ? '정산을 마친 달이라 급여가 줄어드는 변경은 직원 확인이 필요해요.'
     : code.includes('CHANGED') ? '다른 곳에서 내역이 변경됐어요. 다시 불러온 뒤 확인해 주세요.'
     : code.includes('RATE_REQUIRED') ? '해당 날짜에 적용할 시급이 없어요. 관리자에게 시급 등록을 요청해 주세요.'
     : code.includes('REVIEW_REQUIRED') ? '모든 날짜의 근무시간을 확인한 뒤 월 급여에 반영해 주세요.'
@@ -78,14 +79,10 @@ async function sendDailyPayroll(employee: Employee, month: string, snapshot: Dai
  * 주휴를 뺀 세전으로 한 번만 다시 보낸다(서버가 확인을 푼다 → weeklyRestReleased, 급여 마감에서 다시 더한다).
  * 둘 다 없으면 예전과 같은 요청이다.
  */
-/** 더한 주휴가 지금 근무와 어긋나(stale, 또는 이번 달 주휴가 없어짐) 유지할 수 없는지. 조회가 실패하면 풀지 않는다(false). */
+/** 더한 주휴가 지금 근무와 어긋나(stale, 또는 이번 달 주휴가 없어짐) 유지할 수 없는지. 조회 실패(권한·네트워크)는 그대로 던진다(주휴를 풀지 않는다). */
 async function weeklyRestNeedsRecheck(employee: Employee, month: string): Promise<boolean> {
-  try {
-    const row = (await getWeeklyRestEstimates(employee.store_id, month)).find(item => item.employee_id === employee.id);
-    return !row || row.stale;
-  } catch {
-    return false;
-  }
+  const row = (await getWeeklyRestEstimates(employee.store_id, month)).find(item => item.employee_id === employee.id);
+  return !row || row.stale;
 }
 
 export async function applyDailyPayroll(employee: Employee, month: string, rows: DailyWorkRecord[], previous?: Payroll): Promise<AppliedPayroll> {
@@ -95,17 +92,18 @@ export async function applyDailyPayroll(employee: Employee, month: string, rows:
   if (!snapshot.length || totals.pending) throw new UserFacingError('모든 날짜의 근무시간을 확인한 뒤 월 급여에 반영해 주세요.');
   const paid = await getPaidAbsenceTotal(employee.store_id, employee.id, month);
   if (paid === null) throw new UserFacingError(RATE_REQUIRED_MESSAGE);
+  const restConfirmed = previous?.weekly_rest_pay != null;
   const rest = Number(previous?.weekly_rest_pay ?? 0);
   const revision = previous?.revision ?? null;
   let { data, error } = await sendDailyPayroll(employee, month, snapshot, totals.gross + paid + rest, revision);
   // 합계 불일치는 주휴가 '다시 확인 필요'(stale)일 때만 주휴를 빼고 한 번 더 보낸다(서버가 주휴 확인을 푼다).
   // 그 밖의 원인(유급 결근 금액이 그사이 바뀜 등)이면 주휴를 풀지 않고 다시 불러오라고 안내한다.
-  if (error && rest > 0 && String(error.message ?? '').includes('DAILY_PAYROLL_TOTAL_MISMATCH')
+  if (error && restConfirmed && String(error.message ?? '').includes('DAILY_PAYROLL_TOTAL_MISMATCH')
     && await weeklyRestNeedsRecheck(employee, month)) {
     ({ data, error } = await sendDailyPayroll(employee, month, snapshot, totals.gross + paid, revision));
   }
   if (error) fail(error);
-  const weeklyRestReleased = rest > 0 && (data as Payroll | null)?.weekly_rest_pay == null;
+  const weeklyRestReleased = restConfirmed && (data as Payroll | null)?.weekly_rest_pay == null;
   const saved: AppliedPayroll = weeklyRestReleased ? { ...(data as Payroll), weeklyRestReleased } : data as Payroll;
   try { await invalidateCachedStore(employee.store_id); }
   catch { return { ...saved, cacheRefreshFailed: true }; }

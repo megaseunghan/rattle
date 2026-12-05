@@ -17,6 +17,7 @@ import { useHomeWeekSchedule } from '../../../hooks/useHomeWeekSchedule';
 import { useManagerCrew } from '../../../hooks/useManagerCrew';
 import { useStoreDayExceptions } from '../../../hooks/useShiftCover';
 import { COVER_OFF_TEXT, COVER_TEXT, indexDayExceptions } from '../../../work/schedule';
+import { CHECKING_TEXT } from '../../../work/monthCalendar';
 import { getErrorMessage } from '../../../utils/error';
 import { AppIcon } from '../../../icons/AppIcon';
 import type { PersonDay } from '../../../work/storeBoard';
@@ -114,7 +115,9 @@ export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) 
     if (!pageRows.length) return <Text style={styles.empty}>이날은 {TYPE_LABEL[crewType]} 근무가 없어요</Text>;
     return <View accessibilityRole="list">
       {shown.map(row => {
-        const info = managed?.status.get(crewRowKey(row)) ?? null;
+        const found = managed?.status.get(crewRowKey(row)) ?? null;
+        // 대타·쉰 날 표시를 못 받았으면 대타로 쉰 사람일 수 있으니 '빠짐'을 '확인 중'으로 낮춘다.
+        const info = found && dayExceptions.error && found.bar === 'miss' ? { ...found, text: CHECKING_TEXT, chip: 'plan' as const } : found;
         return <CrewBar key={crewRowKey(row)} row={row} range={range} state={shiftState(row, day.kind, now.minutes, isYesterday)}
           managing={managing} statusPending={managing && staff.loading} info={info} onOpen={info ? () => setPersonDay(info.day) : undefined} />;
       })}

@@ -46,3 +46,22 @@ it('급여 마감 때 답한 쉰 날은 빠짐 대신 그 종류를 보인다', 
   render(<WeekBoard dates={dates} today={TODAY} rows={buildBoard(people, dates, TODAY, new Map(), true, index)} onSelect={jest.fn()} />);
   expect(screen.getByLabelText('김하늘 1월 9일(토) 무단결근')).toBeTruthy();
 });
+
+it('예외를 못 받은 동안 기록 없는 지난 근무는 빠짐 대신 확인 중이다', () => {
+  const dates = ['2027-01-04', '2027-01-05', '2027-01-06', '2027-01-07', '2027-01-08', '2027-01-09', '2027-01-10'];
+  render(<WeekBoard dates={dates} today={TODAY} rows={buildBoard(people, dates, TODAY, new Map(), true)} onSelect={jest.fn()} uncertain />);
+  expect(screen.getByLabelText('김하늘 1월 9일(토) 확인 중')).toBeTruthy();
+  expect(screen.queryByText('빠짐')).toBeNull();
+});
+
+it('내 근무가 있는 날 다른 시각 대타를 맡으면 칸에 +대타, 하루 기록에 대타 근무 시각을 따로 보인다(금액 없음)', () => {
+  const extra = indexDayExceptions([{ employee_id: 'a', employee_name: '김하늘', work_date: '2027-01-16', kind: 'cover_in', start_time: '18:00:00', end_time: '22:00:00', counterpart_name: '정하은' }]);
+  const board = buildBoard(people, DATES, TODAY, new Map(), true, extra);
+  render(<WeekBoard dates={DATES} today={TODAY} rows={board} onSelect={jest.fn()} />);
+  expect(screen.getByText('+대타')).toBeTruthy();
+  expect(screen.getByLabelText('김하늘 1월 16일(토) 예정, 대타 근무 18:00–22:00 더함 10시간')).toBeTruthy();
+  const cell = board[0].cells[5];
+  render(<PersonDayBody value={{ person: people[0], date: cell.date, planned: cell.planned, record: null, minutes: cell.minutes, cover: cell.cover, coverShift: cell.coverShift }} today={TODAY} />);
+  expect(screen.getByText('18:00–22:00 · 정하은 님 대신')).toBeTruthy();
+  expect(screen.queryByText(/원/)).toBeNull();
+});
