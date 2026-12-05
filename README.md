@@ -102,4 +102,4 @@ EAS 프로젝트 연결·TestFlight/정식 채널·작은 수정 배포와 최�
 
 탈퇴 시 카카오 연결 해제 실패는 기록을 보관하고 필요할 때 수동 재처리한다. 자동 예약은 사용하지 않으며 pg_cron·pg_net·Vault 추가 설정은 필요하지 않다.
 
-카카오·Google 브라우저 로그인 및 iOS Apple 기본 로그인은 [소셜 로그인 설정](docs/소셜로그인-설정-2026-10-20.md)을 따른다. Provider 설정과 서버 함수 재배포·네이티브 재빌드가 필요하며 추가 SQL은 없다.
+로그인 방식: 카카오는 iOS·Android에서 카카오 SDK 네이티브 로그인(ID 토큰 + `signInWithIdToken`, 2026-12-04~ runtime `1.1.1-sdk57`), Google은 브라우저 로그인, Apple은 iOS 기본 로그인이다. 설정은 [소셜 로그인 설정](docs/소셜로그인-설정-2026-10-20.md)의 「카카오 네이티브 로그인」 절을 따른다. 카카오 네이티브 앱 키는 공개 값이라 `app.json`(플러그인 `nativeAppKey`·`extra.kakaoNativeAppKey`)에 두고, REST 키의 Client Secret과 Admin Key는 Supabase에만 둔다. 네이티브 모듈이 바뀌었으므로 새 빌드가 필요하고 옛 runtime 설치본에는 EAS Update로 보내지 않는다. 추가 SQL은 없다.
