@@ -13,6 +13,8 @@ jest.mock('../../../lib/contexts/AuthContext', () => ({ useAuth: () => ({
 jest.mock('../../../lib/hooks/useHomeWeekSchedule', () => ({ useHomeWeekSchedule: () => mockQuery }));
 jest.mock('../../../lib/hooks/useManagerCrew', () => ({ useManagerCrew: (...args: any[]) => { mockCrewCalls(...args); return mockCrew; } }));
 jest.mock('expo-router', () => ({ router: { push: (...args: any[]) => mockPush(...args) } }));
+let mockExceptions: any;
+jest.mock('../../../lib/hooks/useShiftCover', () => ({ useStoreDayExceptions: () => mockExceptions }));
 jest.mock('../../../lib/components/work/store/StoreBoardViews', () => ({
   PersonDaySheet: ({ value }: any) => { const { Text } = require('react-native'); return value ? <Text>하루 기록 {value.person.name} {value.date}</Text> : null; },
 }));
@@ -46,6 +48,7 @@ const crewWith = (people: any[], punches: any[], nowKst: string) => {
 };
 beforeEach(() => {
   jest.clearAllMocks();
+  mockExceptions = { exceptions: [], loading: false, error: null, refetch: jest.fn() };
   mockManage = false; mockMode = 'self';
   mockCrew = { people: [], records: new Map(), tracks: true, loading: false, failed: false, retry: jest.fn(), employmentOf: new Map() };
   mockNow = { date: '2026-11-26', minutes: 14 * 60 + 20 };
@@ -202,4 +205,68 @@ describe('사장·점장', () => {
     fireEvent.press(screen.getByText('근무표 편집'));
     expect(mockPush).toHaveBeenCalledWith('/schedule-edit');
   });
+});
+
+// ─── 대타(결원·대타 시안 M1) ───────────────────────────────
+const cover = (employee_id: string, work_date: string, kind: 'cover_in' | 'cover_out', counterpart_name: string, start = '09:00:00', end = '13:00:00') => ({
+  employee_id, employee_name: PEOPLE[employee_id]?.name ?? employee_id, work_date, kind, start_time: start, end_time: end, counterpart_name,
+});
+
+it('대타가 정해진 날: 맡은 사람 줄에 대타 · ○○ 님 대신, 쉬는 사람은 막대 대신 대타로 쉼(인원에서 뺀다)', () => {
+  // 금요일 김하늘(파트) 09:00–13:00을 박서준이 맡음
+  mockExceptions = { exceptions: [cover('a', '2026-11-27', 'cover_out', '박서준'), cover('b', '2026-11-27', 'cover_in', '김하늘')], loading: false, error: null, refetch: jest.fn() };
+  render(<HomeWeekSchedule active refreshKey={0} />);
+  fireEvent.press(screen.getByLabelText('금요일'));
+  expect(screen.getByLabelText('박서준, 직원, 대타, 김하늘 님 대신, 09:00부터 13:00까지')).toBeTruthy();
+  expect(screen.getByText('김하늘 님 대신')).toBeTruthy();
+  fireEvent.press(screen.getByRole('tab', { name: '파트타이머 0명' }));
+  expect(screen.getByLabelText('김하늘, 파트타이머, 대타로 쉼')).toBeTruthy();
+});
+
+it('예외가 없으면 지금 화면과 같다', () => {
+  render(<HomeWeekSchedule active refreshKey={0} />);
+  expect(screen.queryByText('대타로 쉼')).toBeNull();
+  expect(screen.queryByText('대타')).toBeNull();
+});
+
+it('대타 표시를 못 받으면 근무표는 두고 다시 불러오기를 보인다(대타 없음으로 꾸미지 않는다)', () => {
+  mockExceptions = { exceptions: null, loading: false, error: new Error('offline'), refetch: jest.fn() };
+  render(<HomeWeekSchedule active refreshKey={0} />);
+  expect(screen.getByText('대타 표시를 불러오지 못했어요')).toBeTruthy();
+  fireEvent.press(screen.getByText('다시 불러오기'));
+  expect(mockExceptions.refetch).toHaveBeenCalled();
+});
+
+it('사장·점장: 대타로 쉬는 사람은 빠짐 칩이 아니라 대타로 쉼만 보인다', () => {
+  mockManage = true;
+  mockNow = { date: '2026-11-28', minutes: 600 }; // 토요일, 금요일은 지난 날
+  mockExceptions = { exceptions: [cover('a', '2026-11-27', 'cover_out', '박서준'), cover('b', '2026-11-27', 'cover_in', '김하늘')], loading: false, error: null, refetch: jest.fn() };
+  mockCrew = crewWith([person('a', 5, '09:00:00', '13:00:00'), person('b', 5, null, null)], [], '2026-11-28T10:00');
+  render(<HomeWeekSchedule active refreshKey={0} />);
+  fireEvent.press(screen.getByLabelText('금요일'));
+  expect(screen.getByLabelText(/^박서준, 직원, 대타, 김하늘 님 대신, 09:00부터 13:00까지, 빠짐$/)).toBeTruthy();
+  fireEvent.press(screen.getByRole('tab', { name: '파트타이머 0명' }));
+  expect(screen.getByLabelText('김하늘, 파트타이머, 대타로 쉼')).toBeTruthy();
+  expect(screen.queryByText('빠짐')).toBeNull();
+});
+
+it('근무표가 있는 날 다른 시각 대타를 맡으면 본인 근무 줄과 대타 줄을 따로 보인다', () => {
+  // 목요일 박서준 10:00–18:00 근무 + 김하늘 대신 18:00–22:00 대타
+  mockExceptions = { exceptions: [cover('b', '2026-11-26', 'cover_in', '김하늘', '18:00:00', '22:00:00')], loading: false, error: null, refetch: jest.fn() };
+  render(<HomeWeekSchedule active refreshKey={0} />);
+  expect(screen.getByLabelText(/^박서준, 직원, 10:00부터 18:00까지/)).toBeTruthy();
+  expect(screen.getByLabelText(/^박서준, 직원, 대타, 김하늘 님 대신, 18:00부터 22:00까지/)).toBeTruthy();
+  expect(screen.getByRole('tab', { name: '직원 1명' })).toBeTruthy();
+});
+
+it('사장·점장: 대타 표시를 못 받은 동안 빠짐 칩은 확인 중으로 낮춘다', () => {
+  mockManage = true;
+  mockNow = { date: '2026-11-28', minutes: 600 };
+  mockExceptions = { exceptions: null, loading: false, error: new Error('offline'), refetch: jest.fn() };
+  mockCrew = crewWith([person('a', 5, '09:00:00', '13:00:00')], [], '2026-11-28T10:00');
+  render(<HomeWeekSchedule active refreshKey={0} />);
+  fireEvent.press(screen.getByLabelText('금요일'));
+  fireEvent.press(screen.getByRole('tab', { name: '파트타이머 1명' }));
+  expect(screen.getByLabelText(/^김하늘, 파트타이머, 09:00부터 13:00까지, 확인 중$/)).toBeTruthy();
+  expect(screen.queryByText('빠짐')).toBeNull();
 });

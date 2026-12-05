@@ -18,7 +18,7 @@ jest.mock('../../lib/services/notifications', () => ({
   setNotificationPreference: (...args: unknown[]) => mockWrite(...args),
 }));
 function deferred<T>() { let resolve!: (v: T) => void; let reject!: (e: Error) => void; const promise = new Promise<T>((r, j) => { resolve = r; reject = j; }); return { resolve, reject, promise }; }
-const all = { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
+const all = { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true, shift_cover: true };
 
 beforeAll(() => { notifyManager.setNotifyFunction(callback => { act(() => callback()); }); });
 afterAll(() => { notifyManager.setNotifyFunction(callback => callback()); });
@@ -29,12 +29,12 @@ beforeEach(async () => {
 });
 afterEach(async () => { await act(async () => { await clearQueryData(); }); });
 
-it('사장·점장은 건의·출퇴근·매장 참여까지, 직원·파트는 공지·매장 변경·댓글·품절 임박만 고른다', async () => {
+it('사장·점장은 건의·출퇴근·매장 참여까지, 직원·파트는 공지·매장 변경·댓글·품절 임박·대타만 고른다', async () => {
   const { result, rerender } = renderHook(() => useNotificationSettings());
   await waitFor(() => expect(result.current.preferences).toEqual(all));
-  expect(result.current.defs.map(def => def.key)).toEqual(['board_notice', 'board_suggest', 'board_change', 'board_comment', 'stock_low', 'attendance', 'member_requests']);
+  expect(result.current.defs.map(def => def.key)).toEqual(['board_notice', 'board_suggest', 'board_change', 'board_comment', 'stock_low', 'attendance', 'shift_cover', 'member_requests']);
   mockManager = false; rerender({});
-  expect(result.current.defs.map(def => def.key)).toEqual(['board_notice', 'board_change', 'board_comment', 'stock_low']);
+  expect(result.current.defs.map(def => def.key)).toEqual(['board_notice', 'board_change', 'board_comment', 'stock_low', 'shift_cover']);
   expect(mockRead).toHaveBeenCalledWith('s1', 'u');
 });
 

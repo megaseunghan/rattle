@@ -1,9 +1,9 @@
 import { supabase } from '../supabase';
-import { AppNotification, NotificationCategory } from '../../types';
+import { AppNotification, NotificationCategory, ScheduleNotificationType } from '../../types';
 import { UserFacingError } from '../utils/error';
 
 /** 사람마다 켜고 끄는 알림(질문함 #32, 권한 표 ④). 실제로 오는 알림만 둔다. 행이 없으면 켜짐. */
-export type NotificationPreferenceKey = 'stock_low' | 'attendance' | 'member_requests' | 'board_notice' | 'board_suggest' | 'board_change' | 'board_comment';
+export type NotificationPreferenceKey = 'stock_low' | 'attendance' | 'member_requests' | 'board_notice' | 'board_suggest' | 'board_change' | 'board_comment' | 'shift_cover';
 export type NotificationPreferences = Record<NotificationPreferenceKey, boolean>;
 
 export interface NotificationPreferenceDef {
@@ -23,6 +23,8 @@ export const NOTIFICATION_PREFERENCE_DEFS: readonly NotificationPreferenceDef[] 
   { key: 'board_comment', group: '게시판', label: '댓글', description: '내 글에 댓글이, 내 댓글에 답글이 달리면 알려 줘요', managersOnly: false },
   { key: 'stock_low', group: '재고', label: '품절 임박', description: '안전 수량 아래로 떨어지면 알려 줘요', managersOnly: false },
   { key: 'attendance', group: '근무', label: '출퇴근 확인', description: '퇴근 기록이 빠졌거나, 인건비 기록에 실패했거나, 직원이 출퇴근 휴대폰을 등록하거나 바꾸려고 할 때', managersOnly: true },
+  // 대타(20261206110000·150000): 꺼 두면 대타 휴대폰 알림만 받지 않는다. 앱 안 알림과 내 근무 카드는 그대로 보인다.
+  { key: 'shift_cover', group: '근무', label: '대타', description: '동료가 대타를 구하거나 대타가 정해지면 휴대폰 알림을 보내요', managersOnly: false },
   { key: 'member_requests', group: '매장 참여', label: '매장 참여 요청', description: '새 직원이 참여 코드로 신청했을 때', managersOnly: true },
 ];
 
@@ -42,6 +44,25 @@ const BOARD_PREFERENCE_BY_TYPE: Readonly<Record<string, NotificationPreferenceKe
   board_notice: 'board_notice', board_suggest: 'board_suggest', board_change: 'board_change',
   board_comment: 'board_comment', board_reply: 'board_comment',
 };
+
+/**
+ * 근무 알림(category 'schedule', 20261206110000·20261206140000): 서버가 만들고 받는 사람을 정한다(앱은 만들지 않는다).
+ * 대타를 구해요·수락했어요·급여 정정을 확인해 주세요는 직원 본인에게, 대타가 정해졌어요·동의하지 않았어요는 사장·점장에게 온다.
+ * 사람별 끄기 키 'shift_cover'(알림 설정의 '대타')는 서버가 휴대폰 알림에만 쓴다(앱 안 알림은 그대로 보인다). 그래서 preferenceKeyOf는 null이다.
+ */
+export const SCHEDULE_NOTIFICATION_TYPES: readonly ScheduleNotificationType[] = [
+  'cover_requested', 'cover_accepted', 'cover_filled', 'pay_change_requested', 'pay_change_declined',
+];
+const STAFF_SCHEDULE_TYPES: ReadonlySet<string> = new Set<ScheduleNotificationType>(['cover_requested', 'cover_accepted', 'pay_change_requested']);
+
+export function isScheduleNotificationType(type: unknown): type is ScheduleNotificationType {
+  return typeof type === 'string' && (SCHEDULE_NOTIFICATION_TYPES as readonly string[]).includes(type);
+}
+
+/** 근무 알림을 눌렀을 때 갈 곳: 직원 본인 알림은 내 근무 탭('work'), 사장·점장 알림은 알림 화면('notifications'). */
+export function scheduleNotificationDestination(type: ScheduleNotificationType): 'work' | 'notifications' {
+  return STAFF_SCHEDULE_TYPES.has(type) ? 'work' : 'notifications';
+}
 
 /** 근태 알림은 서버가 만드는 종류만 보여 준다(기기 바뀜은 2026-12-03 권한 표: 사장·점장에게 알림). */
 const SHOWN_ATTENDANCE_TYPES = ['attendance_missing_checkout', 'attendance_labor_failed', 'attendance_device_changed'] as const;
@@ -189,7 +210,7 @@ export async function markAllNotificationsRead(storeId: string): Promise<void> {
 }
 
 function defaultPreferences(): NotificationPreferences {
-  return { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
+  return { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true, shift_cover: true };
 }
 
 /** 20261204130000 적용 전 서버에는 사람별 설정 표가 없다. 표가 없을 때만 해당하며 권한·연결 오류는 그대로 올린다. */

@@ -16,16 +16,24 @@ jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn(), re
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: mockStore, user: { id: 'owner' }, devPreviewMode: mockMode, currentRole: mockRole,
   access: { is_owner: mockIsOwner, employee_id: mockIsOwner ? null : 'mgr' } }) }));
 jest.mock('../../lib/hooks/usePayroll', () => ({ usePayroll: () => ({ payrolls: mockPayrolls, loading: false, error: null, refetch: mockRefetch,
-  calculate: jest.fn(), saveWork: jest.fn(), saveDeductions: (...a: unknown[]) => mockSaveDeductions(...a), savingDeductions: null }) }));
+  calculate: jest.fn(), recalculate: jest.fn(), saveWork: jest.fn(), saveDeductions: (...a: unknown[]) => mockSaveDeductions(...a), savingDeductions: null }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: mockEmployees, loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() }) }));
 jest.mock('../../lib/hooks/useDailyLaborers', () => ({ useDailyLaborers: () => ({ entries: [], loading: false, error: null }) }));
 jest.mock('../../lib/components/store-fill/useStoreFill', () => ({ useStoreFill: () => ({ query: { data: { payroll_close_day: 0, payday_month_offset: 1, payday_day: 10, payday_holiday_rule: 'before' } } }) }));
+// 결원·주휴 서버 조회는 비어 있다(서버 적용 전과 같은 화면). 새 줄은 SettlementAbsence.test.tsx가 본다.
+jest.mock('../../lib/hooks/usePayrollClose', () => ({
+  usePayrollCloseGaps: () => ({ gaps: { open_punches: [], rest_days: [], store_closed_candidates: [], answered: [] }, loading: false, error: null,
+    refetch: jest.fn(), saving: false, answer: jest.fn(), answerStoreClosed: jest.fn() }),
+  useWeeklyRest: () => ({ estimates: [], loading: false, error: null, refetch: jest.fn(), saving: false, confirm: jest.fn(), confirmAll: jest.fn() }),
+  usePayrollCloseNotices: () => ({ notices: null, loading: false, error: null, refetch: jest.fn() }),
+}));
 jest.mock('../../lib/services/payroll', () => {
   const actual = jest.requireActual('../../lib/services/payroll');
   return { PayrollRevisionConflictError: actual.PayrollRevisionConflictError, SettledRefreshError: actual.SettledRefreshError,
     settlePayrolls: (...a: unknown[]) => mockSettle(...a), calculatePayroll: (...a: unknown[]) => mockCalc(...a) };
 });
 jest.mock('../../lib/services/payrollExport', () => ({ sharePayrollCsv: (...a: unknown[]) => mockShare(...a) }));
+jest.mock('../../lib/components/work/manual-attendance/ManualAttendanceSheet', () => ({ ManualAttendanceSheet: () => null }));
 jest.mock('../../lib/services/accountNumbers', () => ({ maskedAccount: (v: string | null) => (v ? `•••• ${v}` : null), revealAccountNumber: jest.fn() }));
 
 const DED = { national_pension: 45_000, health_insurance: 35_000, long_term_care: 4_000, employment_insurance: 9_000, income_tax: 10_000, local_income_tax: 1_000, withholding_tax: 0 };
@@ -63,11 +71,11 @@ it('확인 시트를 연 뒤 미리보기로 바꾸면 실제 정산을 하지 �
 it('빠진 사람은 이름과 할 일로 보이고 2·3단계는 잠긴다', async () => {
   mockEmployees = [...mockEmployees, employee('c', '가상세나'), employee('d', '가상네오', { employment_type: 'part_time' })];
   render(<Settlement />);
-  await waitFor(() => expect(screen.getByText('2건 남았어요')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('2건을 채우면 다음으로 넘어가요')).toBeTruthy());
   expect(screen.getByLabelText('가상세나 명세 작성하기')).toBeTruthy();
   expect(screen.getByLabelText('가상네오 근무시간 입력하기')).toBeTruthy();
   expect(screen.getByText('1단계를 마치면 정산할 수 있어요')).toBeTruthy();
-  expect(screen.getByText(/작성한 2명 기준 · 2명 빠짐/)).toBeTruthy();
+  expect(screen.getByText(/작성한 2명 기준 · 2건 남음/)).toBeTruthy();
   expect(screen.queryByLabelText('다음')).toBeNull();
 });
 

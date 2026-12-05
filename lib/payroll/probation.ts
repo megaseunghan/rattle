@@ -58,3 +58,24 @@ export function monthProbationFactor(employee: ProbationEmployee, yearMonth: str
 export function hasProbationInMonth(employee: ProbationEmployee, yearMonth: string): boolean {
   return monthDates(yearMonth).some(date => isProbationOn(employee, date));
 }
+
+/** 수습 조건 두 질문(docs/intent/결원-대타-주휴-인건비.md 「수습」). null·없음 = 답하지 않음 */
+export type ProbationConditions = Partial<Pick<Employee, 'probation_contract_1y' | 'probation_simple_labor'>>;
+
+/**
+ * 수습 중 급여를 줄일 수 있는 조건: 계약이 1년 이상이고 단순 업무만 하는 직원이 아니다.
+ * 미답은 조건이 안 맞는 것으로 본다. 바뀌는 것은 최저임금 '안내 기준'뿐이고 수습 비율 계산은 그대로다.
+ */
+export function canReduceProbationPay(employee: ProbationConditions): boolean {
+  return employee.probation_contract_1y === true && employee.probation_simple_labor === false;
+}
+
+/** 최저임금과 비교할 하한 비율: 조건에 맞으면 90%, 그 밖(미답 포함)은 100%. */
+export function probationMinimumWageFloor(employee: ProbationConditions): number {
+  return canReduceProbationPay(employee) ? PROBATION_MINIMUM_WAGE_FLOOR : 1;
+}
+
+/** 두 질문 중 하나라도 답하지 않았는지('수습 조건 확인하기' 표시용). */
+export function probationConditionUnanswered(employee: ProbationConditions): boolean {
+  return employee.probation_contract_1y == null || employee.probation_simple_labor == null;
+}

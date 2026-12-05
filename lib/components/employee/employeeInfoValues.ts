@@ -52,7 +52,10 @@ function movedProbationEnd(employee: Employee, joinedAt: string): string | null 
 
 export function probationPatch(joinedAt: string | null, value: ProbationResult): EmployeePatch {
   if (!value.is_probation || !joinedAt) return { is_probation: false, probation_started_at: null, probation_ends_on: null, probation_rate: null };
-  return { is_probation: true, probation_started_at: joinedAt, probation_ends_on: value.probation_ends_on, probation_rate: value.probation_rate };
+  const base = { is_probation: true, probation_started_at: joinedAt, probation_ends_on: value.probation_ends_on, probation_rate: value.probation_rate };
+  // 수습 조건 두 답은 시트가 물었을 때만 보낸다(서버에 칸이 없는 매장에서는 묻지 않는다).
+  if (value.probation_contract_1y === undefined && value.probation_simple_labor === undefined) return base;
+  return { ...base, probation_contract_1y: value.probation_contract_1y ?? null, probation_simple_labor: value.probation_simple_labor ?? null };
 }
 
 export function accountPatch(bankName: string, accountNumber: string): EmployeePatch {
@@ -62,4 +65,17 @@ export function accountPatch(bankName: string, accountNumber: string): EmployeeP
 
 export function formatAccountNumber(value: string): string {
   return value.replace(/\D/g, '');
+}
+
+/** 서버가 수습 조건 칸을 돌려줄 때만(마이그레이션 적용 뒤) 두 질문을 묻는다. */
+export function probationConditionsOf(employee: Employee): Pick<Employee, 'probation_contract_1y' | 'probation_simple_labor'> | undefined {
+  if (!('probation_contract_1y' in employee) && !('probation_simple_labor' in employee)) return undefined;
+  return { probation_contract_1y: employee.probation_contract_1y ?? null, probation_simple_labor: employee.probation_simple_labor ?? null };
+}
+
+/** 수습 조건 줄 값: 두 답을 짧게. 하나라도 답하지 않았으면 빈 글자(회색 '아직 안 정했어요'). */
+export function probationConditionText(conditions: Pick<Employee, 'probation_contract_1y' | 'probation_simple_labor'>): string {
+  const { probation_contract_1y: contract, probation_simple_labor: simple } = conditions;
+  if (contract == null || simple == null) return '';
+  return `계약 ${contract ? '1년 이상' : '1년 미만'} · ${simple ? '설거지·주방 보조만' : '다른 일도 해요'}`;
 }

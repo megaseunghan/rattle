@@ -14,8 +14,20 @@ export interface InsuranceRatePeriod {
   longTermCareOfHealth: number | null;
   /** 고용보험 실업급여 근로자분(사업주분 같음). null = 고시 미확인 → 계산을 막는다. */
   employmentEmployee: number | null;
+  /**
+   * 고용보험 적용 규칙(건강보험·국민연금은 계속 주 근무시간으로 본다). null = 공포 전 → 계산을 막는다.
+   * 값은 공포된 시행령으로 확인한 뒤에만 넣는다(추정 금액 금지).
+   */
+  employmentRule: EmploymentInsuranceRule | null;
   sources: string[];
 }
+
+/**
+ * 고용보험 적용 규칙.
+ * - weekly_minutes: 주 소정근로 min분 이상이면 적용(2026까지 주 15시간 = 900분).
+ * - monthly_pay: 그 달 보수(비과세 제외)가 min원 이상이면 적용 + 3개월·유지·2027 전 입사자 예외(incomeType.employmentInsuranceApplies).
+ */
+export type EmploymentInsuranceRule = { kind: 'weekly_minutes'; min: number } | { kind: 'monthly_pay'; min: number };
 
 export interface PensionBoundPeriod { from: string; to: string; min: number; max: number; sources: string[] }
 export interface MinimumWagePeriod { from: string; to: string; hourly: number; sources: string[] }
@@ -46,13 +58,16 @@ export const RATE_TABLES: RateTables = {
     {
       version: '2026-v2', from: '2026-01-01', to: '2026-12-31',
       pensionEmployee: 0.0475, healthEmployee: 0.03595, longTermCareOfHealth: 0.1314, employmentEmployee: 0.009,
+      employmentRule: { kind: 'weekly_minutes', min: 900 },
       sources: ['국민연금법 부칙(2026년 1천분의 95)', NHIS_2026, '장기요양 소득 대비 0.9448% ÷ 건강 7.19%', EI_DECREE],
     },
     {
       // 2026-11-27 기준 공포 전이라 비워 둔다: 고용보험 실업급여(정부안 1.0%), 건강보험(7.19% 동결 결정),
       // 장기요양(건강보험료 대비 13.90% 의결). 시행령 공포를 확인하면 값과 출처를 넣는다.
+      // 고용보험 적용 기준도 2027-01-01부터 월 보수 기준으로 바뀌지만 기준 금액이 공포 전이라 비워 둔다.
+      // 공포되면 employmentRule: { kind: 'monthly_pay', min: <공포된 금액> }으로 채운다.
       version: '2027-v1', from: '2027-01-01', to: '2027-12-31',
-      pensionEmployee: 0.05, healthEmployee: null, longTermCareOfHealth: null, employmentEmployee: null,
+      pensionEmployee: 0.05, healthEmployee: null, longTermCareOfHealth: null, employmentEmployee: null, employmentRule: null,
       sources: ['국민연금법 부칙(2027년 1천분의 100)', 'https://www.korea.kr/policy/civilView.do?newsId=156780681',
         'https://www.korea.kr/news/policyNewsView.do?newsId=148974757'],
     },
@@ -86,7 +101,9 @@ function pick<T extends { from: string; to: string }>(rows: T[], date: string, i
 }
 
 /** 대상 월 1일 기준으로 적용할 기준을 고른다(국민연금 상하한은 7월 기준으로 바뀐다). */
-export type ConfirmedInsuranceRates = InsuranceRatePeriod & { employmentEmployee: number; healthEmployee: number; longTermCareOfHealth: number };
+export type ConfirmedInsuranceRates = InsuranceRatePeriod & {
+  employmentEmployee: number; healthEmployee: number; longTermCareOfHealth: number; employmentRule: EmploymentInsuranceRule;
+};
 
 export function insuranceRatesFor(yearMonth: string, tables: RateTables = RATE_TABLES): { rates: ConfirmedInsuranceRates; pensionBounds: PensionBoundPeriod } {
   const date = `${yearMonth}-01`;
@@ -94,6 +111,7 @@ export function insuranceRatesFor(yearMonth: string, tables: RateTables = RATE_T
   if (rates.healthEmployee == null) throw new PayrollStandardMissingError('health_insurance', date);
   if (rates.longTermCareOfHealth == null) throw new PayrollStandardMissingError('long_term_care', date);
   if (rates.employmentEmployee == null) throw new PayrollStandardMissingError('employment_insurance', date);
+  if (rates.employmentRule == null) throw new PayrollStandardMissingError('employment_insurance_rule', date);
   return {
     rates: rates as ConfirmedInsuranceRates,
     pensionBounds: pick(tables.pensionBounds, date, 'pension_bounds'),
@@ -120,7 +138,7 @@ export function employerExtraFor(yearMonth: string, tables: RateTables = RATE_TA
 export function missingStandardMessage(error: PayrollStandardMissingError): string {
   const year = error.date.slice(0, 4);
   const label: Record<string, string> = {
-    insurance: '4대보험 요율', employment_insurance: '고용보험 요율', health_insurance: '건강보험 요율', long_term_care: '장기요양보험 요율', pension_bounds: '국민연금 상·하한', minimum_wage: '최저임금', employer_extra: '사업주 부담 요율',
+    insurance: '4대보험 요율', employment_insurance: '고용보험 요율', employment_insurance_rule: '고용보험 적용 기준', health_insurance: '건강보험 요율', long_term_care: '장기요양보험 요율', pension_bounds: '국민연금 상·하한', minimum_wage: '최저임금', employer_extra: '사업주 부담 요율',
   };
   return `${year}년 ${label[error.item] ?? '급여 계산 기준'}을 아직 확인하지 못해 계산할 수 없어요. 앱을 업데이트한 뒤 다시 시도해 주세요.`;
 }

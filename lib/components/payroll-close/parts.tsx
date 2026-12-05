@@ -66,6 +66,34 @@ export function GrayNote({ text, action, onAction, style }: { text: string; acti
   );
 }
 
+export interface NoteItem { key: string; text: string; sub?: string }
+
+/** 회색 바탕 안내 묶음: 굵은 제목 + 본문 + 점 목록 + 오른쪽 행동 글자(주휴 '모두 더하기', 5인 이상·상시 근로자 안내). */
+export function NoteBox({ title, body, items = [], action, style }: {
+  title?: string; body?: string; items?: readonly NoteItem[]; action?: { label: string; onPress: () => void; busy?: boolean }; style?: object;
+}) {
+  return (
+    <View style={[s.note, s.noteBox, style]} accessibilityLiveRegion="polite">
+      <View style={s.noteIcon}><AppIcon name="information-circle-outline" size={18} color={Colors.gray500} /></View>
+      <View style={s.noteMain}>
+        {!!title && <Text style={s.noteTitle}>{title}</Text>}
+        {!!body && <Text style={s.noteBody}>{body}</Text>}
+        {items.map(item => (
+          <View key={item.key} style={s.li}>
+            <Text style={s.liDot}>•</Text>
+            <View style={s.noteMain}>
+              <Text style={s.liText}>{item.text}</Text>
+              {!!item.sub && <Text style={s.liSub}>{item.sub}</Text>}
+            </View>
+          </View>
+        ))}
+      </View>
+      {action && (action.busy ? <ActivityIndicator style={s.noteBusy} color={Colors.gray500} />
+        : <ActionText label={action.label} onPress={action.onPress} small />)}
+    </View>
+  );
+}
+
 /** 파란 행동 글자(44pt 누르는 영역). gray면 회색. */
 export function ActionText({ label, onPress, small, gray, disabled, accessibilityLabel }: {
   label: string; onPress: () => void; small?: boolean; gray?: boolean; disabled?: boolean; accessibilityLabel?: string;
@@ -123,6 +151,16 @@ const s = StyleSheet.create({
   infoStrong: { color: Colors.gray600 },
   note: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: Colors.gray100, borderRadius: 14, paddingLeft: 12, paddingRight: 6, paddingVertical: 4, minHeight: 48 },
   noteText: { flex: 1, minWidth: 0, fontSize: 14, lineHeight: 20, color: Colors.gray600, paddingVertical: 6 },
+  noteBox: { alignItems: 'flex-start', paddingVertical: 12, paddingRight: 10 },
+  noteIcon: { paddingTop: 1 },
+  noteMain: { flex: 1, minWidth: 0 },
+  noteTitle: { fontSize: 14, lineHeight: 21, fontWeight: '600', color: Colors.gray700 },
+  noteBody: { fontSize: 14, lineHeight: 21, color: Colors.gray600 },
+  noteBusy: { minHeight: 44, paddingHorizontal: 8 },
+  li: { flexDirection: 'row', gap: 6, marginTop: 8 },
+  liDot: { fontSize: 14, lineHeight: 21, color: Colors.gray400 },
+  liText: { fontSize: 14, lineHeight: 21, color: Colors.gray600 },
+  liSub: { fontSize: 13, lineHeight: 19, color: Colors.gray500 },
   act: { minHeight: 44, justifyContent: 'center', paddingLeft: 8, paddingRight: 4 },
   actText: { fontSize: 15, fontWeight: '600', color: Colors.action },
   actSmall: { fontSize: 14 },

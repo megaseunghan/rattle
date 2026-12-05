@@ -280,6 +280,39 @@ check((await db.query("SELECT prosecdef, proconfig::text AS cfg FROM pg_proc WHE
 await rejects(db.exec(afterWorkMigration), 'DAILY_LABOR_PAID_AFTER_WORK_BASE_CHANGED', 'date checks guard on rerun');
 await db.exec('ROLLBACK');  // 가드가 멈춘 재실행 트랜잭션을 닫는다.
 
+// 9-2) 일별 인건비 RPC에 유급 결근·확인한 주휴(20261206160000, docs/intent/결원-대타-주휴-인건비.md): 저장된 명세 줄에 두 칸만 더한다.
+//      축약 스키마라 20261206130000의 payroll 열 두 개만 흉내 낸다. 나머지 칸·투영 줄·권한은 그대로여야 한다.
+const laborBefore = (await as(owner, "SELECT public.get_daily_labor_sources($1,'2026-10') AS s", [store]))[0].s;
+await db.exec('ALTER TABLE public.payroll ADD COLUMN paid_absence_pay numeric(12,0) NOT NULL DEFAULT 0, ADD COLUMN weekly_rest_pay numeric(12,0)');
+const absenceLaborMigration = await migration('20261206160000_daily_labor_sources_absence.sql');
+await db.exec(absenceLaborMigration);
+const laborAfter = (await as(owner, "SELECT public.get_daily_labor_sources($1,'2026-10') AS s", [store]))[0].s;
+const withoutAbsenceKeys = s => ({ ...s, payrolls: s.payrolls.map(({ paid_absence_pay, weekly_rest_pay, ...rest }) => rest) });
+check(withoutAbsenceKeys(laborAfter), laborBefore, 'labor sources: everything else unchanged');
+const savedRows = s => s.payrolls.filter(p => p.source_kind === 'saved_payroll').map(p => [p.paid_absence_pay, p.weekly_rest_pay]);
+check(savedRows(laborAfter), [[0, null]], 'saved payroll: paid absence 0, unconfirmed weekly rest stays null');
+check(laborAfter.payrolls.filter(p => p.source_kind !== 'saved_payroll').some(p => 'paid_absence_pay' in p || 'weekly_rest_pay' in p), false, 'daily projection rows unchanged');
+// 유급 결근 64,200(6시간 × 10,700) + 확인한 주휴 35,310(16.5시간 ÷ 5 × 10,700). 명세 세전에 이미 들어 있는 금액을 그대로 돌려준다.
+await db.query("UPDATE public.payroll SET paid_absence_pay=64200, weekly_rest_pay=35310 WHERE store_id=$1 AND year_month='2026-10'", [store]);
+check(savedRows((await as(owner, "SELECT public.get_daily_labor_sources($1,'2026-10') AS s", [store]))[0].s), [[64200, 35310]], 'saved payroll carries the two amounts');
+await rejects(as(stranger, "SELECT public.get_daily_labor_sources($1,'2026-10')", [store]), 'DAILY_LABOR_FORBIDDEN', 'labor sources still admin only');
+check((await db.query("SELECT has_function_privilege('anon','public.get_daily_labor_sources(uuid,text)','EXECUTE') a, has_function_privilege('authenticated','public.get_daily_labor_sources(uuid,text)','EXECUTE') u")).rows[0],
+  { a: false, u: true }, 'labor sources grants unchanged');
+// 다시 실행: 이미 바꾼 본문이면 아무것도 하지 않고 지나간다(두 칸이 한 번만 붙어 있어야 함).
+const laborSrc = async () => (await db.query("SELECT md5(prosrc) m, prosrc FROM pg_proc WHERE oid='public.get_daily_labor_sources(uuid,text)'::regprocedure")).rows[0];
+const laborApplied = await laborSrc();
+check(laborApplied.m, '3a3ef037e276a751914cad9224a2f24c', 'absence labor sources: post-change md5 matches the rerun no-op value');
+await db.exec(absenceLaborMigration);
+const laborRerun = await laborSrc();
+check([laborRerun.m, laborRerun.prosrc.split("'paid_absence_pay'").length - 1], [laborApplied.m, 1], 'absence labor sources rerun is a no-op');
+// 다른 사람이 본문을 바꿨으면 멈춘다(바꾸기 전 값도 바꾼 뒤 값도 아님).
+await db.exec('BEGIN');
+await db.exec(`DO $$ BEGIN EXECUTE replace(pg_get_functiondef('public.get_daily_labor_sources(uuid,text)'::regprocedure), '''saved_payroll''', '''saved_payroll'' '); END $$`);
+await rejects(db.exec(absenceLaborMigration), 'PAYROLL_LABOR_SOURCES_BASE_CHANGED', 'absence labor sources guard on a changed body');
+await db.exec('ROLLBACK');  // 가드가 멈춘 트랜잭션을 닫는다(바꾼 본문도 되돌림).
+check((await laborSrc()).m, laborApplied.m, 'absence labor sources body restored after guarded rerun');
+await db.query("UPDATE public.payroll SET paid_absence_pay=0, weekly_rest_pay=NULL WHERE store_id=$1", [store]);
+
 // 10) 매장 삭제 연쇄: 지급된 일용 기록이 있어도 매장을 지우면 함께 지워진다.
 await db.query('DELETE FROM public.payroll WHERE store_id=$1', [store]);
 await db.query('DELETE FROM public.store_join_profiles WHERE store_id=$1', [store]);

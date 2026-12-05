@@ -330,4 +330,7 @@ try{
  console.log(`PASS release ordered QR/performance chain: ${checks} cumulative assertions; initPlan, bootstrap, home daily, final policies.`);
  const followups=await (await import('./validate-qr-followups-sql.mjs')).validateQrFollowups({db,users,store,emp,as,migration});
  await (await import('./validate-qr-notifications-sql.mjs')).validateQrNotifications({db,users,store,as,migration,...followups});
+ await (await import('./validate-break-rules-sql.mjs')).validateBreakRules({db,users,store,emp,as,migration});
+ // 결원·주휴·정산 막기·마감 뒤 감액 정정(20261206100000~140000): 같은 체인 위에서 이어서 검사한다.
+ await (await import('./validate-rest-days-sql.mjs')).validateAbsenceRulesSuite({db,users,store,emp,as,migration});
 } finally { await db.close(); }

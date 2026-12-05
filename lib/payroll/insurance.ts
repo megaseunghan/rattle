@@ -29,6 +29,22 @@ export function employeeInsurance(taxableBase: number, rates: ConfirmedInsurance
   };
 }
 
+const NO_INSURANCE: InsuranceAmounts = { national_pension: 0, health_insurance: 0, long_term_care: 0, employment_insurance: 0 };
+
+/**
+ * 근로자분 4대보험을 건강·연금(mode)과 고용보험(employmentApplies)으로 나눠 판정한다.
+ * 2026(주 15시간 기준)에서는 insured ⇔ 고용보험 적용이라 employeeInsurance와 같은 금액이다.
+ */
+export function employeeInsuranceFor(mode: 'insured' | 'uninsured_employee', employmentApplies: boolean, taxableBase: number,
+  rates: ConfirmedInsuranceRates, bounds: PensionBoundPeriod): InsuranceAmounts {
+  if (mode === 'insured') {
+    const full = employeeInsurance(taxableBase, rates, bounds);
+    return employmentApplies ? full : { ...full, employment_insurance: 0 };
+  }
+  if (!employmentApplies || taxableBase <= 0) return NO_INSURANCE;
+  return { ...NO_INSURANCE, employment_insurance: premium(taxableBase, rates.employmentEmployee) };
+}
+
 export interface EmployerBurden extends InsuranceAmounts {
   employment_stability: number;
   /** 산재보험. 업종을 고르지 않았으면 null('산재보험 미포함'). */

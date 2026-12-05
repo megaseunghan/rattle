@@ -1,4 +1,6 @@
-/* design-system: S22 급여 마감 v4 · 2단계 펼친 명세. 공제 금액을 누르면 시트에서 고친다(고친 줄 '고침'). 맨 아래 '살펴봤어요로 표시하기'. */
+/* design-system: S22 급여 마감 v4 · 2단계 펼친 명세. 공제 금액을 누르면 시트에서 고친다(고친 줄 '고침'). 맨 아래 '살펴봤어요로 표시하기'.
+ * 시안 O3: 유급 결근·주휴수당 줄은 금액이 있을 때만 보인다(주휴 줄·주별 내역은 weeklyRest로 받는다). */
+import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { AppIcon } from '../../icons/AppIcon';
@@ -30,6 +32,8 @@ interface PayslipDetailProps {
   /** 없으면 '계좌 보기'를 보이지 않는다(사장·본인만, 질문함 #49). */
   onRevealAccount?: () => void;
   onToggleSeen: () => void;
+  /** 주휴수당 줄(시안 O3). 보여 줄 것이 없으면 생략 */
+  weeklyRest?: ReactNode;
 }
 
 export function PayslipDetail(props: PayslipDetailProps) {
@@ -42,11 +46,19 @@ export function PayslipDetail(props: PayslipDetailProps) {
   const edited = new Set(editedKeys(saved, expectedValues));
   const unknown = mode === 'needs_hours' && keys.length === 0;
   const account = maskedAccount(employee.account_last4);
+  const paidAbsence = Number(payroll.paid_absence_pay ?? 0);
+  const weeklyRestPay = Number(payroll.weekly_rest_pay ?? 0);
+  const workGross = Number(payroll.gross) - paidAbsence - weeklyRestPay;
 
   return (
     <View style={[s.body, seen && s.bodySeen]}>
       {isPart
-        ? <Line label={`근무 ${workLabel(payroll.worked_minutes, payroll.applied_hourly_wage)}`} value={won(Number(payroll.gross))} />
+        ? <>
+          <Line label={`근무 ${workLabel(payroll.worked_minutes, payroll.applied_hourly_wage)}`} value={won(workGross)} />
+          {paidAbsence > 0 && <Line label="유급 결근" value={won(paidAbsence)} />}
+          {props.weeklyRest ?? (weeklyRestPay > 0 && <Line label="주휴수당" value={won(weeklyRestPay)} />)}
+          {paidAbsence + weeklyRestPay > 0 && <Line label="세전" value={won(Number(payroll.gross))} />}
+        </>
         : <>
           {employee.is_probation && <Line label="기본급" value={won(Number(employee.base_salary))} />}
           <Line label={employee.is_probation ? '세전 (수습)' : '세전'} value={won(Number(payroll.gross))} />

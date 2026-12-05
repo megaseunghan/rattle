@@ -66,3 +66,28 @@ it('수습 표시 직원은 대상 월의 수습일만 90%로 계산한다', asy
   expect((await calculatePayroll({ ...probation, is_probation: false }, undefined, '2026-09')).gross).toBe(3_000_000);
 });
 function premiumOf(base: number, rate: number) { return Math.floor(base * rate / 10) * 10; }
+
+describe('고용보험 규칙을 떼어 판정해도 2026 급여는 그대로다', () => {
+  it('정규직: 4대보험 금액이 지금과 한 원도 다르지 않다', async () => {
+    taxResult({ amount: 0 });
+    const pay = await calculatePayroll(employee, undefined, '2026-10');
+    expect(pay).toMatchObject({ gross: 3_000_000, taxable_base: 2_800_000, national_pension: 133_000, health_insurance: 100_660,
+      long_term_care: 13_220, employment_insurance: 25_200, calculation_version: '2026-v2' });
+  });
+
+  it('주 15시간 이상 파트타이머는 고용보험 포함, 미만은 4대보험 없이 소득세만', async () => {
+    taxResult({ amount: 0 });
+    const part = { ...employee, employment_type: 'part_time', non_taxable: 0 } as Employee;
+    expect(await calculatePayroll({ ...part, weekly_minutes: 900 }, undefined, '2026-10', 800_000))
+      .toMatchObject({ national_pension: 38_000, health_insurance: 28_760, long_term_care: 3_770, employment_insurance: 7_200 });
+    expect(await calculatePayroll({ ...part, weekly_minutes: 899 }, undefined, '2026-10', 800_000))
+      .toMatchObject({ national_pension: 0, health_insurance: 0, long_term_care: 0, employment_insurance: 0 });
+  });
+
+  it('직전 달 고용보험 여부를 넘겨도 2026(주 15시간 기준)에는 영향이 없다', async () => {
+    taxResult({ amount: 0 });
+    const part = { ...employee, employment_type: 'part_time', non_taxable: 0, weekly_minutes: 899 } as Employee;
+    expect(await calculatePayroll(part, undefined, '2026-10', 800_000, { coveredLastMonth: true }))
+      .toMatchObject({ employment_insurance: 0 });
+  });
+});

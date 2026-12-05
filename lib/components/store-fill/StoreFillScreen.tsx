@@ -16,6 +16,8 @@ import { InlineToast } from '../purchase/PurchaseUi';
 import { useIndustrialAccidentIndustries, useStoreFill, useStoreFillRole } from './useStoreFill';
 import { useHeadcountReference } from './headcountReference';
 import { StoreFillGroups, type FillSheetKind } from './StoreFillGroups';
+import { useBreakRuleEditor } from './useBreakRuleEditor';
+import { BreakRuleSheet } from './BreakRuleSheet';
 import { StoreFillSheetHost } from './StoreFillSheetHost';
 import { DONE_TIP, GROUP_TIPS, INDUSTRY_UNLISTED, READ_ONLY_TIP, pickTip } from './storeFillCopy';
 
@@ -55,6 +57,7 @@ export function StoreFillScreen() {
   const [error, setError] = useState<string | null>(null);
   const [tipGroup, setTipGroup] = useState<StoreFillGroup | null | undefined>(undefined);
   const toast = useToast();
+  const breaks = useBreakRuleEditor(isManager, canEdit, toast.show);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
 
@@ -64,7 +67,10 @@ export function StoreFillScreen() {
     setTipGroup(pickTip(STORE_FILL_GROUPS.filter(group => !isStoreFillGroupDone(group, values))));
   }, [values, tipGroup]);
 
-  const openSheet = useCallback((kind: FillSheetKind) => { setError(null); setSheet(kind); }, []);
+  const openSheet = useCallback((kind: FillSheetKind) => {
+    if (kind === 'breakHourly' || kind === 'breakMonthly') { breaks.open(kind === 'breakHourly' ? 'hourly' : 'monthly'); return; }
+    setError(null); setSheet(kind);
+  }, [breaks.open]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeSheet = useCallback(() => { if (!saving) { setSheet(null); setError(null); } }, [saving]);
 
   const onSave = useCallback(async (patch: StoreFillPatch, next?: FillSheetKind) => {
@@ -114,7 +120,7 @@ export function StoreFillScreen() {
           <View style={styles.bar}><View style={[styles.barFill, { width: `${(filled / TOTAL) * 100}%` }]} /></View>
           <Text style={styles.progressText}>4개 중 {filled}개</Text>
         </View>
-        <StoreFillGroups values={values} readOnly={!canEdit} industryLabel={industryLabel} onOpen={openSheet} />
+        <StoreFillGroups values={values} readOnly={!canEdit} industryLabel={industryLabel} onOpen={openSheet} breakRules={breaks.group} />
       </ScrollView>
       {canEdit ? (
         <StoreFillSheetHost sheet={sheet} values={values} saving={saving} error={error} headcountReference={headcountReference}
@@ -122,6 +128,10 @@ export function StoreFillScreen() {
             retry: () => { void industriesQuery.refetch(); } }}
           onClose={closeSheet} onSave={(patch, next) => { void onSave(patch, next); }}
           />
+      ) : null}
+      {canEdit && breaks.payType ? (
+        <BreakRuleSheet visible={breaks.visible} payType={breaks.payType} rule={breaks.rule} today={breaks.today} saving={breaks.saving}
+          error={breaks.error} onClose={breaks.close} onSave={draft => { void breaks.save(draft); }} />
       ) : null}
       <InlineToast message={toast.message} bottom={48} />
     </SafeAreaView>

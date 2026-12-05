@@ -5,6 +5,8 @@ export async function validateQrFollowups({ db, users, store, emp, as, migration
  const check=(name,a,b)=>{assert.deepEqual(a,b,name);checks++;};
  const denied=async(name,fn)=>{await assert.rejects(fn);checks++;};
  await db.exec(await migration('20261119130000_attendance_kind_corrections.sql'));
+ // 20261206120000이 refresh_attendance_daily_work를 다시 정의한다. 아래 정정 검사가 새 정의(휴게 규칙 없음 = 예전과 같은 결과)로 돌게 한다.
+ await db.exec(await migration('20261206120000_break_rules.sql'));
  const uid='00000000-0000-0000-0000-000000008001',eid='00000000-0000-0000-0000-000000008002';
  await db.query("INSERT INTO auth.users(id,email) VALUES($1,'qa-followups@example.invalid')",[uid]);
  await db.query("INSERT INTO store_members(store_id,user_id,role,status) VALUES($1,$2,'member','approved')",[store,uid]);

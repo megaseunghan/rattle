@@ -25,13 +25,18 @@ interface ReviewStepProps {
   onOpenDaily: () => void;
   onNext: () => void;
   onAgain?: () => void;
+  /** 명세 목록 위(주휴수당 '모두 더하기' 안내) */
+  banner?: ReactNode;
+  /** 사람 줄 둘째 줄에 붙일 말('주휴수당 확인 전', '무단결근 1일 · 83,871원 뺌') */
+  noteOf?: (row: CloseRow) => string | null;
 }
 
-function subOf({ employee, payroll }: CloseRow, seen: boolean, open: boolean): string {
+function subOf({ employee, payroll }: CloseRow, seen: boolean, open: boolean, note: string | null): string {
   if (seen && !open) return '살펴봤어요';
   if (deductionMode(employee) === 'needs_hours' && totalDeductions(deductionsOf(payroll)) === 0) {
     return '공제 확인 필요 · 주 근무시간 없음';
   }
+  if (note) return employee.employment_type === 'part_time' ? `${workLabel(payroll.worked_minutes, null)} · ${note}` : note;
   if (employee.employment_type === 'part_time' || payroll.applied_hourly_wage != null) return workLabel(payroll.worked_minutes, payroll.applied_hourly_wage);
   return `세전 ${won(Number(payroll.gross))}`;
 }
@@ -40,13 +45,14 @@ export function ReviewStep(props: ReviewStepProps) {
   const { rows, look, seen } = props;
   const seenCount = rows.filter(r => seen.has(r.payroll.id)).length;
   if (look !== 'open') {
-    return <StepCard n={2} title="명세 살펴보기" sub={look === 'locked' ? `${rows.length}명 중 0명 살펴봄` : `${rows.length}명 명세`} look={look}
+    return <StepCard n={2} title="명세 살펴보기" sub={look === 'locked' ? '빠진 것을 채우면 열려요' : `${rows.length}명 명세`} look={look}
       right={props.onAgain ? { label: '다시 보기', onPress: props.onAgain } : undefined} />;
   }
   return (
     <StepCard n={2} title="명세 살펴보기" sub={`${rows.length}명 중 ${seenCount}명 살펴봄`} look="open">
       <Divider />
       <InfoLine text={ESTIMATE_NOTE} />
+      {props.banner}
       {rows.map(row => {
         const open = props.expandedId === row.payroll.id;
         const isSeen = seen.has(row.payroll.id);
@@ -63,7 +69,7 @@ export function ReviewStep(props: ReviewStepProps) {
                   {deductionMode(employee) === 'freelancer' && <Chip label="3.3%" />}
                   {payroll.is_settled && <Chip label="정산 완료" tone="ok" />}
                 </View>
-                <Text style={s.sub} numberOfLines={1}>{subOf(row, isSeen, open)}</Text>
+                <Text style={s.sub} numberOfLines={1}>{subOf(row, isSeen, open, props.noteOf?.(row) ?? null)}</Text>
               </View>
               <NumericText style={s.net}>{won(Number(payroll.net_pay))}</NumericText>
               <AppIcon name={open ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.gray400} />

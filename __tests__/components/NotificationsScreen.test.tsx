@@ -9,7 +9,7 @@ jest.mock('../../lib/hooks/useNotifications', () => ({ useNotificationList: () =
 let mockChecks: any;
 jest.mock('../../lib/components/notifications/useCheckItems', () => ({ useCheckItems: () => mockChecks }));
 jest.mock('../../lib/icons/AppIcon', () => ({ AppIcon: () => null }));
-jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn(), navigate: jest.fn() } }));
 jest.mock('../../lib/components/skeleton', () => ({ Skeleton: () => null, SkeletonGroup: ({ label }: any) => { const { Text } = require('react-native'); return <Text>{label}</Text>; } }));
 jest.mock('../../lib/components/NotificationSwipeRow', () => ({ NotificationSwipeRow: ({ item, onPress, onDeleteRequest }: any) => {
  const { Pressable, Text } = require('react-native'); return <><Pressable accessibilityLabel={item.message} onPress={onPress}><Text>{item.message}</Text></Pressable><Pressable accessibilityLabel={`${item.id} 삭제 확인`} onPress={onDeleteRequest}><Text>삭제 확인</Text></Pressable></>;
@@ -54,6 +54,18 @@ it('직원 퇴근 누락 알림은 해당 원본 정정으로 이동한다', () 
  mockRole='employee'; mockState.notifications=[{ ...items[0], type: 'attendance_missing_checkout', attendance_punch_id: 'old-in', message: '퇴근 기록 확인' }];
  render(<NotificationsScreen />); fireEvent.press(screen.getByLabelText('퇴근 기록 확인'));
  expect(require('expo-router').router.push).toHaveBeenCalledWith({ pathname: '/attendance/correction', params: { punchId: 'old-in' } });
+});
+
+it.each([
+ ['cover_requested', true], ['cover_accepted', true], ['pay_change_requested', true], ['cover_filled', false], ['pay_change_declined', false],
+])('근무 알림 %s: 직원 본인 알림은 내 근무 탭으로, 사장·점장 알림은 이 화면에서 읽음만(이동 %s)', (type, toWork) => {
+ mockState.notifications=[{ ...items[0], category: 'schedule', type, message: '근무 알림' }];
+ render(<NotificationsScreen />); fireEvent.press(screen.getByLabelText('근무 알림'));
+ const { router } = require('expo-router');
+ expect(mockRead).toHaveBeenCalledWith('n1');
+ if (toWork) expect(router.navigate).toHaveBeenCalledWith({ pathname: '/(tabs)', params: { targetTab: 'work', homeScope: 'store' } });
+ else expect(router.navigate).not.toHaveBeenCalled();
+ expect(router.push).not.toHaveBeenCalled();
 });
 
 it('확인할 일과 소식을 두 칸으로 나누고 홈에서 숨긴 일도 표시한다', () => {

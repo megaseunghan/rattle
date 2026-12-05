@@ -2,8 +2,8 @@ import { invalidateCachedStore } from './cacheInvalidation';
 import { UserFacingError } from '../utils/error';
 import { supabase } from '../supabase';
 import { Employee, Payroll, PayrollWorkHistory } from '../../types';
-import { deductionMode, employeeInsurance, floorTo, freelancerWithholding, insuranceRatesFor, missingStandardMessage,
-  monthProbationFactor, PayrollStandardMissingError, probationFactorOn, type ProbationEmployee } from '../payroll';
+import { deductionMode, employeeInsuranceFor, employmentInsuranceApplies, floorTo, freelancerWithholding, insuranceRatesFor, missingStandardMessage,
+  monthProbationFactor, PayrollStandardMissingError, probationFactorOn, type ConfirmedInsuranceRates, type ProbationEmployee } from '../payroll';
 import { calculateHourlyGross, parseWorkedMinutes } from '../utils/workMinutes';
 
 export interface PayrollDeductions {
@@ -82,8 +82,22 @@ function result(calculation_version: string, gross: number, parts: Partial<Calcu
   return { ...row, net_pay: Math.max(0, gross - deductions) } as CalculatedPayroll;
 }
 
+export interface CalculatePayrollOptions {
+  /** 직전 달 명세에 고용보험이 있었는지(월 보수 기준 규칙에서 '한 번 적용되면 유지' 판정용). 모르면 넘기지 않는다 */
+  coveredLastMonth?: boolean;
+}
+
+/** 고용보험 적용 여부. 판단할 자료가 없으면 추정하지 않고 계산을 멈춘다. */
+function employmentAppliesFor(employee: Employee, rates: ConfirmedInsuranceRates, yearMonth: string, taxableBase: number, options: CalculatePayrollOptions): boolean {
+  const applies = employmentInsuranceApplies(rates.employmentRule, employee,
+    { yearMonth, monthlyPay: taxableBase, coveredLastMonth: options.coveredLastMonth });
+  if (applies === null) throw new UserFacingError('지난달 고용보험 여부를 확인하지 못해 계산할 수 없어요. 다시 불러온 뒤 시도해 주세요.');
+  return applies;
+}
+
 // ─── 급여 계산 (예상값) ───────────────────────────────────
-export async function calculatePayroll(employee: Employee, work?: { minutes: number; hourlyWage: number }, yearMonth = new Date().toISOString().slice(0, 7), grossOverride?: number): Promise<CalculatedPayroll> {
+export async function calculatePayroll(employee: Employee, work?: { minutes: number; hourlyWage: number }, yearMonth = new Date().toISOString().slice(0, 7), grossOverride?: number,
+  options: CalculatePayrollOptions = {}): Promise<CalculatedPayroll> {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) throw new UserFacingError('대상 월을 확인해주세요.');
   const year = Number(yearMonth.slice(0, 4));
   if (grossOverride !== undefined && (!Number.isSafeInteger(grossOverride) || grossOverride < 0)) {
@@ -109,7 +123,8 @@ export async function calculatePayroll(employee: Employee, work?: { minutes: num
   }
 
   const taxableBase = Math.max(0, gross - employee.non_taxable);
-  const insurance = mode === 'insured' ? employeeInsurance(taxableBase, rates, pensionBounds) : {};
+  const employmentApplies = employmentAppliesFor(employee, rates, yearMonth, taxableBase, options);
+  const insurance = employeeInsuranceFor(mode, employmentApplies, taxableBase, rates, pensionBounds);
   const incomeTax = await lookupIncomeTax(taxableBase, employee.dependents, year);
   return result(version, gross, { taxable_base: taxableBase, ...insurance,
     income_tax: incomeTax, local_income_tax: floorTo(incomeTax * 0.1, 10) });
@@ -229,6 +244,43 @@ export async function getPayrollWorkHistory(storeId: string, employeeId: string,
     .order('changed_at', { ascending: false });
   if (error) throw new Error(error.message);
   return (data ?? []) as PayrollWorkHistory[];
+}
+
+/** 서버가 정규직 명세 저장을 거절하는 고정 코드(20261206130000·200000)와 다음 행동 안내. 원문 대신 이 문구를 보여 준다. */
+export const REGULAR_PAYROLL_SAVE_MESSAGES: Readonly<Record<string, string>> = {
+  REGULAR_SNAPSHOT_DEDUCTION_MISMATCH: '쉰 날 답이 바뀌었어요. 명세를 다시 만들어 주세요.',
+  REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH: '마지막 근무일이 바뀌었어요. 명세를 다시 만들어 주세요.',
+  PAYROLL_OWNER_REQUIRED: '점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.',
+  PAYROLL_SERVER_OWNED: '주휴·유급 결근 금액은 급여 마감에서만 바꿀 수 있어요. 급여 마감에서 다시 확인해 주세요.',
+};
+
+/** 정규직 명세 저장 오류: 표에 있는 고정 코드면 안내 문구로, 아니면 원문 그대로 Error로 던진다(화면은 getErrorMessage로 기본 안내). */
+export function regularPayrollSaveError(error: unknown): Error {
+  const message = String((error as { message?: unknown } | null | undefined)?.message ?? '');
+  const code = Object.keys(REGULAR_PAYROLL_SAVE_MESSAGES).find(key => message.includes(key));
+  if (code) return new UserFacingError(REGULAR_PAYROLL_SAVE_MESSAGES[code]);
+  return error instanceof Error ? error : new Error(message);
+}
+
+/**
+ * 정규직 명세 다시 만들기: 이미 있는 명세의 계산 결과 칸 전체와 regular_wage_snapshot을 바꾸고 정산을 푼다.
+ * 손으로 고친 공제도 다시 계산한 값으로 바뀐다(파트타이머 '급여에 다시 넣기'와 같다). 읽은 뒤 바뀌었으면 revision 충돌.
+ */
+export async function replaceRegularPayroll(
+  previous: Pick<Payroll, 'id' | 'revision'>,
+  calculated: Omit<Payroll, 'id' | 'store_id' | 'employee_id' | 'year_month' | 'created_at' | 'is_settled' | 'settled_at'>,
+): Promise<Payroll> {
+  const { data, error } = await supabase
+    .from('payroll')
+    .update({ ...calculated, is_settled: false, settled_at: null })
+    .eq('id', previous.id)
+    .eq('revision', previous.revision ?? 0)
+    .select()
+    .maybeSingle();
+  if (error) throw regularPayrollSaveError(error);
+  if (!data) throw new PayrollRevisionConflictError('다른 곳에서 급여가 변경됐어요. 새로고침 후 다시 만들어 주세요.');
+  await invalidateCachedStore();
+  return data as Payroll;
 }
 
 /** 실제 고지·지급 내역에 맞춰 공제액을 직접 수정한다. 수정 시 기존 정산 확정은 해제된다. */

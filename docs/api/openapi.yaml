@@ -36,6 +36,8 @@ tags:
     description: Toss Place POS 연동
   - name: webhooks
     description: 외부 시스템이 호출하는 웹훅
+  - name: push
+    description: 휴대폰 푸시 알림
 
 security:
   - bearerAuth: []
@@ -273,6 +275,93 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
 
+  /schedule-push:
+    post:
+      operationId: sendSchedulePush
+      tags: [push]
+      summary: 대타·급여 정정 확인 휴대폰 알림 보내기
+      description: |
+        앱이 대타 신청·수락(또는 급여 정정 확인 요청)을 저장한 직후에 부른다.
+        함수가 사용자 JWT로 호출자를 확인한 뒤 service role로 서버 함수를 불러
+        아직 보내지 않은 알림 줄을 한 번만 가져가고(`push_claimed_at`), Expo 푸시로 보낸다.
+
+        - `coverRequestId` → `claim_schedule_push(p_actor, p_cover_request_id)`:
+          신청자는 '대타를 구해요'(같은 매장·같은 고용 형태 동료), 수락자는 '대타를 맡았어요'(신청자)와
+          '대타가 정해졌어요'(사장·점장)만 가져간다. 알림 끄기 `shift_cover`를 끈 사람과 호출자 본인은 빠진다.
+        - `payReductionId` → `claim_pay_reduction_push(p_actor, p_pay_reduction_id)`(20261206140000).
+        - 받는 사람·제목·본문은 요청에서 받지 않는다. 두 칸을 함께 보내거나 다른 칸을 보내면 400.
+        - 발송 실패는 저장을 되돌리지 않는다(앱 안 알림은 그대로). 더는 받지 못하는 기기 토큰은 정리한다.
+        - 오류는 고정 코드만 돌려준다(서버 오류 원문 없음).
+      security:
+        - bearerAuth: []
+          apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [coverRequestId]
+                  properties:
+                    coverRequestId:
+                      type: string
+                      format: uuid
+                      description: 대타 요청 id(`shift_cover_requests.id`)
+                - type: object
+                  additionalProperties: false
+                  required: [payReductionId]
+                  properties:
+                    payReductionId:
+                      type: string
+                      format: uuid
+                      description: 급여 정정 확인 id(`pay_reduction_confirmations.id`)
+            example:
+              coverRequestId: "00000000-0000-4000-8000-000000000001"
+      responses:
+        "200":
+          description: 처리 완료(보낼 줄이 없거나 이미 보냈으면 둘 다 0)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sent, failed]
+                properties:
+                  sent:
+                    type: integer
+                  failed:
+                    type: integer
+              example:
+                sent: 3
+                failed: 0
+        "400":
+          description: JSON 오류, 두 id를 함께 보냄, id 없음·형식 오류, 그 밖의 칸 (`INVALID_REQUEST`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeResponse"
+        "401":
+          description: Authorization 헤더 없음 또는 로그인하지 않은 토큰 (`AUTH_REQUIRED`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeResponse"
+        "403":
+          description: 호출자가 그 요청의 신청자·수락자(또는 정정 대상)가 아님 (`PUSH_FORBIDDEN`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeResponse"
+        "405":
+          description: POST·OPTIONS 외 메서드 (`METHOD_NOT_ALLOWED`)
+        "503":
+          description: 서버 함수 호출 실패 (`PUSH_UNAVAILABLE`)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CodeResponse"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -302,6 +391,13 @@ components:
             error: Unauthorized
 
   schemas:
+    CodeResponse:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: 고정 오류 코드
     ErrorResponse:
       type: object
       required: [error]

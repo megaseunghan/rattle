@@ -106,3 +106,46 @@ describe('일용근로자 하루 기록', () => {
     expect(() => buildDailyLaborSeries('s', '2026-10', 31, { ...base, dailyLaborEntries: [{ store_id: 's', work_date: '2026-11-01', gross: 1 }] })).toThrow('LABOR_SCOPE_MISMATCH');
   });
 });
+
+describe('정규직 스냅샷 2판·명세에 더한 금액(결원·대타·주휴)', () => {
+ test('2판은 공제한 날을 빼고 계산하고, 1판처럼 명세 세전과 맞춘다', () => {
+  const snap = { ...regular(3000), version: 2, employment_end: null, days: regular(3000).days.map(d => (d.date === '2026-11-02' ? { ...d, deducted: true } : d)) };
+  const result = run(source({ payrolls: [payroll({ gross: 2900, regular_wage_snapshot: snap })] }));
+  expect(result.total).toBe(2900);
+  expect(result.days[1].amount).toBe(0);
+  expect(result.days[0].gaps).toEqual([]);
+ });
+ test("서버가 '2' 문자열로 준 2판도 읽고, 퇴사일 뒤 날짜가 없는 달은 그만큼만 쌓인다", () => {
+  const snap = { ...regular(3000), version: '2', employment_end: '2026-11-10', days: regular(3000).days.slice(0, 10) };
+  const result = run(source({ payrolls: [payroll({ gross: 1000, regular_wage_snapshot: snap })] }));
+  expect(result.total).toBe(1000);
+  expect(result.days[10].amount).toBe(0);
+ });
+ test('모르는 판은 잘못된 스냅샷', () => {
+  expect(run(source({ payrolls: [payroll({ regular_wage_snapshot: { ...regular(), version: 3 } })] })).days[0].gaps).toContain('invalid_snapshot');
+ });
+ test('파트타이머 명세의 유급 결근·확인한 주휴는 말일에 얹고, 세전과 어긋나면 미확인', () => {
+  // 근무 기록이 없는 날은 예전처럼 미확인이므로, 한 달 내내 기록(0분 포함)이 있는 명세로 본다.
+  const month = Array.from({ length: 30 }, (_, i) => (i === 0 ? day() : day({ id: `d${i}`, work_date: `2026-11-${String(i + 1).padStart(2, '0')}`, worked_minutes: 0, gross: 0 })));
+  const s = source({ employees: [employee({ employment_type: 'part_time' })], payrolls: [payroll({ gross: 167 + 5000 + 30000, paid_absence_pay: 5000, weekly_rest_pay: 30000, daily_work_snapshot: month })] });
+  const result = run(s);
+  expect(result.days[0].amount).toBe(167);
+  expect(result.days[29].amount).toBe(35000);
+  expect(run(s, 29).days[28].cumulative).toBe(167);
+  expect(result.total).toBe(35167);
+  const wrong = source({ employees: [employee({ employment_type: 'part_time' })], payrolls: [payroll({ gross: 167, weekly_rest_pay: 30000, daily_work_snapshot: [day()] })] });
+  expect(run(wrong).days[0].gaps).toContain('invalid_snapshot');
+ });
+ test('주휴를 더하지 않은 명세(null)는 예전과 같다', () => {
+  const s = source({ payrolls: [payroll({ gross: 167, weekly_rest_pay: null, paid_absence_pay: 0, daily_work_snapshot: [day()] })] });
+  expect(run(s, 1).total).toBe(167);
+ });
+});
+
+test('서버가 유급 결근·주휴 칸을 보내지 않는 예전 응답은 예전과 같다(맞으면 그대로, 세전이 다르면 미확인)', () => {
+  const ok = source({ payrolls: [payroll({ gross: 167, daily_work_snapshot: [day()] })] });
+  expect(run(ok, 1).total).toBe(167);
+  const off = source({ payrolls: [payroll({ gross: 167 + 30000, daily_work_snapshot: [day()] })] });
+  expect(run(off, 1).total).toBeNull();
+  expect(run(off, 1).days[0].gaps).toContain('invalid_snapshot');
+});

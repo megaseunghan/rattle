@@ -75,7 +75,7 @@ function AdminPayroll({ active }: { active: boolean }) {
 
   const { employees: allEmployees, loading: empLoading, error: employeeError, refetch: refetchEmp, update, deactivate } = useEmployees(true, active);
   const employees = useMemo(() => allEmployees.filter(employee => employee.is_active !== false), [allEmployees]);
-  const { payrolls, loading: payLoading, calculating, savingDeductions, refetch: refetchPay, calculate, saveWork, error: payrollError, saveDeductions, remove: removePayroll } = usePayroll(yearMonth, active);
+  const { payrolls, loading: payLoading, calculating, savingDeductions, refetch: refetchPay, calculate, recalculate, saveWork, error: payrollError, saveDeductions, remove: removePayroll } = usePayroll(yearMonth, active);
   const { map: histMap, loading: histLoading, error: histError, refetch: refetchHist } = useStoreWageHistory(store?.id, `${user?.id}:${permissionRevision}`, active);
   const workFailures = useAttendanceWorkFailures(yearMonth, active);
   const submissions = usePayrollSubmissions(yearMonth, undefined, active);
@@ -188,7 +188,11 @@ function AdminPayroll({ active }: { active: boolean }) {
 
   function calculateFor(employee: Employee) {
     if (!canChange(employee)) { Alert.alert('사장님 확인이 필요해요', '본인 급여는 사장님이 작성해요.'); return; }
-    calculate(employee).catch(e => Alert.alert('계산하지 못했어요', getErrorMessage(e, '다시 시도해 주세요.')));
+    // 명세가 있으면 새로 만들지 않고 그 명세를 다시 계산한다(새로 넣기는 중복으로 실패). 정산된 명세는 풀린다고 먼저 묻는다.
+    const payroll = monthPayrolls.find(p => p.employee_id === employee.id);
+    const run = () => { (payroll ? recalculate(employee, payroll) : calculate(employee)).catch(e => Alert.alert('계산하지 못했어요', getErrorMessage(e, '다시 시도해 주세요.'))); };
+    if (!payroll?.is_settled) { run(); return; }
+    Alert.alert('다시 계산할까요?', '다시 계산하면 정산 완료가 풀려요. 급여 마감에서 다시 정산해 주세요.', [{ text: '닫기', style: 'cancel' }, { text: '다시 계산하기', onPress: run }]);
   }
   function saveFor(employeeId: string) {
     return (deductions: Parameters<typeof saveDeductions>[1]) => {

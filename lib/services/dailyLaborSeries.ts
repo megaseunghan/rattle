@@ -23,6 +23,16 @@ export interface DailyLaborDay {
   workStates: ('missing' | 'pending' | 'rejected' | 'approved_unapplied' | 'applied' | 'applied_changed')[];
 }
 const validAmount = (n: unknown) => n != null && Number.isFinite(Number(n)) && Number(n) >= 0;
+/** 정규직 스냅샷 1판·2판(2판: 퇴사일 뒤 날짜 없음, 공제한 날 deducted). 서버가 '2' 문자열로 줄 수도 있다. */
+const REGULAR_VERSIONS = new Set([1, 2]);
+/**
+ * 일별 근무 합계 밖에서 명세 세전에 더해진 금액(유급 결근·확인한 주휴, docs/intent/결원-대타-주휴-인건비.md).
+ * 날짜별로 나눌 근거가 없으므로 그 달 말일에 얹는다. 잘못된 값이면 null(그 직원의 달을 미확인으로 둔다).
+ */
+function payrollExtras(payroll: Payroll | undefined): number | null {
+  const parts = [payroll?.paid_absence_pay ?? 0, payroll?.weekly_rest_pay ?? 0];
+  return parts.every(validAmount) ? parts.reduce<number>((sum, n) => sum + Number(n), 0) : null;
+}
 // Exact decimal arithmetic matches PostgreSQL numeric at half-won boundaries.
 function fraction(value: number): [bigint, bigint] {
   const [mantissa, exponent = '0'] = String(value).toLowerCase().split('e');
@@ -64,6 +74,8 @@ export function buildDailyLaborSeries(storeId: string, month: string, through: n
     const payroll = sources.payrolls.find(p => p.employee_id === id);
     const rows = sources.dailyWork.filter(d => d.employee_id === id);
     if (payroll?.regular_wage_snapshot && payroll.daily_work_snapshot != null) { gap(all, 'invalid_snapshot'); continue; }
+    const extras = payrollExtras(payroll);
+    if (extras === null) { gap(all, 'invalid_snapshot'); continue; }
     let regular: RegularWageSnapshot | null = payroll?.regular_wage_snapshot ?? null;
     const hourly = payroll?.daily_work_snapshot != null || payroll?.applied_hourly_wage != null || payroll?.work_source === 'legacy_attendance' || (!payroll?.regular_wage_snapshot && employee?.employment_type === 'part_time');
     if (payroll && !regular && payroll.daily_work_snapshot == null) { gap(all, 'legacy_monthly'); continue; }
@@ -83,11 +95,12 @@ export function buildDailyLaborSeries(storeId: string, month: string, through: n
     }
     if (regular) {
       const entries = regular.days;
-      if (regular.version !== 1 || regular.year_month !== month || !unique(entries.map(d => d.date)) || entries.some(d => !calendar.includes(d.date) || !validAmount(d.base_salary) || !validAmount(d.factor))) { gap(all, 'invalid_snapshot'); continue; }
+      if (!REGULAR_VERSIONS.has(Number(regular.version)) || regular.year_month !== month || !unique(entries.map(d => d.date)) || entries.some(d => !calendar.includes(d.date) || !validAmount(d.base_salary) || !validAmount(d.factor))) { gap(all, 'invalid_snapshot'); continue; }
       let numerator = 0n, denominator = 1n, rounded = 0;
       for (const date of calendar) {
         const row = entries.find(d => d.date === date);
-        if (row) {
+        // 2판에서 하루치 공제를 고른 날은 금액에 넣지 않는다(regularSnapshotGross와 같은 규칙).
+        if (row && !row.deducted) {
           const [salary, salaryScale] = fraction(Number(row.base_salary));
           const [factor, factorScale] = fraction(Number(row.factor));
           const scale = salaryScale * factorScale * BigInt(calendar.length);
@@ -97,7 +110,8 @@ export function buildDailyLaborSeries(storeId: string, month: string, through: n
         const next = Number((2n * numerator + denominator) / (2n * denominator));
         add(calendar.indexOf(date), next - rounded); rounded = next;
       }
-      if (payroll && rounded !== Number(payroll.gross)) gap(all, 'invalid_snapshot');
+      if (payroll && rounded + extras !== Number(payroll.gross)) gap(all, 'invalid_snapshot');
+      else if (extras) add(calendar.length - 1, extras);
       continue;
     }
     // 월 명세가 있으면 당시 snapshot을 유지한다. 없을 때만 승인 일별 원본을 쓴다.
@@ -106,7 +120,8 @@ export function buildDailyLaborSeries(storeId: string, month: string, through: n
       worked_minutes: row.worked_minutes!, applied_hourly_wage: row.applied_hourly_wage!, gross: row.gross!,
     })) : []);
     if (!unique(snapshot.map(d => d.work_date)) || snapshot.some(d => !calendar.includes(d.work_date) || d.status !== 'approved' || d.worked_minutes == null || !Number.isInteger(Number(d.worked_minutes)) || Number(d.worked_minutes) < 0 || Number(d.worked_minutes) > 1440 || !validAmount(d.applied_hourly_wage) || Number(d.gross) !== Math.round(Number(d.worked_minutes) * Number(d.applied_hourly_wage) / 60))
-      || (payroll && snapshot.reduce((sum, d) => sum + Number(d.gross), 0) !== Number(payroll.gross))) { gap(all, 'invalid_snapshot'); continue; }
+      || (payroll && snapshot.reduce((sum, d) => sum + Number(d.gross), 0) + extras !== Number(payroll.gross))) { gap(all, 'invalid_snapshot'); continue; }
+    if (extras) add(calendar.length - 1, extras);
     calendar.forEach((date, i) => {
       const saved: DailyWorkSnapshot | undefined = snapshot.find(d => d.work_date === date);
       const current = rows.find(d => d.work_date === date);

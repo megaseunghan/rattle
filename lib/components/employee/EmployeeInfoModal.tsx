@@ -1,5 +1,5 @@
 /* design-system: DESIGN.md 「직원 정보 수정(S05)」 — 줄 + 아래 시트. 시트에서 확인하면 그 항목만 바로 저장하고 '저장했어요'를 보여 준다. */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { initialWindowMetrics, SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../../icons/AppIcon';
@@ -15,8 +15,10 @@ import { accountText, minimumWageMessage, probationText, wageCheckDate } from '.
 import { koreanDate } from '../../utils/regularWages';
 import { formatDuration, formatKoreanDate } from '../pickers';
 import { EmployeeInfoSheets, type EmployeeSheetKey } from './EmployeeInfoSheets';
+import { ResignSheet } from './ResignSheet';
 import type { WageChangeValue } from './EmployeeSheets';
-import { showsDependents, weeklyMinutesOf, type EmployeePatch } from './employeeInfoValues';
+import { probationConditionsOf, probationConditionText, showsDependents, weeklyMinutesOf, type EmployeePatch } from './employeeInfoValues';
+import { conditionsOf, answersOf, probationMinimumNotice } from '../join/probationValues';
 
 export type EmployeeStoreDefaults = Pick<Store, 'default_probation_months' | 'default_probation_rate' | 'payroll_close_day'>;
 
@@ -29,8 +31,8 @@ export interface EmployeeInfoModalProps {
   onChangeWage: (value: WageChangeValue) => Promise<void>;
   /** 없으면 '계좌 보기'를 보이지 않는다(사장·본인만, 질문함 #49). */
   onReveal?: () => Promise<string | null>;
-  /** 없으면 직원 삭제를 보이지 않는다(권한). */
-  onDeactivate?: () => Promise<void>;
+  /** 없으면 직원 삭제를 보이지 않는다(권한). 마지막 근무일(YYYY-MM-DD)을 받아 저장한 뒤 직원에서 뺀다. */
+  onDeactivate?: (resignedOn: string) => Promise<unknown>;
   /** 점장 본인 줄: 연락처·계좌(이름·휴대폰·계좌)만 고치고 급여 조건·세금·수습은 보기만 한다(권한 표 2026-12-03). */
   contactOnly?: boolean;
 }
@@ -47,6 +49,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
+  const [resigning, setResigning] = useState(false);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; if (toastTimer.current) clearTimeout(toastTimer.current); }, []);
@@ -85,12 +88,12 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
       else Alert.alert('계좌번호', '저장된 계좌번호가 없어요.');
     } catch (e) { if (mounted.current) Alert.alert('계좌번호', getErrorMessage(e, '계좌번호를 불러오지 못했어요. 다시 시도해 주세요.')); }
   }
-  function confirmDeactivate() {
-    if (!onDeactivate) return;
-    Alert.alert('직원 삭제', `${current.name} 님을 직원 목록에서 뺄까요? 지난 급여 기록은 그대로 남아요.`, [
-      { text: '취소', style: 'cancel' },
-      { text: '삭제', style: 'destructive', onPress: () => { void onDeactivate().then(onClose, e => Alert.alert('삭제하지 못했어요', getErrorMessage(e, '다시 시도해 주세요.'))); } },
-    ]);
+  async function deactivate(resignedOn: string) {
+    if (!onDeactivate || busy) return;
+    setBusy(true);
+    try { await onDeactivate(resignedOn); if (mounted.current) { setResigning(false); onClose(); } }
+    catch (e) { if (mounted.current) Alert.alert('삭제하지 못했어요', getErrorMessage(e, '다시 시도해 주세요.')); }
+    finally { if (mounted.current) setBusy(false); }
   }
 
   return <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={() => { if (!busy) onClose(); }}>
@@ -109,7 +112,7 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
         <EmployeeRows employee={current} storeRate={store?.default_probation_rate ?? null} disabled={busy}
           onOpen={contactOnly ? (key => { if (CONTACT_SHEETS.includes(key)) setSheet(key); }) : setSheet} canOpen={key => !contactOnly || CONTACT_SHEETS.includes(key)}
           revealed={revealed} onReveal={onReveal ? () => void reveal() : undefined} />
-        {onDeactivate && <Pressable accessibilityRole="button" disabled={busy} onPress={confirmDeactivate} style={({ pressed }) => [styles.delete, pressed && styles.pressed]}>
+        {onDeactivate && <Pressable accessibilityRole="button" disabled={busy} onPress={() => setResigning(true)} style={({ pressed }) => [styles.delete, pressed && styles.pressed]}>
           <Text style={styles.deleteText}>직원 삭제</Text>
         </Pressable>}
       </ScrollView>
@@ -118,6 +121,8 @@ export function EmployeeInfoModal({ employee, store, onClose, onSave, onChangeWa
       </View>}
       <EmployeeInfoSheets sheet={sheet} employee={current} store={store} busy={busy} onClose={() => { if (!busy) setSheet(null); }}
         onSave={patch => void save(patch)} onChangeWage={value => void changeWage(value)} />
+      {onDeactivate && <ResignSheet visible={resigning} name={current.name} joinedAt={current.joined_at} today={koreanDate()} busy={busy}
+        onClose={() => { if (!busy) setResigning(false); }} onConfirm={date => void deactivate(date)} />}
     </SafeAreaView>
     </SafeAreaProvider>
   </Modal>;
@@ -157,6 +162,7 @@ function EmployeeRows({ employee, storeRate, disabled, onOpen, canOpen, revealed
     </RowGroup>
     <RowGroup title="수습">
       {row('수습 적용', probationText({ is_probation: employee.is_probation, probation_ends_on: employee.probation_ends_on, probation_rate: employee.probation_rate ?? null }, storeRate), 'probation')}
+      <ProbationConditionRows employee={employee} storeRate={storeRate} row={row} />
     </RowGroup>
     <RowGroup title="계좌">
       {row('급여 계좌', revealed ? `${employee.bank_name ?? ''} ${revealed}`.trim() : accountText(employee.bank_name ?? '', '', employee.account_last4), 'account')}
@@ -164,6 +170,27 @@ function EmployeeRows({ employee, storeRate, disabled, onOpen, canOpen, revealed
         <Text style={styles.revealText}>{revealed ? '계좌 숨기기' : '계좌 보기'}</Text>
       </Pressable>}
     </RowGroup>
+  </>;
+}
+
+/**
+ * 수습 중인 직원의 조건 두 답(확정 시안 O7)과 최저임금 안내. 서버에 칸이 없으면 그리지 않는다.
+ * 이미 수습 중인데 답하지 않은 직원은 줄을 눌러 답하게만 하고 강제로 묻지 않는다.
+ */
+function ProbationConditionRows({ employee, storeRate, row }: {
+  employee: Employee; storeRate: number | null;
+  row: (label: string, value: string, sheet?: EmployeeSheetKey) => ReactElement;
+}) {
+  const conditions = probationConditionsOf(employee);
+  if (!employee.is_probation || !conditions) return null;
+  const part = employee.employment_type === 'part_time';
+  const rate = employee.probation_rate ?? storeRate ?? 0.9;
+  const notice = probationMinimumNotice({ isPart: part, hourlyWage: part ? employee.hourly_wage : null, monthlySalary: part ? null : employee.base_salary,
+    weeklyMinutes: weeklyMinutesOf(employee), weeklyRestIncluded: employee.weekly_rest_included },
+  rate, wageCheckDate(employee.joined_at ?? '', koreanDate()), conditionsOf(answersOf(conditions)));
+  return <>
+    {row('수습 조건', probationConditionText(conditions), 'probation')}
+    {notice && <GrayNotice title={notice.title || undefined} message={notice.body} />}
   </>;
 }
 

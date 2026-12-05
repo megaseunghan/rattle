@@ -2,6 +2,7 @@
  * S20 알림 (확정 2026-12-03, 질문함 #31 A안 '두 칸'): 맨 위 '확인할 일'(홈 알림 카드와 같은 자료, 처리하면 사라짐)과
  * 아래 날짜별 '소식'(알림 이벤트, 밀거나 길게 눌러 지우기). 역할별 보이는 범위는 서버 규칙 그대로다.
  * 소식은 최근 50건을 먼저 보이고 '더 보기'로 이어 받는다(아키텍처 A3·RN P8, 2026-12-04).
+ * 근무 알림(대타·급여 정정, 결원·대타 시안 M1): 직원 본인 알림은 내 근무 탭으로, 사장·점장 알림은 이 화면에서 읽음 처리만 한다.
  */
 import { useMemo, useRef } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -13,6 +14,7 @@ import { Fonts } from '../../constants/fonts';
 import { Spacing, Type } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useNotificationList } from '../../lib/hooks/useNotifications';
+import { isScheduleNotificationType, scheduleNotificationDestination } from '../../lib/services/notifications';
 import { AppBar, EmptyState } from '../../lib/components/ui';
 import { NotificationSwipeRow } from '../../lib/components/NotificationSwipeRow';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
@@ -39,7 +41,11 @@ export default function NotificationsScreen() {
   }
   function open(n: AppNotification) {
     if (!n.is_read) void markRead(n.id);
-    if (n.category === 'board') { if (n.board_post_id) router.push({ pathname: '/board/[id]', params: { id: n.board_post_id } } as never); }
+    if (isScheduleNotificationType(n.type)) {
+      // 대타 요청·수락·급여 정정 확인은 내 근무 탭 맨 위 카드에서 처리한다.
+      if (scheduleNotificationDestination(n.type) === 'work') router.navigate({ pathname: '/(tabs)', params: { targetTab: 'work', homeScope: 'store' } } as never);
+    }
+    else if (n.category === 'board') { if (n.board_post_id) router.push({ pathname: '/board/[id]', params: { id: n.board_post_id } } as never); }
     else if (n.category === 'members') router.push('/settings/members');
     // 휴대폰 바꾸기 승인은 멤버 관리의 '출퇴근 휴대폰 변경'에서 한다(질문함 #48).
     else if (n.type === 'attendance_device_changed') { if (storeRole === 'owner' || storeRole === 'manager') router.push('/settings/members'); }
