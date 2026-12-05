@@ -16,6 +16,14 @@ serve(createDeleteAccountHandler({
     const { error } = await clientFor(header).rpc('assert_account_deletable');
     if (error) throw error;
   },
+  // 경로는 버킷 맨 위 <user_id>.jpg(소문자 uuid). 없는 파일을 지우면 오류 없이 빈 결과가 온다.
+  removeAvatar: async userId => {
+    const { error } = await admin.storage.from('avatars').remove([`${userId.toLowerCase()}.jpg`]);
+    if (error) throw error;
+    // 뒤따르는 계정 삭제가 실패해도 '사진 있음' 기록만 남지 않게 기록도 지운다(계정이 지워지면 어차피 함께 지워진다).
+    const { error: rowError } = await admin.from('user_avatars').delete().eq('user_id', userId);
+    if (rowError) throw rowError;
+  },
   deleteAuthUser: async userId => {
     const { error } = await admin.auth.admin.deleteUser(userId);
     if (error) throw error;
