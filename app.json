@@ -92,6 +92,7 @@
       ],
       "expo-image",
       "expo-status-bar",
+      "expo-notifications",
       [
         "expo-build-properties",
         {

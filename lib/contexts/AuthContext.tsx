@@ -16,6 +16,7 @@ import { clearLegacyPosCache } from '../query/legacyPosCache';
 import { claimAttendanceDeviceCredentials, releaseAttendanceDeviceCredentials } from '../services/attendanceCredentials';
 import { clearPurchaseTempDraftsForUser } from '../services/purchaseTempDrafts';
 import { signOutKakaoSdk } from '../services/kakaoAuth';
+import { releasePushToken } from '../push/pushNotifications';
 
 const LAST_STORE_ID_KEY = 'LAST_STORE_ID';
 const STORE_ACCESS_REFRESH_MS = 5 * 60_000;
@@ -211,6 +212,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearPosSyncCoordinator();
     await clearLegacyPosCache().catch(() => {});
     await AsyncStorage.removeItem(LAST_STORE_ID_KEY);
+    // 이 기기의 푸시 토큰은 로그인 상태에서만 서버에서 지울 수 있어 세션을 끊기 전에 지운다. 실패해도 던지지 않는다.
+    await releasePushToken();
     await supabase.auth.signOut();
     // 카카오 네이티브 로그인이 기기에 남긴 SDK 토큰도 지운다. 기다리지 않고, 실패해도 로그아웃은 끝난 상태다.
     if (usedKakao) void signOutKakaoSdk();
