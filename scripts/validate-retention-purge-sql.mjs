@@ -4,7 +4,7 @@
 //   20261204221000_store_purge_recipe_photos.sql — 매장 파기 때 레시피 사진도 지우고 확인될 때까지 매장 파기 대기
 //   20261204222000_retention_purge_schedule.sql — pg_cron이 없으면 건너뛰는지(예약 자체는 PGlite가 못 돌린다)
 // 사용자 결정 12-05: 근무표·출퇴근·급여 기록은 매장이 있는 동안 지우지 않는다. 그 표들이 파기 뒤에도 그대로인지,
-//   그런 기록이 남은 퇴사 직원·일용근로자는 이름 가림 등 ②-2를 하지 않는지, 6년 지난 반영 실패 기록만 지우는지 본다.
+//   그런 기록이 남은 퇴사 직원·일용근로자는 이름 가림 등 ②-2를 하지 않는지, 반영 실패 기록과 그 알림도 남는지(12-05 저녁) 본다.
 // 한계: 표는 파기 판정에 필요한 칸만 둔 축약 정의다. 실제 표의 다른 트리거(수습·암호화·알림 갱신 등)는 올리지 않는다.
 //   시각은 실행 시점 기준 상대값이다.
 import assert from 'node:assert/strict';
@@ -37,7 +37,7 @@ const emp = { active: id(21), resigned4y: id(22), resigned1y: id(23), legacy: id
 const y = n => `((now() AT TIME ZONE 'Asia/Seoul')::date - interval '${n} years')::date`;
 const ts = n => `(now() - interval '${n} years')`;
 const m = n => `to_char(now() AT TIME ZONE 'Asia/Seoul' - interval '${n} years', 'YYYY-MM')`;
-// 반영 실패 기록을 지우는 경계(근무일이 속한 달이 끝난 날부터 6년의 달 경계, 사용자 결정 12-05). 이 날짜 이후 실패는 남고, 전날 이전은 지운다.
+// 예전 6년 경계(근무일이 속한 달이 끝난 날부터 6년의 달 경계). 12-05 저녁부터는 이 경계 전의 반영 실패 기록도 남는지 보는 데 쓴다.
 const FC = `date_trunc('month', (now() AT TIME ZONE 'Asia/Seoul')::date - interval '6 years')::date`;
 
 await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
@@ -136,7 +136,7 @@ await db.exec(`CREATE TABLE public.board_posts(id uuid PRIMARY KEY, store_id uui
   CREATE TABLE public.board_photos(id uuid PRIMARY KEY, set_id uuid NOT NULL, status text NOT NULL);
   CREATE TABLE public.board_post_reads(post_id uuid NOT NULL REFERENCES public.board_posts(id) ON DELETE CASCADE, user_id uuid NOT NULL, PRIMARY KEY(post_id, user_id));
   CREATE TABLE public.board_comments(id uuid PRIMARY KEY, post_id uuid NOT NULL REFERENCES public.board_posts(id) ON DELETE CASCADE, store_id uuid NOT NULL,
-    parent_id uuid REFERENCES public.board_comments(id) ON DELETE CASCADE, deleted_at timestamptz);
+    parent_id uuid REFERENCES public.board_comments(id) ON DELETE CASCADE, hidden_at timestamptz, deleted_at timestamptz);
   ALTER TABLE public.notifications ADD COLUMN board_post_id uuid REFERENCES public.board_posts(id) ON DELETE CASCADE,
     ADD COLUMN board_comment_id uuid REFERENCES public.board_comments(id) ON DELETE CASCADE;`);
 await db.exec(`CREATE TRIGGER daily_labor_entries_guard BEFORE INSERT OR UPDATE OR DELETE ON public.daily_labor_entries
@@ -187,7 +187,7 @@ await db.exec(`INSERT INTO public.payroll_work_submissions(id, store_id, employe
   ('${store}', '${emp.active}', ${y(6)}), ('${store}', '${emp.active}', ${y(1)});
   INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, daily_work_id) VALUES
   ('${emp.active}', '${store}', ${y(6)}, '${id(121)}'), ('${emp.active}', '${store}', ${y(1)}, '${id(122)}'),
-  -- 7년 전 정상 반영 기록: 6년 기한은 실패 기록에만 쓰므로 남아야 한다.
+  -- 7년 전 정상 반영 기록: 반영 기록은 매장이 있는 동안 남아야 한다.
   ('${emp.active}', '${store}', ${y(7)}, NULL);
   -- 반영 실패 기록(처리 안 된 '인건비 반영 실패' 알림의 근거)은 기간이 지나도 남고, 가리키는 일별 근무도 남는다.
   -- 실제 함수는 반영 실패 때 daily_work_id를 비우므로 일별 근무는 직원·근무일로만 묶인다.
@@ -445,11 +445,24 @@ const snapshotOf = async tables => {
 };
 const snapshot = () => snapshotOf(TABLES);
 const workSnapshot = () => snapshotOf(WORK_TABLES);
+// 위 축약 표의 CASCADE 전제가 실제 게시판 마이그레이션과 같은지 글자로 확인한다(바뀌면 파기 영향이 달라진다).
+{
+  const board = await readFile(new URL('../supabase/migrations/20261205150000_store_board.sql', import.meta.url), 'utf8');
+  for (const pat of [/post_id uuid NOT NULL REFERENCES public\.board_posts\(id\) ON DELETE CASCADE,\s*user_id/,
+    /post_id uuid NOT NULL REFERENCES public\.board_posts\(id\) ON DELETE CASCADE,\s*store_id/,
+    /parent_id uuid REFERENCES public\.board_comments\(id\) ON DELETE CASCADE/,
+    /board_post_id uuid REFERENCES public\.board_posts\(id\) ON DELETE CASCADE/,
+    /board_comment_id uuid REFERENCES public\.board_comments\(id\) ON DELETE CASCADE/]) {
+    check(pat.test(board), true, `board migration keeps ${pat.source.slice(0, 40)}`);
+  }
+  check(/board_photos[^;]*REFERENCES public\.board_posts/.test(board), false, 'board_photos does not reference posts (photo rows survive post purge)');
+}
 // 게시판: 지운 지 1년 지난 글·댓글 행만 지운다(사용자 결정 12-05 저녁). b(n) = 게시판 시험 ID.
 //   글: P1 2년 전 지움(살아 있는 댓글·읽은 기록·게시판 알림·사진 줄 있음) → 행 삭제, 댓글·읽음·알림 CASCADE, 사진 줄은 남김.
 //       P2 반년 전 지움 → 남김. P3 2년 전 숨김(지우지 않음) → 남김. P4 삭제 대기 매장의 2년 전 지운 글 → 남김(매장 파기가 맡음).
 //   P3 댓글: C1 2년 전 지움·답글 없음 → 삭제. C2 2년 전 지움·살아 있는 답글 C3 → 둘 다 남김. C4·C5(답글) 둘 다 2년 전 지움 → 둘 다 삭제.
-//       C6 2년 전 지움·답글 C7 반년 전 지움 → 둘 다 남김. C8 살아 있음 → 남김.
+//       C6 2년 전 지움·답글 C7 반년 전 지움 → 둘 다 남김. C8 살아 있음 → 남김. C19 13개월 전 지움 → 삭제, C20 11개월 전 → 남김.
+//       C21 2년 전 지움·숨김만 된 답글 C22 → 둘 다 남김. C23 삭제 대기 매장 글(P4)의 2년 전 지운 댓글 → 남김.
 const b = n => id(3500 + n);
 await db.exec(`INSERT INTO public.board_posts(id, store_id, photo_set_id, hidden_at, deleted_at) VALUES
   ('${b(1)}', '${store}', '${b(90)}', NULL, now() - interval '2 years'), ('${b(2)}', '${store}', NULL, NULL, now() - interval '6 months'),
@@ -462,7 +475,11 @@ await db.exec(`INSERT INTO public.board_posts(id, store_id, photo_set_id, hidden
   ('${b(12)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(13)}', '${b(3)}', '${store}', '${b(12)}', NULL),
   ('${b(14)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(15)}', '${b(3)}', '${store}', '${b(14)}', now() - interval '2 years'),
   ('${b(16)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(17)}', '${b(3)}', '${store}', '${b(16)}', now() - interval '6 months'),
-  ('${b(18)}', '${b(3)}', '${store}', NULL, NULL);
+  ('${b(18)}', '${b(3)}', '${store}', NULL, NULL),
+  ('${b(19)}', '${b(3)}', '${store}', NULL, now() - interval '13 months'), ('${b(20)}', '${b(3)}', '${store}', NULL, now() - interval '11 months'),
+  ('${b(21)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(22)}', '${b(3)}', '${store}', '${b(21)}', NULL),
+  ('${b(23)}', '${b(4)}', '${deletedStore}', NULL, now() - interval '2 years');
+  UPDATE public.board_comments SET hidden_at = now() - interval '2 years' WHERE id = '${b(22)}';
   INSERT INTO public.notifications(id, store_id, category, type, board_post_id, board_comment_id) VALUES
   ('${b(50)}', '${store}', 'board', 'board_notice', '${b(1)}', NULL), ('${b(51)}', '${store}', 'board', 'board_comment', '${b(3)}', '${b(11)}'),
   ('${b(52)}', '${store}', 'board', 'board_comment', '${b(3)}', '${b(18)}');`);
@@ -480,7 +497,7 @@ check(matched, {
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 4,
   employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 1, store_members_resigned: 1,
   store_manager_events: 3, notifications_identity: 3,
-  notifications: 2, board_comments_deleted: 3, board_posts_deleted: 1, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
+  notifications: 2, board_comments_deleted: 4, board_posts_deleted: 1, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target (no work-record targets)');
 
 // ---- 스위치 켜기: 실제 파기 ----
@@ -501,7 +518,7 @@ check([await exists('public.payroll', id(111)), await exists('public.payroll_dai
 check(await one('SELECT daily_work_snapshot, regular_wage_snapshot FROM public.payroll WHERE id = $1', [id(112)]), kept112, 'payroll snapshots unchanged');
 check(await count('private.qa_sync_updates'), 0, 'no SET NULL updates on sync rows');
 check([await count('private.attendance_work_sync'), await count('private.attendance_work_sync', `work_date = ${y(7)}`)], [4, 1],
-  'sync rows kept: 7-year-old completed sync and the failed one under 6 years');
+  'sync rows kept: 7-year-old completed sync and the failed one');
 // 급여 조건 이력: 기록이 없는 퇴사 6년 직원(resigned6y)의 줄까지 모두 남는다(사용자 결정 12-05 저녁).
 check((await db.query('SELECT id FROM public.employee_wage_history ORDER BY id')).rows.map(r => r.id),
   [id(251), id(252), id(253), id(254), id(255), id(256), id(271), id(272), id(273)], 'wage history all kept, including resigned 5y staff without work records');
@@ -510,7 +527,7 @@ const boardIds = async t => (await db.query(`SELECT id FROM ${t} WHERE id::text 
 check([await boardIds('public.board_posts'), await boardIds('public.board_comments'),
   (await db.query('SELECT post_id FROM public.board_post_reads ORDER BY post_id')).rows.map(r => r.post_id),
   await boardIds('public.board_photos'), await boardIds('public.notifications')],
-  [[b(2), b(3), b(4)], [b(12), b(13), b(16), b(17), b(18)], [b(3)], [b(91), b(92)], [b(52)]],
+  [[b(2), b(3), b(4)], [b(12), b(13), b(16), b(17), b(18), b(20), b(21), b(22), b(23)], [b(3)], [b(91), b(92)], [b(52)]],
   'board: post deleted 1y+ gone with its comments, reads and notices; comment deleted 1y+ gone unless a reply is still kept; photo rows kept');
 // 연락처 비우기: 4년 전 퇴사자만. 이름은 남는다. 1년 전 퇴사·예전 퇴사(시각 모름)·재직자는 그대로.
 const contacts = (await db.query(`SELECT name, phone, bank_name, account_number, account_last4 FROM public.employees WHERE store_id = $1 ORDER BY id`, [store])).rows;
