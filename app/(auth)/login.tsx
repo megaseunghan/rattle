@@ -67,7 +67,7 @@ export default function LoginScreen() {
     <SafeAreaView style={styles.container}>
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.inner} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
-          <Image source={require('../../assets/Rattle_192x192.png')} style={styles.logo} accessibilityLabel="Rattle" />
+          <Image source={require('../../assets/images/icon.png')} style={styles.logo} accessibilityLabel="Rattle" />
           <Text accessibilityRole="header" style={styles.headline}>매장별 매출부터{'\n'}손익까지</Text>
           <Text style={styles.subheadline}>매출·매입·인건비를 모아{'\n'}이번 달 매장 손익을 한눈에 봐요.</Text>
         </View>
