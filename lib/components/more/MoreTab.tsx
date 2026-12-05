@@ -120,7 +120,9 @@ export function MoreTab({ active }: { active: boolean }) {
         <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
       </Pressable>}
 
-    {/* 게시판 입구(확정 시안 board-v2, 2026-12-05): 내 정보 아래 가로 타일. 안 읽은 새 글이 있으면 '새 글 n'. */}
+    {/* 게시판 입구(확정 시안 board-v2, 2026-12-05): 내 정보 아래 가로 타일. 안 읽은 새 글이 있으면 '새 글 n'.
+        자주 묻는 질문 입구(확정 시안 faq-v1 A안, 2026-12-05): 게시판 바로 아래 같은 모양 한 줄, 숫자 없음. */}
+    <View style={styles.wideGroup}>
     <Pressable accessibilityRole="button" accessibilityLabel={unreadPosts > 0 ? `게시판, 새 글 ${unreadPosts}개` : '게시판'} onPress={() => router.push('/board' as never)}
       style={({ pressed }) => [styles.wide, pressed && styles.pressed]} testID="more-board">
       <AppIcon name="chatbubbles-outline" size={24} color={Colors.action} />
@@ -128,6 +130,13 @@ export function MoreTab({ active }: { active: boolean }) {
       {unreadPosts > 0 && <View style={styles.wideBadge}><Text style={styles.wideBadgeText}>새 글 {unreadPosts > 99 ? '99+' : unreadPosts}</Text></View>}
       <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
     </Pressable>
+    <Pressable accessibilityRole="button" accessibilityLabel="자주 묻는 질문" onPress={() => router.push('/faq' as never)}
+      style={({ pressed }) => [styles.wide, pressed && styles.pressed]} testID="more-faq">
+      <AppIcon name="help-circle-outline" size={24} color={Colors.action} />
+      <Text style={styles.wideLabel}>자주 묻는 질문</Text>
+      <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
+    </Pressable>
+    </View>
 
     <View style={styles.grid}>
       {shortcutRows(visibleShortcuts(access)).map((row, index) => <View key={index} style={styles.gridRow}>
@@ -175,6 +184,7 @@ const styles = StyleSheet.create({
   gridRow: { flexDirection: 'row', gap: 8 },
   tile: { flex: 1, minHeight: 88, backgroundColor: Colors.white, borderRadius: 16, padding: 14, justifyContent: 'space-between', gap: 10 },
   tileLabel: { fontSize: 15, fontFamily: Fonts.wantedSemiBold, color: Colors.black },
+  wideGroup: { gap: 8 },
   wide: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, backgroundColor: Colors.white, borderRadius: 16, paddingHorizontal: 14 },
   wideLabel: { flex: 1, fontSize: 15, fontFamily: Fonts.wantedSemiBold, color: Colors.black },
   wideBadge: { borderRadius: 10, paddingVertical: 3, paddingHorizontal: 8, backgroundColor: Colors.tinted },

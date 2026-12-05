@@ -39,6 +39,14 @@ it('사장: 프로필 카드, 바로가기 6개, 매장 관리·계정·도움�
   expect(mockOpenSection).toHaveBeenCalledWith('payroll');
 });
 
+it('자주 묻는 질문 입구는 게시판 아래에 모든 역할에게 보이고 숫자가 없다', () => {
+  mockRole = 'part_timer'; mockFinancial = false;
+  render(<MoreTab active />);
+  fireEvent.press(screen.getByRole('button', { name: '자주 묻는 질문' }));
+  expect(mockPush).toHaveBeenCalledWith('/faq');
+  expect(screen.getByTestId('more-faq')).toBeTruthy();
+});
+
 it('게시판 입구는 모든 역할에게 보이고, 안 읽은 새 글이 있을 때만 수를 붙인다', () => {
   mockRole = 'part_timer'; mockFinancial = false;
   const view = render(<MoreTab active />);
