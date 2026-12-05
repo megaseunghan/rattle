@@ -251,6 +251,12 @@ try {
   check('퇴사자 글: 이름 그대로', (await get(u.staff, leaverPost)).author_name, '직원-leaver');
   check('퇴사자 글: 점장은 못 지움, 사장은 지울 수 있음(표시)', [(await get(u.manager, leaverPost)).can_delete, (await get(u.owner, leaverPost)).can_delete], [false, true]);
   check('퇴사자 글: 점장 거절', await rpc(u.manager, 'delete_board_post($1)', [leaverPost]), 'BOARD_FORBIDDEN');
+  // 떠난 사람의 글·댓글은 사장이 고칠 수도 있다(의도 문서: 고치기·지우기 권한은 사장에게 넘어간다).
+  check('퇴사자 글: 고치기 표시는 사장만', [(await get(u.manager, leaverPost)).can_edit, (await get(u.staff, leaverPost)).can_edit, (await get(u.owner, leaverPost)).can_edit], [false, false, true]);
+  check('퇴사자 글: 점장·직원은 못 고침', [await rpc(u.manager, `update_board_post($1,'바꿈','','all',false,false,false,true)`, [leaverPost]), await rpc(u.staff, `update_board_post($1,'바꿈','','all',false,false,false,true)`, [leaverPost])], ['BOARD_FORBIDDEN', 'BOARD_FORBIDDEN']);
+  check('퇴사자 글: 사장이 고침(이름은 그대로)', [await rpc(u.owner, `update_board_post($1,'떠난 사람의 글(고침)','','all',false,false,false,true)`, [leaverPost]), await one('SELECT title, author_name FROM board_posts WHERE id=$1', [leaverPost])],
+    ['', { title: '떠난 사람의 글(고침)', author_name: '직원-leaver' }]);
+  check('퇴사자 댓글: 점장은 못 고치고 사장은 고침', [await rpc(u.manager, `update_board_comment($1,'바꿈')`, [leaverComment]), await rpc(u.owner, `update_board_comment($1,'떠난 사람의 댓글(고침)')`, [leaverComment])], ['BOARD_FORBIDDEN', '']);
   check('퇴사자는 공지 받는 사람에서 빠짐', (await rpc(u.owner, 'get_board_post_readers($1)', [partNotice])).map(r => r.name), ['직원-part', '직원-part2']);
   await db.query('DELETE FROM auth.users WHERE id=$1', [u.leaver]);
   check('탈퇴: 글은 남고 이름이 바뀜', await one('SELECT author_id, author_name FROM board_posts WHERE id=$1', [leaverPost]), { author_id: null, author_name: '탈퇴한 사용자' });
@@ -353,7 +359,7 @@ try {
   const shared = await rpc(u.owner, 'reserve_board_photos($1,1)', [s.main]);
   await upload(u.owner, shared.photos[0].path);
   const pair = await post(u.owner, { kind: 'notice', title: '사진 공지', stores: [s.main, s.second], photoSet: shared.set_id });
-  check('두 매장 글이 같은 사진을 봄', [(await get(u.staff, pair[0])).photos.length, (await get(u.staff, pair[1]) === 'BOARD_POST_NOT_FOUND') || (await get(u.manager, pair[1])).photos.length], [1, true]);
+  check('두 매장 글이 같은 사진을 봄', [(await get(u.staff, pair[0])).photos.length, (await get(u.manager, pair[1])).photos.length], [1, 1]);
   const mainOfPair = (await one('SELECT id FROM board_posts WHERE id = ANY($1::uuid[]) AND store_id=$2', [arr(pair), s.main])).id;
   check('한 곳만 지우면 사진은 그대로', (await rpc(u.owner, 'delete_board_post($1)', [mainOfPair])).photo_paths, []);
   check('2호점 파트는 계속 봄, 본점만 있는 정규직은 못 봄', [await can(u.part, shared.photos[0].path, 'read'), await can(u.staff, shared.photos[0].path, 'read')], [true, false]);
@@ -383,6 +389,13 @@ try {
   await rpc(u.part2, 'register_push_token($1,$2)', ['ExponentPushToken[QA-board-CCCC]', 'ios']);
   check('답글 푸시: 남이 부르면 빈손, 쓴 사람이 부르면 한 줄', [await claim(u.owner, [], pushReply), (await claim(u.part, [], pushReply)).map(r => [r.token, r.title, r.kind])],
     [[], [['ExponentPushToken[QA-board-CCCC]', '직원-part님이 답글을 남겼어요', 'board_reply']]]);
+  // 댓글을 단 글이 지워지거나 숨겨지면 그 댓글의 푸시도 나가지 않는다.
+  const [goneTalk] = await post(u.part, { kind: 'free', title: '곧 지울 글' });
+  const goneComment = await comment(u.staff, goneTalk, '댓글');
+  await rpc(u.part, 'register_push_token($1,$2)', ['ExponentPushToken[QA-board-DDDD]', 'ios']);
+  await rpc(u.owner, 'set_board_post_hidden($1,true)', [goneTalk]);
+  check('숨긴 글의 댓글 푸시는 빈손', await claim(u.staff, [], goneComment), []);
+  await rpc(u.part, 'unregister_push_token($1)', ['ExponentPushToken[QA-board-DDDD]']);
   check('오래된 알림은 푸시로 안 보냄', await db.query(`UPDATE notifications SET push_claimed_at=NULL, created_at=now()-interval '1 hour' WHERE board_post_id=$1`, [pushNotice]).then(() => claim(u.owner, [pushNotice])), []);
   check('받지 못하는 토큰 치우기', [(await one('SELECT prune_push_tokens($1::text[]) AS n', [arr([`"${tokenA}"`, '"none"'])])).n, (await one('SELECT count(*)::int AS n FROM push_tokens')).n], [1, 2]);
   check('본인 토큰 해제', [await rpc(u.manager, 'unregister_push_token($1)', [tokenB]), (await one('SELECT count(*)::int AS n FROM push_tokens')).n], ['', 1]);

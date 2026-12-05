@@ -68,8 +68,9 @@ LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $
             AND EXISTS (SELECT 1 FROM public.board_posts bp WHERE bp.id = n.board_post_id AND bp.author_id = p_actor
               AND bp.deleted_at IS NULL AND bp.hidden_at IS NULL))
         OR (p_comment_id IS NOT NULL AND n.board_comment_id = p_comment_id
-            AND EXISTS (SELECT 1 FROM public.board_comments bc WHERE bc.id = n.board_comment_id AND bc.author_id = p_actor
-              AND bc.deleted_at IS NULL AND bc.hidden_at IS NULL)))
+            AND EXISTS (SELECT 1 FROM public.board_comments bc JOIN public.board_posts bp ON bp.id = bc.post_id
+              WHERE bc.id = n.board_comment_id AND bc.author_id = p_actor AND bc.deleted_at IS NULL AND bc.hidden_at IS NULL
+                AND bp.deleted_at IS NULL AND bp.hidden_at IS NULL)))
     RETURNING n.id, n.store_id, n.recipient_user_id, n.title, n.message, n.board_post_id, n.board_comment_id, n.type)
   SELECT c.id, t.token, c.title, c.message, c.store_id, s.name, c.board_post_id, c.board_comment_id, c.type
   FROM claimed c

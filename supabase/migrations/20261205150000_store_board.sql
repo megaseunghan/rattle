@@ -16,7 +16,7 @@
 --   - 읽기: 그 매장의 사장 또는 현재 멤버(퇴사자·대기 계정·삭제 대기 매장은 BOARD_ACCESS_DENIED).
 --   - 공지 쓰기: 사장·점장만. 공지는 받는 사람(모두/직원만/파트타이머만)과 사장·점장·글쓴이만 본다.
 --   - '사장·점장만 보기' 건의: 글쓴이와 사장·점장만 본다. 숨긴 글·댓글: 글쓴이와 사장·점장만 본다.
---   - 고치기: 글쓴이 본인. 지우기: 글쓴이 본인, 글쓴이가 매장을 떠났거나 탈퇴했으면 사장. 숨기기·되돌리기: 사장·점장.
+--   - 고치기·지우기: 글쓴이 본인, 글쓴이가 매장을 떠났거나 탈퇴했으면 사장. 숨기기·되돌리기: 사장·점장.
 --   - 댓글: 원글을 볼 수 있는 사람만. 숨긴 글·댓글 허용을 끈 공지에는 새 댓글을 달 수 없다.
 -- 오류(고정 코드): BOARD_ACCESS_DENIED·BOARD_FORBIDDEN(42501), BOARD_POST_NOT_FOUND·BOARD_COMMENT_NOT_FOUND(P0002),
 --   BOARD_INVALID·BOARD_COMMENTS_CLOSED·BOARD_PHOTO_LIMIT(22023).
@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS public.board_photos (
   CONSTRAINT board_photos_set_position UNIQUE (set_id, position)
 );
 CREATE INDEX IF NOT EXISTS board_photos_pending_owner ON public.board_photos (created_by, created_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS board_photos_creator ON public.board_photos (created_by) WHERE created_by IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.board_post_reads (
   post_id uuid NOT NULL REFERENCES public.board_posts(id) ON DELETE CASCADE,
@@ -117,6 +118,7 @@ CREATE TABLE IF NOT EXISTS public.board_comments (
 CREATE INDEX IF NOT EXISTS board_comments_post ON public.board_comments (post_id, created_at, id);
 CREATE INDEX IF NOT EXISTS board_comments_parent ON public.board_comments (parent_id) WHERE parent_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS board_comments_author ON public.board_comments (author_id) WHERE author_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS board_comments_mention ON public.board_comments (mention_user_id) WHERE mention_user_id IS NOT NULL;
 
 ALTER TABLE public.boards ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.board_posts ENABLE ROW LEVEL SECURITY;
@@ -134,6 +136,8 @@ ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS board_comment_id uuid 
 ALTER TABLE public.notifications ADD COLUMN IF NOT EXISTS push_claimed_at timestamptz;
 CREATE INDEX IF NOT EXISTS notifications_board_recipient ON public.notifications (recipient_user_id, store_id) WHERE category = 'board';
 CREATE INDEX IF NOT EXISTS notifications_board_post ON public.notifications (board_post_id) WHERE board_post_id IS NOT NULL;
+-- 계정이 지워질 때(ON DELETE CASCADE) 받는 사람으로 바로 찾는다.
+CREATE INDEX IF NOT EXISTS notifications_recipient ON public.notifications (recipient_user_id) WHERE recipient_user_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS notifications_board_comment ON public.notifications (board_comment_id) WHERE board_comment_id IS NOT NULL;
 
 ALTER TABLE public.notifications DROP CONSTRAINT IF EXISTS notifications_category_check;
@@ -292,7 +296,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
         'id', c.id, 'state', 'visible', 'author_id', c.author_id, 'author_name', c.author_name, 'author_role', c.author_role,
         'body', c.body, 'mention_name', c.mention_name, 'created_at', c.created_at, 'edited_at', c.edited_at,
         'hidden', c.hidden_at IS NOT NULL, 'is_mine', COALESCE(c.author_id = p_uid, false),
-        'can_edit', COALESCE(c.author_id = p_uid, false),
+        'can_edit', private.board_can_remove(p.store_id, c.author_id, p_uid, p_role),
         'can_delete', private.board_can_remove(p.store_id, c.author_id, p_uid, p_role),
         'can_hide', p_role IN ('owner', 'manager')) AS j
     FROM public.board_comments c WHERE c.post_id = p.id),
@@ -361,13 +365,13 @@ BEGIN
 
   SELECT COALESCE(jsonb_agg(private.board_post_json(p, v_uid, v_role) ORDER BY p.created_at DESC, p.id DESC), '[]'::jsonb) INTO v_pinned
   FROM public.board_posts p
-  WHERE p.store_id = p_store_id AND p.is_pinned AND p.hidden_at IS NULL AND p_before IS NULL
+  WHERE p.store_id = p_store_id AND p.deleted_at IS NULL AND p.is_pinned AND p.hidden_at IS NULL AND p_before IS NULL
     AND (p_kind IS NULL OR p_kind = 'notice') AND private.board_post_visible(p, v_uid, v_role);
 
   WITH page AS (
     SELECT p, row_number() OVER (ORDER BY p.created_at DESC, p.id DESC) AS rn
     FROM public.board_posts p
-    WHERE p.store_id = p_store_id AND NOT (p.is_pinned AND p.hidden_at IS NULL)
+    WHERE p.store_id = p_store_id AND p.deleted_at IS NULL AND NOT (p.is_pinned AND p.hidden_at IS NULL)
       AND (p_kind IS NULL OR p.kind = p_kind) AND (p_before IS NULL OR p.created_at < p_before)
       AND private.board_post_visible(p, v_uid, v_role)
     ORDER BY p.created_at DESC, p.id DESC LIMIT v_limit + 1)
@@ -385,12 +389,12 @@ DECLARE v_uid uuid := auth.uid(); v_role text; v_unread integer; v_must jsonb;
 BEGIN
   v_role := private.board_require_role(p_store_id);
   SELECT count(*) INTO v_unread FROM public.board_posts p
-  WHERE p.store_id = p_store_id AND p.created_at > now() - interval '30 days' AND p.hidden_at IS NULL
+  WHERE p.store_id = p_store_id AND p.deleted_at IS NULL AND p.created_at > now() - interval '30 days' AND p.hidden_at IS NULL
     AND p.author_id IS DISTINCT FROM v_uid AND private.board_post_visible(p, v_uid, v_role)
     AND NOT EXISTS (SELECT 1 FROM public.board_post_reads r WHERE r.post_id = p.id AND r.user_id = v_uid);
   SELECT COALESCE(jsonb_agg(jsonb_build_object('id', p.id, 'title', p.title, 'created_at', p.created_at) ORDER BY p.created_at DESC), '[]'::jsonb)
   INTO v_must FROM public.board_posts p
-  WHERE p.store_id = p_store_id AND p.must_confirm AND p.hidden_at IS NULL
+  WHERE p.store_id = p_store_id AND p.deleted_at IS NULL AND p.must_confirm AND p.hidden_at IS NULL
     AND private.board_post_visible(p, v_uid, v_role) AND private.board_post_is_recipient(p, v_uid, v_role)
     AND NOT EXISTS (SELECT 1 FROM public.board_post_reads r WHERE r.post_id = p.id AND r.user_id = v_uid AND r.confirmed_at IS NOT NULL);
   RETURN jsonb_build_object('unread_count', v_unread, 'must_confirm', v_must);
@@ -428,7 +432,7 @@ BEGIN
     'photos', (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', ph.id, 'path', ph.set_id::text || '/' || ph.id::text || '.jpg') ORDER BY ph.position), '[]'::jsonb)
       FROM public.board_photos ph WHERE ph.set_id = p.photo_set_id AND ph.status = 'ready'),
     'comments', private.board_comments_json(p, v_uid, v_role),
-    'can_edit', COALESCE(p.author_id = v_uid, false),
+    'can_edit', private.board_can_remove(p.store_id, p.author_id, v_uid, v_role) AND (p.kind <> 'notice' OR v_role IN ('owner', 'manager')),
     'can_delete', private.board_can_remove(p.store_id, p.author_id, v_uid, v_role),
     'can_hide', v_admin,
     'can_comment', p.allow_comments AND p.hidden_at IS NULL,
@@ -509,7 +513,8 @@ BEGIN
   IF v_stores IS NULL OR cardinality(v_stores) > 20 OR (NOT v_notice AND cardinality(v_stores) <> 1) THEN
     RAISE EXCEPTION 'BOARD_INVALID' USING ERRCODE = '22023'; END IF;
 
-  -- 같은 요청이 다시 온 경우(응답 유실 뒤 재시도).
+  -- 같은 요청이 다시 온 경우(응답 유실 뒤 재시도). 겹쳐 온 요청은 줄을 세워, 뒤에 온 쪽이 앞의 결과를 그대로 받게 한다.
+  PERFORM pg_advisory_xact_lock(hashtextextended('board_post:' || p_request_id::text, 0));
   SELECT array_agg(bp.id) INTO v_ids FROM public.board_posts bp WHERE bp.batch_id = p_request_id;
   IF v_ids IS NOT NULL THEN
     IF EXISTS (SELECT 1 FROM public.board_posts bp WHERE bp.batch_id = p_request_id AND bp.author_id IS DISTINCT FROM v_uid) THEN
@@ -565,7 +570,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   v_role := private.board_role_of(p.store_id, v_uid);
   IF NOT private.board_post_visible(p, v_uid, v_role) THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
-  IF p.author_id IS DISTINCT FROM v_uid THEN RAISE EXCEPTION 'BOARD_FORBIDDEN' USING ERRCODE = '42501'; END IF;
+  IF NOT private.board_can_remove(p.store_id, p.author_id, v_uid, v_role) THEN RAISE EXCEPTION 'BOARD_FORBIDDEN' USING ERRCODE = '42501'; END IF;
   v_notice := p.kind = 'notice';
   -- 점장에서 내려온 사람은 예전 공지를 더 고치지 못한다(공지는 사장·점장만 쓴다).
   IF v_notice AND v_role NOT IN ('owner', 'manager') THEN RAISE EXCEPTION 'BOARD_FORBIDDEN' USING ERRCODE = '42501'; END IF;
@@ -627,12 +632,15 @@ RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pu
 DECLARE v_uid uuid := auth.uid(); p public.board_posts; v_role text; v_body text := btrim(COALESCE(p_body, ''));
   t public.board_comments; c public.board_comments; v_target uuid; v_name text;
 BEGIN
-  SELECT * INTO p FROM public.board_posts WHERE id = p_post_id;
+  -- 댓글을 쓰는 동안 글이 지워지거나 숨겨지지 않게 잡아 둔다(지운 글로 알림·푸시가 나가지 않게).
+  SELECT * INTO p FROM public.board_posts WHERE id = p_post_id FOR SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   v_role := private.board_role_of(p.store_id, v_uid);
   IF NOT private.board_post_visible(p, v_uid, v_role) THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   IF p_id IS NULL OR char_length(v_body) NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'BOARD_INVALID' USING ERRCODE = '22023'; END IF;
 
+  -- 같은 댓글 ID가 겹쳐 오면 줄을 세운다(재시도와 첫 요청이 동시에 닿는 경우).
+  PERFORM pg_advisory_xact_lock(hashtextextended('board_comment:' || p_id::text, 0));
   SELECT * INTO c FROM public.board_comments WHERE id = p_id;
   IF FOUND THEN
     IF c.author_id IS DISTINCT FROM v_uid OR c.post_id <> p.id THEN RAISE EXCEPTION 'BOARD_INVALID' USING ERRCODE = '22023'; END IF;
@@ -683,7 +691,8 @@ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pub
 DECLARE w record; v_body text := btrim(COALESCE(p_body, ''));
 BEGIN
   SELECT * INTO w FROM private.board_comment_for_write(p_comment_id);
-  IF (w.c).author_id IS DISTINCT FROM auth.uid() THEN RAISE EXCEPTION 'BOARD_FORBIDDEN' USING ERRCODE = '42501'; END IF;
+  IF NOT private.board_can_remove((w.p).store_id, (w.c).author_id, auth.uid(), w.v_role) THEN
+    RAISE EXCEPTION 'BOARD_FORBIDDEN' USING ERRCODE = '42501'; END IF;
   IF char_length(v_body) NOT BETWEEN 1 AND 1000 THEN RAISE EXCEPTION 'BOARD_INVALID' USING ERRCODE = '22023'; END IF;
   UPDATE public.board_comments SET body = v_body, edited_at = now() WHERE id = p_comment_id;
 END $$;

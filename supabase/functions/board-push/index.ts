@@ -7,6 +7,7 @@ const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { au
 // Expo 프로젝트에서 '푸시 보안 강화'를 켠 경우에만 필요하다. 없으면 붙이지 않는다.
 const expoAccessToken = Deno.env.get('EXPO_ACCESS_TOKEN');
 const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
+const EXPO_PUSH_TIMEOUT_MS = 10_000;
 
 Deno.serve(createBoardPushHandler({
   authorize: async authorization => {
@@ -27,6 +28,8 @@ Deno.serve(createBoardPushHandler({
         ...(expoAccessToken ? { Authorization: `Bearer ${expoAccessToken}` } : {}),
       },
       body: JSON.stringify(messages),
+      // Expo가 답하지 않아도 함수가 끝까지 붙잡히지 않게 한다.
+      signal: AbortSignal.timeout(EXPO_PUSH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error('expo_push_failed');
     const payload = await response.json() as { data?: ExpoTicket[] };
