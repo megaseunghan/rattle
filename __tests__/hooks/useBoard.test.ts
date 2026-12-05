@@ -1,11 +1,15 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { notifyManager } from '@tanstack/react-query';
-import { PHOTO_URL_STALE_MS, applyBoardPostEdit, photoUrlsStaleTime, useBoardList, useBoardPhotoUrls, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
+import {
+  PHOTO_URL_STALE_MS, applyBoardPostEdit, photoUrlsStaleTime, useBoardList, useBoardMentionCandidates, useBoardPhotoUrls, useBoardPost, useBoardSummary,
+  useBoardWriteBlock,
+} from '../../lib/hooks/useBoard';
 import { queryClient, queryKeys } from '../../lib/query/client';
 import { clearQueryData } from '../../lib/query/client';
 
 const mockList = jest.fn(), mockSummary = jest.fn(), mockGet = jest.fn(), mockConfirm = jest.fn(), mockComment = jest.fn(), mockPush = jest.fn();
 const mockDelete = jest.fn(), mockRemovePhotos = jest.fn(), mockPhotoUrls = jest.fn(), mockHide = jest.fn();
+const mockUpdateComment = jest.fn(), mockCandidates = jest.fn(), mockReport = jest.fn(), mockWriteBlock = jest.fn();
 let mockPreview = 'self';
 let mockStore: { id: string } | null = { id: 'store-1' };
 jest.mock('expo-router', () => ({ useFocusEffect: (callback: () => void | (() => void)) => {
@@ -20,7 +24,11 @@ jest.mock('../../lib/services/board', () => ({
   createBoardComment: (...args: unknown[]) => mockComment(...args),
   requestBoardPush: (...args: unknown[]) => mockPush(...args),
   deleteBoardPost: (...args: unknown[]) => mockDelete(...args),
-  getBoardPostReaders: jest.fn(), setBoardPostHidden: (...args: unknown[]) => mockHide(...args), updateBoardComment: jest.fn(), deleteBoardComment: jest.fn(), setBoardCommentHidden: jest.fn(),
+  getBoardPostReaders: jest.fn(), setBoardPostHidden: (...args: unknown[]) => mockHide(...args), deleteBoardComment: jest.fn(), setBoardCommentHidden: jest.fn(),
+  updateBoardComment: (...args: unknown[]) => mockUpdateComment(...args),
+  listBoardMentionCandidates: (...args: unknown[]) => mockCandidates(...args),
+  reportBoardContent: (...args: unknown[]) => mockReport(...args),
+  getBoardWriteBlock: (...args: unknown[]) => mockWriteBlock(...args),
 }));
 jest.mock('../../lib/services/boardPhotos', () => ({ getBoardPhotoUrls: (...args: unknown[]) => mockPhotoUrls(...args), removeBoardPhotos: (...args: unknown[]) => mockRemovePhotos(...args) }));
 
@@ -131,7 +139,7 @@ test('댓글을 올리면 푸시를 요청하고 글을 다시 받는다. 저장
   await waitFor(() => expect(result.current.post).toEqual(post));
   mockComment.mockResolvedValueOnce(undefined);
   await act(async () => { await result.current.addComment('c1', '확인했어요', null); });
-  expect(mockComment).toHaveBeenCalledWith('c1', 'p1', '확인했어요', null);
+  expect(mockComment).toHaveBeenCalledWith('c1', 'p1', '확인했어요', null, []);
   expect(mockPush).toHaveBeenCalledWith({ commentId: 'c1' });
 
   mockPush.mockClear();
@@ -331,4 +339,100 @@ test('사진 주소 조회는 가장 먼저 받은 주소가 30분 되는 때에
   // 20분 전에 받은 주소를 빌려 왔으면 10분 뒤.
   expect(photoUrlsStaleTime({ state: { dataUpdatedAt: at, data: { a: { url: 'u', fetchedAt: at }, b: { url: 'v', fetchedAt: at - 20 * 60_000 } } } })).toBe(10 * 60_000);
   expect(photoUrlsStaleTime({ state: { dataUpdatedAt: at, data: {} } })).toBe(0);
+});
+
+describe('게시판 2차 — 태그·신고·쓰기 제한', () => {
+  const tags = [{ user_id: 'u1', name: '김민', start: 0 }];
+  const withComment = { ...detail, comment_count: 1, comments: [{ id: 'c1', state: 'visible', body: '전', mentions: [], replies: [] }] };
+
+  test('댓글을 올리면 태그를 서버에 넘기고 글 보기에 태그를 먼저 넣는다', async () => {
+    // Arrange
+    mockGet.mockResolvedValue(detail);
+    const { result } = renderHook(() => useBoardPost('p1'));
+    await waitFor(() => expect(result.current.post).toEqual(detail));
+    mockGet.mockImplementation(() => new Promise(() => undefined));
+    mockComment.mockResolvedValueOnce(undefined);
+    // Act
+    await act(async () => { await result.current.addComment('c1', '@김민 봐 주세요', null, tags); });
+    // Assert
+    expect(mockComment).toHaveBeenCalledWith('c1', 'p1', '@김민 봐 주세요', null, tags);
+    await waitFor(() => expect(result.current.post?.comments[0]).toEqual(expect.objectContaining({ id: 'c1', mentions: tags })));
+  });
+
+  test('댓글을 고치면 태그를 서버에 넘기고 고친 태그를 먼저 넣는다', async () => {
+    mockGet.mockResolvedValue(withComment);
+    const { result } = renderHook(() => useBoardPost('p1'));
+    await waitFor(() => expect(result.current.post).toEqual(withComment));
+    mockGet.mockImplementation(() => new Promise(() => undefined));
+    mockUpdateComment.mockResolvedValueOnce(undefined);
+    await act(async () => { await result.current.editComment('c1', '@김민 고침', tags); });
+    expect(mockUpdateComment).toHaveBeenCalledWith('c1', '@김민 고침', tags);
+    expect(mockPush).toHaveBeenCalledWith({ commentId: 'c1' });
+    await waitFor(() => expect(result.current.post?.comments[0]).toEqual(expect.objectContaining({ body: '@김민 고침', mentions: tags })));
+  });
+
+  test('태그 없이 댓글을 고치면 휴대폰 알림을 요청하지 않는다', async () => {
+    mockGet.mockResolvedValue(withComment);
+    const { result } = renderHook(() => useBoardPost('p1'));
+    await waitFor(() => expect(result.current.post).toEqual(withComment));
+    mockUpdateComment.mockResolvedValueOnce(undefined);
+    mockPush.mockClear();
+    await act(async () => { await result.current.editComment('c1', '고침'); });
+    expect(mockUpdateComment).toHaveBeenCalledWith('c1', '고침', []);
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  test('신고는 글·댓글·사유·설명을 보내고 이미 신고했는지 돌려준다. 화면 값(캐시)은 바꾸지 않는다', async () => {
+    mockGet.mockResolvedValue(withComment);
+    const { result } = renderHook(() => useBoardPost('p1'));
+    await waitFor(() => expect(result.current.post).toEqual(withComment));
+    mockReport.mockResolvedValueOnce({ reused: true });
+    let reused: boolean | undefined;
+    await act(async () => { reused = await result.current.report('c1', 'abuse', '욕을 해요'); });
+    expect(mockReport).toHaveBeenCalledWith('p1', 'c1', 'abuse', '욕을 해요');
+    expect(reused).toBe(true);
+    expect(result.current.post).toEqual(withComment);
+    expect(mockGet).toHaveBeenCalledTimes(1);
+  });
+
+  test('역할 미리보기 중에는 신고를 서버에 보내지 않는다', async () => {
+    mockPreview = 'part_time';
+    const { result } = renderHook(() => useBoardPost('p1'));
+    await waitFor(() => expect(result.current.post).toEqual(post));
+    await expect(act(async () => { await result.current.report(null, 'spam', ''); })).rejects.toThrow();
+    expect(mockReport).not.toHaveBeenCalled();
+  });
+
+  test('부를 사람 목록은 처음 @를 친 뒤(enabled)부터 받고, 못 받으면 조용히 빈 목록이다', async () => {
+    const off = renderHook(() => useBoardMentionCandidates('p1', false));
+    expect(off.result.current).toEqual([]);
+    expect(mockCandidates).not.toHaveBeenCalled();
+    off.unmount();
+
+    const people = [{ user_id: 'u1', name: '김민', role: 'employee' }];
+    mockCandidates.mockResolvedValueOnce(people);
+    const on = renderHook(() => useBoardMentionCandidates('p1', true));
+    await waitFor(() => expect(on.result.current).toEqual(people));
+    expect(mockCandidates).toHaveBeenCalledWith('p1');
+
+    mockCandidates.mockRejectedValueOnce({ code: 'PGRST202', message: 'Could not find the function' });
+    const failed = renderHook(() => useBoardMentionCandidates('p2', true));
+    await waitFor(() => expect(mockCandidates).toHaveBeenCalledWith('p2'));
+    await act(async () => { await Promise.resolve(); });
+    expect(failed.result.current).toEqual([]);
+  });
+
+  test('쓰기 제한을 받으면 막힘과 기한을 돌려준다', async () => {
+    mockWriteBlock.mockResolvedValueOnce({ blocked: true, until: '2026-12-20T00:00:00Z' });
+    const { result } = renderHook(() => useBoardWriteBlock());
+    await waitFor(() => expect(result.current).toEqual({ blocked: true, until: '2026-12-20T00:00:00Z' }));
+  });
+
+  test('쓰기 제한 조회에 실패하거나 예전 서버(함수 없음)면 막히지 않은 것으로 본다(막는 쪽은 서버다)', async () => {
+    mockWriteBlock.mockRejectedValueOnce({ code: 'PGRST202', message: 'Could not find the function public.get_board_write_block' });
+    const { result } = renderHook(() => useBoardWriteBlock());
+    await waitFor(() => expect(mockWriteBlock).toHaveBeenCalledTimes(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(result.current).toEqual({ blocked: false, until: null });
+  });
 });

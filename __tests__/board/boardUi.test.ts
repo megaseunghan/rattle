@@ -1,4 +1,4 @@
-import { formatBoardDateTime, formatBoardTime } from '../../lib/components/board/boardUi';
+import { boardWriteBlockMessage, formatBoardDateTime, formatBoardTime } from '../../lib/components/board/boardUi';
 import { boardNoticeCards } from '../../lib/components/home/alerts/boardNoticeCard';
 
 const mockPush = jest.fn();
@@ -43,4 +43,13 @@ test('꼭 확인할 공지가 한 건이면 그 글로, 여러 건이면 게시�
   expect(many[0].title).toBe('꼭 확인할 공지가 2건 있어요');
   many[0].onPress();
   expect(mockPush).toHaveBeenLastCalledWith('/board');
+});
+
+test('쓰기 제한 안내는 기한이 있으면 그날까지, 없거나 읽을 수 없으면 기한 없이 알린다', () => {
+  // Arrange
+  const until = new Date(2026, 11, 20, 15, 0, 0).toISOString();
+  // Act · Assert
+  expect(boardWriteBlockMessage(until)).toBe('12월 20일까지 글과 댓글을 쓸 수 없어요.');
+  expect(boardWriteBlockMessage(null)).toBe('글과 댓글을 쓸 수 없어요.');
+  expect(boardWriteBlockMessage('not-a-date')).toBe('글과 댓글을 쓸 수 없어요.');
 });

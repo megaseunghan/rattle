@@ -35,6 +35,13 @@ export function formatBoardDateTime(iso: string): string {
   return `${date.getMonth() + 1}월 ${date.getDate()}일 ${hours < 12 ? '오전' : '오후'} ${hours % 12 === 0 ? 12 : hours % 12}:${minutes}`;
 }
 
+/** 운영자가 게시판 쓰기를 막았을 때 안내 문구. until이 없으면 풀 때까지다. */
+export function boardWriteBlockMessage(until: string | null): string {
+  const date = until ? new Date(until) : null;
+  if (!date || !Number.isFinite(date.getTime())) return '글과 댓글을 쓸 수 없어요.';
+  return `${date.getMonth() + 1}월 ${date.getDate()}일까지 글과 댓글을 쓸 수 없어요.`;
+}
+
 export type BoardChipTone = 'gray' | 'notice' | 'must' | 'line' | 'hidden';
 
 export function BoardChip({ label, tone = 'gray' }: { label: string; tone?: BoardChipTone }) {

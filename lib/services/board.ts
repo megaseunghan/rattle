@@ -4,7 +4,8 @@
  */
 import { supabase } from '../supabase';
 import type {
-  BoardFilter, BoardPage, BoardPostDetail, BoardPostInput, BoardReader, BoardSummary,
+  BoardFilter, BoardMentionCandidate, BoardMentionInput, BoardPage, BoardPostDetail, BoardPostInput, BoardReader, BoardReportReason, BoardSummary,
+  BoardWriteBlock,
 } from '../types/board';
 
 export const BOARD_PAGE_SIZE = 30;
@@ -84,13 +85,51 @@ export async function setBoardPostHidden(postId: string, hidden: boolean): Promi
   await call<null>('set_board_post_hidden', { p_post_id: postId, p_hidden: hidden });
 }
 
-/** 댓글·답글. commentId는 앱이 만든다: 응답을 못 받아 다시 보내도 한 번만 남는다. */
-export async function createBoardComment(commentId: string, postId: string, body: string, replyTo: string | null): Promise<void> {
-  await call<{ id: string; reused: boolean }>('create_board_comment', { p_id: commentId, p_post_id: postId, p_body: body, p_reply_to: replyTo });
+/** 서버에는 사람과 '@' 위치(코드 포인트)만 보낸다. 이름은 서버가 그 매장 표시 이름으로 다시 찾아 맞춰 본다. */
+function mentionArgs(mentions: readonly BoardMentionInput[]): BoardMentionInput[] {
+  return mentions.map(({ user_id, start }) => ({ user_id, start }));
 }
 
-export async function updateBoardComment(commentId: string, body: string): Promise<void> {
-  await call<null>('update_board_comment', { p_comment_id: commentId, p_body: body });
+/**
+ * 댓글·답글. commentId는 앱이 만든다: 응답을 못 받아 다시 보내도 한 번만 남는다.
+ * 태그가 없으면 p_mentions 칸을 보내지 않는다(태그 기능 전 서버에서도 그대로 된다).
+ */
+export async function createBoardComment(
+  commentId: string, postId: string, body: string, replyTo: string | null, mentions: readonly BoardMentionInput[] = [],
+): Promise<void> {
+  await call<{ id: string; reused: boolean }>('create_board_comment', {
+    p_id: commentId, p_post_id: postId, p_body: body, p_reply_to: replyTo,
+    ...(mentions.length ? { p_mentions: mentionArgs(mentions) } : {}),
+  });
+}
+
+/**
+ * 댓글 고치기. 태그가 없으면 p_mentions 칸을 보내지 않는다(태그 기능 전 서버에서도 그대로 된다).
+ * 그때 서버는 본문에서 '@이름' 자리가 사라진 태그만 뗀다 — 고칠 때 남은 태그는 늘 mentions에 들어 있으므로 결과가 같다.
+ */
+export async function updateBoardComment(commentId: string, body: string, mentions: readonly BoardMentionInput[] = []): Promise<void> {
+  await call<null>('update_board_comment', {
+    p_comment_id: commentId, p_body: body, ...(mentions.length ? { p_mentions: mentionArgs(mentions) } : {}),
+  });
+}
+
+/** 댓글에서 부를 수 있는 사람(그 글을 볼 수 있는 지금 매장 사람, 나 제외, 이름순). */
+export async function listBoardMentionCandidates(postId: string): Promise<BoardMentionCandidate[]> {
+  return (await call<BoardMentionCandidate[] | null>('list_board_mention_candidates', { p_post_id: postId })) ?? [];
+}
+
+/** 글(commentId null)·댓글 신고. 같은 대상을 이미 신고했으면 reused가 true다(서버는 아무것도 바꾸지 않는다). */
+export function reportBoardContent(
+  postId: string, commentId: string | null, reason: BoardReportReason, detail: string,
+): Promise<{ reused: boolean }> {
+  return call<{ reused: boolean }>('report_board_content', {
+    p_post_id: postId, p_comment_id: commentId, p_reason: reason, p_detail: detail.trim() || null,
+  });
+}
+
+/** 운영자가 내 계정의 게시판 쓰기를 막았는지. */
+export function getBoardWriteBlock(): Promise<BoardWriteBlock> {
+  return call<BoardWriteBlock>('get_board_write_block', {});
 }
 
 export async function deleteBoardComment(commentId: string): Promise<void> {

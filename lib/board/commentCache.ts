@@ -2,7 +2,7 @@
  * 댓글을 저장한 뒤, 서버에서 글을 다시 받기 전에 화면(글 보기 캐시)에 먼저 반영하는 순수 함수들.
  * 다시 받은 글이 오면 그 값으로 덮인다(서버 값이 기준). 모양은 board_comments_json(20261205150000_store_board.sql)을 따른다.
  */
-import type { BoardPostDetail, BoardRole, BoardThread, BoardVisibleComment } from '../types/board';
+import type { BoardCommentMention, BoardPostDetail, BoardRole, BoardThread, BoardVisibleComment } from '../types/board';
 
 export interface NewBoardComment {
   id: string;
@@ -10,6 +10,8 @@ export interface NewBoardComment {
   replyTo: string | null;
   authorId: string;
   createdAt: string;
+  /** 보낼 때 계산한 태그(없으면 빈 목록). 다시 받으면 서버 값으로 바뀐다. */
+  mentions?: BoardCommentMention[];
 }
 
 /** 댓글 묶음이 없는 값(모양이 다른 응답)은 건드리지 않고 다시 받은 값을 기다린다. */
@@ -38,7 +40,7 @@ export function withNewComment(post: BoardPostDetail, input: NewBoardComment): B
   const base = {
     id: input.id, state: 'visible' as const, author_id: input.authorId, author_name: myName(post), author_role: post.role,
     body: input.body, created_at: input.createdAt, edited_at: null, hidden: false, is_mine: true,
-    can_edit: true, can_delete: true, can_hide: isAdmin(post.role),
+    can_edit: true, can_delete: true, can_hide: isAdmin(post.role), mentions: input.mentions ?? [],
   };
   if (!input.replyTo) {
     return { ...post, comment_count: post.comment_count + 1, comments: [...post.comments, { ...base, mention_name: null, replies: [] }] };
@@ -66,9 +68,12 @@ function findComment(post: BoardPostDetail, id: string): BoardVisibleComment | u
   return visibleComments(post).find(comment => comment.id === id);
 }
 
-export function withEditedComment(post: BoardPostDetail, id: string, body: string, editedAt: string): BoardPostDetail {
+/** 고친 본문과 태그를 넣는다. mentions를 넘기지 않으면 예전 태그를 두고(본문과 안 맞는 태그는 그릴 때 무시된다). */
+export function withEditedComment(
+  post: BoardPostDetail, id: string, body: string, editedAt: string, mentions?: BoardCommentMention[],
+): BoardPostDetail {
   if (!hasComments(post)) return post;
-  return mapComment(post, id, comment => ({ ...comment, body, edited_at: editedAt }));
+  return mapComment(post, id, comment => ({ ...comment, body, edited_at: editedAt, ...(mentions ? { mentions } : {}) }));
 }
 
 /** 숨기기·되돌리기(사장·점장). 숨긴 댓글은 댓글 수에서 빠진다. */

@@ -50,12 +50,12 @@ it('꺼 둔 게시판 알림은 종류(type)로 빼고, 댓글 설정은 댓글�
   { ...notice, id: 'b2', category: 'board', type: 'board_reply', notification_dismissals: [] },
  ], error: null });
  const page = await getNotificationPage('s', audience);
- expect(chains[0].not).toHaveBeenCalledWith('type', 'in', '(board_comment,board_reply,board_suggest)');
+ expect(chains[0].not).toHaveBeenCalledWith('type', 'in', '(board_comment,board_mention,board_reply,board_suggest)');
  expect(chains[0].not).not.toHaveBeenCalledWith('category', 'in', expect.anything());
  expect(page.items.map(n => n.id)).toEqual(['b1']);
  responses.push({ count: 1, error: null });
  await countUnreadNotifications('s', audience);
- expect(chains[1].not).toHaveBeenCalledWith('type', 'in', '(board_comment,board_reply,board_suggest)');
+ expect(chains[1].not).toHaveBeenCalledWith('type', 'in', '(board_comment,board_mention,board_reply,board_suggest)');
 });
 it('서버가 걸러도 같은 조건을 한 번 더 건다(지운 표식·숨긴 근태 종류)', async () => {
  responses.push({ data: [{ ...notice, notification_dismissals: [{ notification_id: 'n1' }] }, { ...notice, id: 'old', category: 'attendance', type: 'late', notification_dismissals: [] }, { ...notice, id: 'n2', notification_dismissals: [] }], error: null });

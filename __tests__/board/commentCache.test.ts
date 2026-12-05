@@ -65,3 +65,24 @@ test('댓글 묶음이 없는 응답이면 건드리지 않는다', () => {
   expect(withNewComment(odd, { id: 'c1', replyTo: null, ...added })).toBe(odd);
   expect(withCommentRemoved(odd, 'c1')).toBe(odd);
 });
+
+test('새 댓글·답글에 태그를 먼저 넣는다(다시 받기 전에도 본문에 색이 보이게). 태그가 없으면 빈 목록이다', () => {
+  // Arrange
+  const mentions = [{ user_id: 'u1', name: '김민', start: 0 }];
+  // Act
+  const withTags = withNewComment(post(), { id: 'c9', replyTo: null, ...added, body: '@김민 봐 주세요', mentions });
+  const reply = withNewComment(post(), { id: 'c8', replyTo: 'r1', ...added, mentions });
+  const plain = withNewComment(post(), { id: 'c7', replyTo: null, ...added });
+  // Assert
+  expect(withTags.comments.at(-1)).toEqual(expect.objectContaining({ id: 'c9', mentions }));
+  expect(reply.comments[0].replies.at(-1)).toEqual(expect.objectContaining({ id: 'c8', mentions }));
+  expect(plain.comments.at(-1)).toEqual(expect.objectContaining({ id: 'c7', mentions: [] }));
+});
+
+test('고친 댓글의 태그를 새 태그로 바꾸고, 태그를 넘기지 않으면 예전 태그를 그대로 둔다', () => {
+  const tagged = post({ comments: [{ ...comment('t1', { mentions: [{ user_id: 'u1', name: '김민', start: 0 }] }), replies: [] }] });
+  const next = [{ user_id: 'u2', name: '박', start: 3 }];
+  expect(withEditedComment(tagged, 't1', '고침 @박', '2026-12-05T12:00:00Z', next).comments[0]).toEqual(expect.objectContaining({ body: '고침 @박', mentions: next }));
+  expect(withEditedComment(tagged, 't1', '고침', '2026-12-05T12:00:00Z', []).comments[0]).toEqual(expect.objectContaining({ mentions: [] }));
+  expect(withEditedComment(tagged, 't1', '고침', '2026-12-05T12:00:00Z').comments[0]).toEqual(expect.objectContaining({ mentions: [{ user_id: 'u1', name: '김민', start: 0 }] }));
+});

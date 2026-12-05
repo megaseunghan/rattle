@@ -1,8 +1,10 @@
 /* design-system: 확정 시안 board-v2 댓글(C-01~C-11 · 2026-12-05) — 댓글 묶음: 맨 위 댓글 + 한 칸 들여 쓴 답글. */
+import { Fragment } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
+import { splitByMentions } from '../../board/mentions';
 import { BOARD_ROLE_LABELS, type BoardThread, type BoardVisibleComment } from '../../types/board';
 import { BoardAvatar, BoardChip, formatBoardTime } from './boardUi';
 import type { AvatarLookup } from '../../hooks/useAvatars';
@@ -15,8 +17,16 @@ interface CommentActions {
   avatarOf?: AvatarLookup;
 }
 
+/** 남의 댓글은 누구나 '신고하기'를 할 수 있어 늘 메뉴가 있다. 내 댓글은 고치기·지우기·숨기기 권한이 있을 때만. */
 function hasMenu(comment: BoardVisibleComment): boolean {
-  return comment.can_edit || comment.can_delete || comment.can_hide;
+  return !comment.is_mine || comment.can_edit || comment.can_delete || comment.can_hide;
+}
+
+/** 본문 안 '@이름' 태그는 답글 머리 '@이름'과 같은 색으로 그린다(본문과 안 맞는 태그는 보통 글자). */
+function CommentBody({ comment }: { comment: BoardVisibleComment }) {
+  return <>{splitByMentions(comment.body, comment.mentions ?? []).map((part, index) => part.mention
+    ? <Text key={index} style={styles.mention}>{part.text}</Text>
+    : <Fragment key={index}>{part.text}</Fragment>)}</>;
 }
 
 function CommentItem({ comment, reply, onReply, onMenu, avatarOf }: CommentActions & { comment: BoardVisibleComment; reply: boolean }) {
@@ -30,7 +40,7 @@ function CommentItem({ comment, reply, onReply, onMenu, avatarOf }: CommentActio
       </View>
       <Text style={[styles.body, comment.hidden && styles.bodyHidden]}>
         {!!comment.mention_name && <Text style={styles.mention}>@{comment.mention_name} </Text>}
-        {comment.body}
+        <CommentBody comment={comment} />
       </Text>
       {onReply && !comment.hidden && <Pressable accessibilityRole="button" accessibilityLabel={`${comment.author_name}님에게 답글 달기`}
         onPress={() => onReply(comment)} style={({ pressed }) => [styles.replyButton, pressed && styles.pressed]}>

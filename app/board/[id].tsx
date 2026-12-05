@@ -1,6 +1,7 @@
 /**
  * S58 글 보기 (확정 시안 board-v2 · 2026-12-05): 글 머리 → (사장·점장) 확인 현황 → 본문·사진 → '확인했어요' → 댓글, 맨 아래 댓글 입력칸.
  * 열면 서버가 읽음으로 적는다. 볼 수 없는 글과 없는 글은 같은 안내를 보인다(서버가 구분해 주지 않는다).
+ * 2차(2026-12-06): 댓글 '@이름' 부르기, 남의 글·댓글 신고하기, 쓰기가 막힌 계정은 입력칸 대신 한 줄 안내.
  */
 import { useRef, useState } from 'react';
 import { Alert, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -11,7 +12,8 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
-import { useBoardPhotoUrls, useBoardPost } from '../../lib/hooks/useBoard';
+import { useBoardPhotoUrls, useBoardPost, useBoardWriteBlock } from '../../lib/hooks/useBoard';
+import { useBoardMentionInput } from '../../lib/hooks/useBoardMentionInput';
 import { useAvatarSources, type AvatarLookup } from '../../lib/hooks/useAvatars';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { getErrorMessage } from '../../lib/utils/error';
@@ -26,6 +28,8 @@ import { BoardComments } from '../../lib/components/board/BoardComments';
 import { BoardCommentBar, type BoardCommentMode } from '../../lib/components/board/BoardCommentBar';
 import { BoardPhotoStrip } from '../../lib/components/board/BoardPhotos';
 import { BoardReadersRow, BoardReadersSheet } from '../../lib/components/board/BoardReaders';
+import { BoardMentionPicker } from '../../lib/components/board/BoardMentionPicker';
+import { BoardReportSheet } from '../../lib/components/board/BoardReportSheet';
 import { BOARD_AUDIENCE_LABELS, BOARD_ROLE_LABELS, type BoardPostDetail, type BoardVisibleComment } from '../../lib/types/board';
 
 /** 글쓴이와 댓글·답글 쓴 사람(탈퇴해 ID가 없으면 빠지고 이름 첫 글자로 보인다). */
@@ -52,6 +56,56 @@ function goBack() {
   if (router.canGoBack()) router.back(); else router.replace('/board');
 }
 
+/** ⋯ 메뉴 항목이 부르는 화면 동작. */
+interface MenuActions {
+  board: ReturnType<typeof useBoardPost>;
+  /** 시트가 닫힌 뒤에 실행한다(iOS는 시트 위에 알림 창·새 시트를 못 띄운다). */
+  afterMenu: (action: () => void) => void;
+  run: (action: () => Promise<void>, failure: string, after?: () => void) => Promise<void>;
+  startEdit: (comment: BoardVisibleComment) => void;
+  report: (commentId: string | null) => void;
+}
+
+function confirmDelete(title: string, onConfirm: () => void) {
+  Alert.alert(title, '지우면 되돌릴 수 없어요.', [{ text: '취소', style: 'cancel' }, { text: '지우기', style: 'destructive', onPress: onConfirm }]);
+}
+/** 남의 글·댓글이면 누구나 신고할 수 있다(고치기·숨기기·지우기 뒤). */
+function reportItem(mine: boolean, commentId: string | null, { afterMenu, report }: MenuActions): BoardMenuItem[] {
+  return mine ? [] : [{ key: 'report', label: '신고하기', onPress: () => afterMenu(() => report(commentId)) }];
+}
+
+function postMenu(current: BoardPostDetail, actions: MenuActions): BoardMenuItem[] {
+  const { board, afterMenu, run } = actions;
+  return [
+    ...(current.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => router.push({ pathname: '/board/new', params: { id: current.id } } as never)) }] : []),
+    ...(current.can_hide ? [{
+      key: 'hide', label: current.hidden ? '되돌리기' : '숨기기',
+      onPress: () => afterMenu(() => { void run(() => board.setHidden(!current.hidden), current.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
+    }] : []),
+    ...(current.can_delete ? [{
+      key: 'delete', label: '지우기', danger: true,
+      onPress: () => afterMenu(() => confirmDelete('이 글을 지울까요?', () => { void run(board.remove, '지우지 못했어요. 다시 시도해 주세요.', goBack); })),
+    }] : []),
+    ...reportItem(current.is_mine, null, actions),
+  ];
+}
+
+function commentMenu(comment: BoardVisibleComment, actions: MenuActions): BoardMenuItem[] {
+  const { board, afterMenu, run, startEdit } = actions;
+  return [
+    ...(comment.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => startEdit(comment)) }] : []),
+    ...(comment.can_hide ? [{
+      key: 'hide', label: comment.hidden ? '되돌리기' : '숨기기',
+      onPress: () => afterMenu(() => { void run(() => board.setCommentHidden(comment.id, !comment.hidden), comment.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
+    }] : []),
+    ...(comment.can_delete ? [{
+      key: 'delete', label: '지우기', danger: true,
+      onPress: () => afterMenu(() => confirmDelete('이 댓글을 지울까요?', () => { void run(() => board.removeComment(comment.id), '지우지 못했어요. 다시 시도해 주세요.'); })),
+    }] : []),
+    ...reportItem(comment.is_mine, comment.id, actions),
+  ];
+}
+
 export default function BoardPostScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const postId = typeof params.id === 'string' ? params.id : '';
@@ -71,6 +125,11 @@ export default function BoardPostScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [menu, setMenu] = useState<'post' | BoardVisibleComment | null>(null);
   const [readersOpen, setReadersOpen] = useState(false);
+  /** 신고할 대상(commentId null = 글). */
+  const [reporting, setReporting] = useState<{ commentId: string | null } | null>(null);
+  const mention = useBoardMentionInput(postId, text, setText);
+  const writeBlocked = useBoardWriteBlock().blocked;
+  const canComment = !!post?.can_comment && !writeBlocked;
   // 적던 댓글이 있으면 나가기 전에 묻는다.
   const dirty = draft.editing ? text.trim() !== draft.editing.body : text.trim().length > 0;
   useConfirmLeave(dirty, { blockLeave: sending });
@@ -87,25 +146,11 @@ export default function BoardPostScreen() {
     setMenu(null);
     setTimeout(action, Platform.OS === 'ios' ? 350 : 0);
   }
-  function confirmDelete(title: string, onConfirm: () => void) {
-    Alert.alert(title, '지우면 되돌릴 수 없어요.', [{ text: '취소', style: 'cancel' }, { text: '지우기', style: 'destructive', onPress: onConfirm }]);
-  }
-
-  function postMenu(current: BoardPostDetail): BoardMenuItem[] {
-    return [
-      ...(current.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => router.push({ pathname: '/board/new', params: { id: current.id } } as never)) }] : []),
-      ...(current.can_hide ? [{
-        key: 'hide', label: current.hidden ? '되돌리기' : '숨기기',
-        onPress: () => afterMenu(() => { void run(() => board.setHidden(!current.hidden), current.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
-      }] : []),
-      ...(current.can_delete ? [{
-        key: 'delete', label: '지우기', danger: true,
-        onPress: () => afterMenu(() => confirmDelete('이 글을 지울까요?', () => { void run(board.remove, '지우지 못했어요. 다시 시도해 주세요.', goBack); })),
-      }] : []),
-    ];
-  }
   function startEdit(comment: BoardVisibleComment) {
-    const begin = () => { setDraft({ replyTo: null, editing: comment }); setText(comment.body); setTimeout(() => input.current?.focus(), 0); };
+    const begin = () => {
+      setDraft({ replyTo: null, editing: comment }); setText(comment.body); mention.reset(comment.mentions, comment.body.length);
+      setTimeout(() => input.current?.focus(), 0);
+    };
     // 고치던 그 댓글이면 그대로 둔다. 적던 글이 있으면 덮기 전에 묻는다.
     if (draft.editing?.id === comment.id) { input.current?.focus(); return; }
     if (!dirty) { begin(); return; }
@@ -113,37 +158,26 @@ export default function BoardPostScreen() {
   }
   function startReply(comment: BoardVisibleComment) {
     // 고치던 중이면 그 글이 답글로 올라가지 않게 비운다(바꾼 내용이 있으면 먼저 묻는다). 적던 새 댓글은 답글로 이어 쓴다.
-    const begin = () => { if (draft.editing) setText(''); setDraft({ replyTo: comment, editing: null }); setTimeout(() => input.current?.focus(), 0); };
+    const begin = () => { if (draft.editing) clearText(); setDraft({ replyTo: comment, editing: null }); setTimeout(() => input.current?.focus(), 0); };
     if (!draft.editing || !dirty) { begin(); return; }
     Alert.alert('고치던 댓글을 그만두고 답글을 달까요?', undefined, [{ text: '취소', style: 'cancel' }, { text: '답글 달기', onPress: begin }]);
   }
-  function commentMenu(comment: BoardVisibleComment): BoardMenuItem[] {
-    return [
-      ...(comment.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => startEdit(comment)) }] : []),
-      ...(comment.can_hide ? [{
-        key: 'hide', label: comment.hidden ? '되돌리기' : '숨기기',
-        onPress: () => afterMenu(() => { void run(() => board.setCommentHidden(comment.id, !comment.hidden), comment.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
-      }] : []),
-      ...(comment.can_delete ? [{
-        key: 'delete', label: '지우기', danger: true,
-        onPress: () => afterMenu(() => confirmDelete('이 댓글을 지울까요?', () => { void run(() => board.removeComment(comment.id), '지우지 못했어요. 다시 시도해 주세요.'); })),
-      }] : []),
-    ];
-  }
-
+  function clearText() { setText(''); mention.reset(); }
   async function send() {
     const body = text.trim();
     if (!body || sending) return;
     setSending(true);
     try {
-      if (draft.editing) await board.editComment(draft.editing.id, body);
+      // 태그 위치는 보낼 본문에서 한 번 계산한다(서버와 같은 글자 단위).
+      const mentions = mention.resolve(body);
+      if (draft.editing) await board.editComment(draft.editing.id, body, mentions);
       else {
         const signature = `${draft.replyTo?.id ?? ''}:${body}`;
         if (pending.current?.signature !== signature) pending.current = { id: randomUUID().toLowerCase(), signature };
-        await board.addComment(pending.current.id, body, draft.replyTo?.id ?? null);
+        await board.addComment(pending.current.id, body, draft.replyTo?.id ?? null, mentions);
         pending.current = null;
       }
-      setText(''); setDraft(NO_DRAFT);
+      clearText(); setDraft(NO_DRAFT);
     } catch (error) {
       Alert.alert(getErrorMessage(error, draft.editing ? '댓글을 고치지 못했어요. 다시 시도해 주세요.' : '댓글을 올리지 못했어요. 다시 시도해 주세요.'));
     } finally { setSending(false); }
@@ -154,8 +188,10 @@ export default function BoardPostScreen() {
   }
 
   const mode: BoardCommentMode = draft.editing ? { type: 'edit' } : draft.replyTo ? { type: 'reply', name: draft.replyTo.author_name } : null;
-  const menuItems = menu === 'post' ? (post ? postMenu(post) : []) : menu ? commentMenu(menu) : [];
-  const hasPostMenu = !!post && (post.can_edit || post.can_hide || post.can_delete);
+  const actions: MenuActions = { board, afterMenu, run, startEdit, report: commentId => setReporting({ commentId }) };
+  const menuItems = menu === 'post' ? (post ? postMenu(post, actions) : []) : menu ? commentMenu(menu, actions) : [];
+  // 남의 글은 누구나 신고할 수 있어 메뉴 버튼을 늘 보인다.
+  const hasPostMenu = !!post && (post.can_edit || post.can_hide || post.can_delete || !post.is_mine);
 
   let body: React.ReactNode;
   if (board.loading) {
@@ -168,28 +204,32 @@ export default function BoardPostScreen() {
       ? <EmptyState icon="document-outline" illustration={null} title="볼 수 없는 글이에요" description="지웠거나, 볼 수 있는 사람이 바뀐 글이에요." ctaLabel="게시판으로" onCtaPress={goBack} />
       : <GrayNotice text="글을 불러오지 못했어요." action="다시 시도" onPress={() => { void board.refetch(); }} />;
   } else {
-    body = <PostContent post={post} photoUrls={photoUrls} avatarOf={avatarOf} busy={busy}
+    body = <PostContent post={post} photoUrls={photoUrls} avatarOf={avatarOf} busy={busy} writeBlocked={writeBlocked}
       onReaders={() => setReadersOpen(true)}
       onRestore={() => { void run(() => board.setHidden(false), '되돌리지 못했어요. 다시 시도해 주세요.'); }}
       onConfirm={() => { void run(board.confirm, '확인을 남기지 못했어요. 다시 시도해 주세요.'); }}
-      onReply={post.can_comment ? startReply : undefined}
+      onReply={canComment ? startReply : undefined}
       onCommentMenu={comment => setMenu(comment)} />;
   }
 
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <BoardAppBar trail={store?.name} title="게시판" onBack={goBack} onMenu={hasPostMenu ? () => setMenu('post') : undefined} />
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, !post?.can_comment && { paddingBottom: insets.bottom + 40 }]}
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.scroll, !canComment && { paddingBottom: insets.bottom + 40 }]}
         showsVerticalScrollIndicator={false} keyboardDismissMode="interactive"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void onRefresh(); }} tintColor={Colors.primary} />}>
         {body}
       </ScrollView>
       {/* 댓글이 막힌 글이어도 고치는 중이거나 적던 글이 있으면 입력칸을 남긴다(보이지 않는 글 때문에 이탈 확인이 뜨지 않게). */}
-      {(!!post?.can_comment || !!draft.editing || text.trim().length > 0) && <BoardCommentBar ref={input} value={text} onChangeText={setText} mode={mode} sending={sending} bottomInset={insets.bottom}
-        onCancelMode={() => { if (draft.editing) setText(''); setDraft(NO_DRAFT); }} onSend={() => { void send(); }} />}
+      {(canComment || !!draft.editing || text.trim().length > 0) && <BoardCommentBar ref={input} value={text} onChangeText={mention.onChangeText} mode={mode} sending={sending}
+        bottomInset={insets.bottom} selection={mention.selection} onSelectionChange={mention.onSelectionChange}
+        picker={mention.picker && <BoardMentionPicker {...mention.picker} />}
+        onCancelMode={() => { if (draft.editing) clearText(); setDraft(NO_DRAFT); }} onSend={() => { void send(); }} />}
     </KeyboardAvoidingView>
     <BoardMenuSheet visible={menu !== null && menuItems.length > 0} items={menuItems} onClose={() => setMenu(null)} />
     {!!post?.readers && <BoardReadersSheet postId={post.id} visible={readersOpen} mustConfirm={post.must_confirm} onClose={() => setReadersOpen(false)} />}
+    <BoardReportSheet visible={reporting !== null} onClose={() => setReporting(null)}
+      onSubmit={(reason, detail) => board.report(reporting?.commentId ?? null, reason, detail)} />
   </SafeAreaView>;
 }
 
@@ -198,6 +238,8 @@ interface PostContentProps {
   photoUrls: Record<string, string>;
   avatarOf: AvatarLookup;
   busy: boolean;
+  /** 운영자가 내 게시판 쓰기를 막았는지(댓글 입력칸 대신 한 줄 안내). */
+  writeBlocked: boolean;
   onReaders: () => void;
   onRestore: () => void;
   onConfirm: () => void;
@@ -205,8 +247,14 @@ interface PostContentProps {
   onCommentMenu: (comment: BoardVisibleComment) => void;
 }
 
-function PostContent({ post, photoUrls, avatarOf, busy, onReaders, onRestore, onConfirm, onReply, onCommentMenu }: PostContentProps) {
+function commentNotice(post: BoardPostDetail, writeBlocked: boolean): string | null {
+  if (!post.can_comment) return post.hidden ? '숨긴 글에는 댓글을 달 수 없어요.' : '댓글을 허용하지 않은 공지예요.';
+  return writeBlocked ? '게시판 글쓰기가 제한됐어요.' : null;
+}
+
+function PostContent({ post, photoUrls, avatarOf, busy, writeBlocked, onReaders, onRestore, onConfirm, onReply, onCommentMenu }: PostContentProps) {
   const mustConfirmDone = post.must_confirm && !!post.confirmed_at;
+  const notice = commentNotice(post, writeBlocked);
   return <>
     <View style={styles.head}>
       <View style={styles.chips}>
@@ -238,10 +286,8 @@ function PostContent({ post, photoUrls, avatarOf, busy, onReaders, onRestore, on
       <Text style={styles.commentsTitle} accessibilityRole="header">댓글 <Text style={styles.commentsCount}>{post.comment_count}</Text></Text>
       {post.comments.length > 0
         ? <BoardCard><BoardComments threads={post.comments} onReply={onReply} onMenu={onCommentMenu} avatarOf={avatarOf} /></BoardCard>
-        : post.can_comment && <Text style={styles.commentsNone}>첫 댓글을 남겨 보세요.</Text>}
-      {!post.can_comment && <Text style={styles.commentsNone}>
-        {post.hidden ? '숨긴 글에는 댓글을 달 수 없어요.' : '댓글을 허용하지 않은 공지예요.'}
-      </Text>}
+        : !notice && <Text style={styles.commentsNone}>첫 댓글을 남겨 보세요.</Text>}
+      {notice && <Text style={styles.commentsNone}>{notice}</Text>}
     </View>
   </>;
 }
