@@ -50,6 +50,8 @@ test('쓰기 제한 안내는 기한이 있으면 그날까지, 없거나 읽을
   const until = new Date(2026, 11, 20, 15, 0, 0).toISOString();
   // Act · Assert
   expect(boardWriteBlockMessage(until)).toBe('12월 20일까지 글과 댓글을 쓸 수 없어요.');
+  // 기한이 자정이면 그 전날까지 막힌 것이다(12월 21일 0시 → 20일까지).
+  expect(boardWriteBlockMessage(new Date(2026, 11, 21, 0, 0, 0).toISOString())).toBe('12월 20일까지 글과 댓글을 쓸 수 없어요.');
   expect(boardWriteBlockMessage(null)).toBe('글과 댓글을 쓸 수 없어요.');
   expect(boardWriteBlockMessage('not-a-date')).toBe('글과 댓글을 쓸 수 없어요.');
 });

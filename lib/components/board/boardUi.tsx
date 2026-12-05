@@ -35,9 +35,9 @@ export function formatBoardDateTime(iso: string): string {
   return `${date.getMonth() + 1}월 ${date.getDate()}일 ${hours < 12 ? '오전' : '오후'} ${hours % 12 === 0 ? 12 : hours % 12}:${minutes}`;
 }
 
-/** 운영자가 게시판 쓰기를 막았을 때 안내 문구. until이 없으면 풀 때까지다. */
+/** 운영자가 게시판 쓰기를 막았을 때 안내 문구. until이 없으면 풀 때까지다. until 시각부터 풀리므로 그 직전 날짜를 보인다(자정이면 전날). */
 export function boardWriteBlockMessage(until: string | null): string {
-  const date = until ? new Date(until) : null;
+  const date = until ? new Date(new Date(until).getTime() - 1) : null;
   if (!date || !Number.isFinite(date.getTime())) return '글과 댓글을 쓸 수 없어요.';
   return `${date.getMonth() + 1}월 ${date.getDate()}일까지 글과 댓글을 쓸 수 없어요.`;
 }

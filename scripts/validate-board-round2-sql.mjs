@@ -123,6 +123,9 @@ try {
   }
   await db.query(`INSERT INTO private.store_managers SELECT $1, m.id, e.id, $2 FROM store_members m JOIN employees e ON e.store_id=m.store_id AND e.user_id=m.user_id
     WHERE m.store_id=$1 AND m.user_id=$2`, [s.main, u.manager]);
+  // 2호점: 파트(여러 매장 공지 신고용).
+  await db.query(`INSERT INTO store_members(store_id,user_id,status,applicant_name) VALUES ($1,$2,'approved','신청-part')`, [s.second, u.part]);
+  await db.query(`INSERT INTO employees(store_id,name,user_id,is_active,employment_type) VALUES ($1,'직원-part',$2,true,'part_time')`, [s.second, u.part]);
 
   await db.exec(board); await db.exec(push);
   // 새 파일은 두 번(재실행 안전). 사이에 자료가 있어도 된다.
@@ -157,6 +160,10 @@ try {
   check('예전 시그니처가 남지 않음(오버로드 없음)', (await rows(`SELECT p.oid::regprocedure::text AS sig FROM pg_proc p
     WHERE p.proname IN ('create_board_comment','update_board_comment') ORDER BY 1`)).map(r => r.sig),
   ['create_board_comment(uuid,uuid,text,uuid,jsonb)', 'update_board_comment(uuid,text,jsonb)']);
+  check('운영자 board_moderate도 새 시그니처 하나', (await rows(`SELECT p.oid::regprocedure::text AS sig FROM pg_proc p WHERE p.proname='board_moderate'`)).map(r => r.sig),
+    ['private.board_moderate(uuid,text,text,boolean)']);
+  check('update_board_comment는 create_board_comment와 같은 글 단위 공유 잠금을 먼저 잡음',
+    /pg_advisory_xact_lock_shared\(hashtextextended\('board_post_row:'/.test((await one(`SELECT pg_get_functiondef('public.update_board_comment(uuid,text,jsonb)'::regprocedure) AS d`)).d), true);
   for (const table of ['board_comment_mentions', 'board_reports', 'board_write_blocks']) {
     check(`${table}: RLS 켜짐·정책 없음·클라이언트 권한 없음`, await one(`SELECT c.relrowsecurity AS rls,
         (SELECT count(*)::int FROM pg_policies WHERE schemaname='public' AND tablename=$2) AS policies,
@@ -220,6 +227,13 @@ try {
     [['x2', '직원-x2', at(body2, 'x2')], ['x3', '직원-x3', at(body2, 'x3')]]);
   check("'댓글' 알림을 끈 사람은 태그돼도 알림 없음", await notified(c2), ['staff:board_comment', 'x2:board_mention']);
   check('태그 줄은 받아들인 사람만', await count('board_comment_mentions WHERE comment_id=$1', [c2]), 2);
+  const pfx = '@직원-part2 안녕';
+  check('이름 앞부분만 맞는 태그는 빠짐(@직원-part2 자리에 직원-part)', await mentionsOf(u.owner, freePost,
+    await comment(u.owner, freePost, pfx, { mentions: [{ user_id: u.part, start: 0 }] })), []);
+  check('그 자리의 긴 이름 사람은 태그됨', await mentionsOf(u.owner, freePost,
+    await comment(u.owner, freePost, pfx, { mentions: [{ user_id: u.part2, start: 0 }] })), [['part2', '직원-part2', 0]]);
+  check("조사가 붙은 '@이름님'은 받아들임", await mentionsOf(u.owner, freePost,
+    await comment(u.owner, freePost, '@직원-x4님 안녕', { mentions: [{ user_id: u.x4, start: 0 }] })), [['x4', '직원-x4', 0]]);
 
   const bodyS = '@직원-staff @직원-manager 보세요';
   const cS = await comment(u.part, privateSuggest, bodyS, { mentions: tag(bodyS, 'staff', 'manager') });
@@ -274,6 +288,10 @@ try {
   check('고치기: 처음 태그된 사람은 알림', [await edit(u.part, e1, e1c, tag(e1c, 'x6')), (await notified(e1)).includes('x6:board_mention')], ['', true]);
   check('고치기: 11명이면 BOARD_MENTION_LIMIT, 본문도 그대로', [await edit(u.part, e1, eleven, tag(eleven, ...ten, 'x11')), await bodyOf(e1)], ['BOARD_MENTION_LIMIT', e1c]);
   check('남의 댓글 태그는 못 고침', await edit(u.manager, e1, e1c, tag(e1c, 'x6')), 'BOARD_FORBIDDEN');
+  const cLeft = await comment(u.leaver, freePost, '떠날 사람 댓글');
+  await db.query('UPDATE employees SET is_active=false WHERE store_id=$1 AND user_id=$2', [s.main, u.leaver]);
+  check('사장이 떠난 직원 댓글을 고치며 태그: 태그는 저장, 알림은 없음', [await edit(u.owner, cLeft, '@직원-x1 확인', [{ user_id: u.x1, start: 0 }]),
+    await mentionsOf(u.owner, freePost, cLeft), await notified(cLeft)], ['', [['x1', '직원-x1', 0]], ['staff:board_comment']]);
 
   // ── 이모지(코드 포인트 위치) ──
   const emoji = '😀👍 @직원-x6 이모지';
@@ -289,6 +307,22 @@ try {
   const cPush = await comment(u.part, freePost, '@직원-x8 푸시', { mentions: [{ user_id: u.x8, start: 0 }] });
   check('푸시: 쓴 사람이 댓글 ID로 태그 알림을 가져감', (await rows('SELECT token, title, kind FROM claim_board_push($1,$2::uuid[],$3)', [u.part, '{}', cPush])),
     [{ token: 'ExponentPushToken[QA-board2-x8]', title: '직원-part님이 댓글에서 회원님을 불렀어요', kind: 'board_mention' }]);
+  const claimTokens = (actor, posts, commentId) => rows('SELECT token FROM claim_board_push($1,$2::uuid[],$3)', [actor, arr(posts), commentId]).then(r => r.map(x => x.token));
+  const cMod = await comment(u.part, freePost, '@직원-x8 숨길 푸시', { mentions: [{ user_id: u.x8, start: 0 }] });
+  await db.query('UPDATE board_comments SET moderated_at = now() WHERE id=$1', [cMod]);
+  check('푸시: 운영자가 숨긴 댓글의 알림 줄이 남아 있어도 안 가져감', [await claimTokens(u.part, [], cMod),
+    await count('notifications WHERE board_comment_id=$1 AND push_claimed_at IS NOT NULL', [cMod])], [[], 0]);
+  const [pModPost] = await post(u.owner, { kind: 'notice', title: '숨길 푸시 공지' });
+  const pModComment = await comment(u.part, pModPost, '숨긴 글의 댓글');
+  await db.query('UPDATE board_posts SET moderated_at = now() WHERE id=$1', [pModPost]);
+  await db.query(`INSERT INTO notifications(store_id,category,type,title,message,dedupe_key,recipient_user_id,board_post_id,board_comment_id)
+    VALUES ($1,'board','board_mention','제목','내용','QA-board2-moderated-push',$2,$3,$4)`, [s.main, u.x8, pModPost, pModComment]);
+  check('푸시: 운영자가 숨긴 글의 글·댓글 알림 줄은 안 가져감', [await claimTokens(u.owner, [pModPost], null), await claimTokens(u.part, [], pModComment),
+    await count('notifications WHERE board_post_id=$1 AND push_claimed_at IS NOT NULL', [pModPost])], [[], [], 0]);
+  await db.query('UPDATE board_posts SET moderated_at = NULL WHERE id=$1', [pModPost]);
+  check('대조: 숨김을 풀면 가져감', [await claimTokens(u.owner, [pModPost], null), await claimTokens(u.part, [], pModComment)],
+    [['ExponentPushToken[QA-board2-x8]'], ['ExponentPushToken[QA-board2-x8]']]);
+  await db.query('UPDATE board_comments SET moderated_at = NULL WHERE id=$1', [cMod]);
 
   // ── 탈퇴 ──
   const gA = '@갑 그리고 @직원-x8 끝';
@@ -365,12 +399,35 @@ try {
   check('사장이 글을 숨기면 글 신고는 store_hidden, 댓글 신고는 그대로', await reportRows(rp),
     [['part', 'post', 'resolved', 'store_hidden'], ['part2', 'post', 'resolved', 'store_hidden'], ['part', 'comment', 'open', null], ['owner', 'comment', 'open', null]]);
   await rpc(u.owner, 'set_board_post_hidden($1,false)', [rp]);
+  check('숨김을 되돌리면 숨김으로 닫힌 글 신고가 다시 열리고 목록 뷰에 나옴', [await reportRows(rp),
+    await count('private.board_report_queue WHERE post_id=$1 AND comment_id IS NULL', [rp]),
+    await count('board_reports WHERE post_id=$1 AND comment_id IS NULL AND (resolved_at IS NOT NULL OR resolution_note IS NOT NULL)', [rp])],
+  [[['part', 'post', 'open', null], ['part2', 'post', 'open', null], ['part', 'comment', 'open', null], ['owner', 'comment', 'open', null]], 2, 0]);
   check('글쓴이가 댓글을 지우면 그 댓글 신고는 content_deleted', [await rpc(u.part2, 'delete_board_comment($1)', [cmt]),
     (await reportRows(rp)).find(r => r[0] === 'part' && r[1] === 'comment')], ['', ['part', 'comment', 'resolved', 'content_deleted']]);
   const hc2 = await comment(u.x1, rp, '숨길 댓글 2');
   await report(u.part, rp, hc2, 'abuse');
   await rpc(u.manager, 'set_board_comment_hidden($1,true)', [hc2]);
   check('점장이 댓글을 숨기면 store_hidden', (await one('SELECT status, resolution FROM board_reports WHERE comment_id=$1', [hc2])), { status: 'resolved', resolution: 'store_hidden' });
+  check('댓글 숨김을 되돌리면 다시 열리고 목록 뷰에 나옴', [await rpc(u.manager, 'set_board_comment_hidden($1,false)', [hc2]),
+    await one('SELECT status, resolution, resolved_at FROM board_reports WHERE comment_id=$1', [hc2]), await count('private.board_report_queue WHERE comment_id=$1', [hc2])],
+  ['', { status: 'open', resolution: null, resolved_at: null }, 1]);
+  // 숨긴 동안 같은 사람(사장은 숨긴 글을 본다)이 다시 신고해 열린 줄이 있으면, 되돌리기는 오류 없이 되고 열린 줄은 하나다.
+  const [rh] = await post(u.staff, { title: '다시 신고할 글' });
+  await report(u.owner, rh, null, 'abuse');
+  await rpc(u.manager, 'set_board_post_hidden($1,true)', [rh]);
+  check('숨긴 채로는 닫힌 상태', await reportRows(rh), [['owner', 'post', 'resolved', 'store_hidden']]);
+  const openCount = postId => count("board_reports WHERE post_id=$1 AND status='open'", [postId]);
+  check('숨긴 글을 사장이 다시 신고하면 새 줄', await report(u.owner, rh, null, 'spam'), { reused: false });
+  check('열린 줄이 있으면 되돌리기는 오류 없이, 열린 줄은 하나', [await rpc(u.manager, 'set_board_post_hidden($1,false)', [rh]), await openCount(rh),
+    await count('board_reports WHERE post_id=$1', [rh])], ['', 1, 2]);
+  await rpc(u.manager, 'set_board_post_hidden($1,true)', [rh]);
+  check('닫힌 줄이 둘이어도 되돌리면 하나만 열림', [await count("board_reports WHERE post_id=$1 AND resolution='store_hidden'", [rh]),
+    await rpc(u.manager, 'set_board_post_hidden($1,false)', [rh]), await openCount(rh)], [2, '', 1]);
+  await rpc(u.manager, 'set_board_post_hidden($1,true)', [rh]);
+  await db.query('UPDATE board_posts SET moderated_at = now() WHERE id=$1', [rh]);
+  await db.query('UPDATE board_posts SET hidden_at = NULL, hidden_by = NULL WHERE id=$1', [rh]);
+  check('운영자가 숨긴 글은 사장·점장 숨김이 풀려도 다시 안 열림', await openCount(rh), 0);
   const [dp] = await post(u.staff, { title: '지울 글' });
   const dc = await comment(u.x2, dp, '지울 글의 댓글');
   await report(u.part, dp, null, 'spam'); await report(u.x9, dp, dc, 'spam');
@@ -391,7 +448,7 @@ try {
   const rid = await reportId('staff', opNotice);
   const unreadBefore = (await rpc(u.part, 'get_board_summary($1)', [s.main])).unread_count;
   check('운영자 hide', await su("private.board_moderate($1,'hide','QA 메모')", [rid]),
-    { report_id: rid, action: 'hide', resolution: 'operator_hidden', closed_reports: 2, post_id: opNotice, comment_id: null });
+    { report_id: rid, action: 'hide', resolution: 'operator_hidden', closed_reports: 2, post_id: opNotice, comment_id: null, posts_changed: 1 });
   check('같은 대상 신고가 모두 닫힘', await rows('SELECT status, resolution, resolution_note FROM board_reports WHERE post_id=$1', [opNotice]),
     Array(2).fill({ status: 'resolved', resolution: 'operator_hidden', resolution_note: 'QA 메모' }));
   check('운영자 숨김: 글쓴이·사장·점장 포함 목록에 없음', await Promise.all(['owner', 'manager', 'staff'].map(k => titles(u[k]).then(t => t.includes('운영자 숨길 공지')))), [false, false, false]);
@@ -420,6 +477,8 @@ try {
   await report(u.part, ds, null, 'other', '오해');
   check('운영자 dismiss: 신고만 닫고 글은 그대로', [(await su("private.board_moderate($1,'dismiss')", [await reportId('part', ds)])).resolution,
     (await get(u.staff, ds)).title, await reportRows(ds)], ['dismissed', '문제없는 글', [['part', 'post', 'resolved', 'dismissed']]]);
+  await rpc(u.manager, 'set_board_post_hidden($1,true)', [ds]); await rpc(u.manager, 'set_board_post_hidden($1,false)', [ds]);
+  check('운영자가 dismiss한 신고는 숨김을 되돌려도 다시 안 열림', await reportRows(ds), [['part', 'post', 'resolved', 'dismissed']]);
 
   const [q] = await post(u.staff, { title: '댓글 운영자 조치' });
   const cq = await comment(u.part2, q, '운영자가 숨길 댓글');
@@ -440,6 +499,41 @@ try {
   await su("private.board_moderate($1,'hide')", [await reportId('x9', q, ql)]);
   check('답글 없는 댓글은 아예 사라짐', [await shape(u.owner), await commentCount()], [[['hidden', null, 1]], 1]);
   check('댓글 운영자 숨김 풀기', [await su('private.board_moderation_restore($1,$2)', [q, cq]), (await shape(u.staff))[0]], ['', ['visible', '운영자가 숨길 댓글', 1]]);
+  await rpc(u.manager, 'set_board_comment_hidden($1,true)', [cq]); await rpc(u.manager, 'set_board_comment_hidden($1,false)', [cq]);
+  check('운영자가 hide했던 신고는 숨김을 되돌려도 다시 안 열림', await one('SELECT status, resolution FROM board_reports WHERE comment_id=$1', [cq]),
+    { status: 'resolved', resolution: 'operator_hidden' });
+
+  // ── 여러 매장 공지(같은 batch_id) ──
+  const pair = async title => {
+    const ids = await post(u.owner, { kind: 'notice', title, stores: [s.main, s.second] });
+    const byStore = await rows('SELECT id, store_id FROM board_posts WHERE id = ANY($1::uuid[])', [arr(ids)]);
+    return [s.main, s.second].map(st => byStore.find(r => r.store_id === st).id);
+  };
+  const [pm1, ps1] = await pair('묶음 공지 1');
+  await report(u.part, pm1, null, 'spam'); await report(u.part, ps1, null, 'spam');
+  check('목록 뷰: 묶음 ID와 같은 묶음 글 수', await one(`SELECT batch_id = (SELECT batch_id FROM board_posts WHERE id=$2) AS same, same_batch_posts::int AS n
+    FROM private.board_report_queue WHERE report_id=$1`, [await reportId('part', pm1), ps1]), { same: true, n: 2 });
+  check('p_all_stores 없이 hide: 신고된 매장 글만', [(await su("private.board_moderate($1,'hide','QA 한 곳')", [await reportId('part', pm1)])).posts_changed,
+    await rows('SELECT store_id, moderated_at IS NOT NULL AS m FROM board_posts WHERE id = ANY($1::uuid[]) ORDER BY store_id', [arr([pm1, ps1])]), await reportRows(ps1)],
+  [1, [{ store_id: s.main, m: true }, { store_id: s.second, m: false }], [['part', 'post', 'open', null]]]);
+  const [pm2, ps2] = await pair('묶음 공지 2');
+  await report(u.part, pm2, null, 'spam'); await report(u.part, ps2, null, 'abuse'); await report(u.x9, pm2, null, 'other');
+  check('p_all_stores=true hide: 두 매장 글 모두·양쪽 열린 신고 닫힘·알림 삭제', [
+    await su("private.board_moderate($1,'hide','QA 묶음',true)", [await reportId('part', pm2)]).then(r => [r.posts_changed, r.closed_reports]),
+    await count('board_posts WHERE id = ANY($1::uuid[]) AND moderated_at IS NOT NULL', [arr([pm2, ps2])]),
+    await count("board_reports WHERE post_id = ANY($1::uuid[]) AND status='resolved' AND resolution='operator_hidden' AND resolution_note='QA 묶음'", [arr([pm2, ps2])]),
+    await count('notifications WHERE board_post_id = ANY($1::uuid[])', [arr([pm2, ps2])]), await get(u.part, ps2)],
+  [[2, 3], 2, 3, 0, 'BOARD_POST_NOT_FOUND']);
+  const [pm3, ps3] = await pair('묶음 공지 3');
+  await report(u.part, ps3, null, 'spam');
+  check('p_all_stores=true delete: 두 매장 글 모두 지움', [(await su("private.board_moderate($1,'delete','QA 묶음 삭제',true)", [await reportId('part', ps3)])).posts_changed,
+    await count('board_posts WHERE id = ANY($1::uuid[]) AND deleted_at IS NOT NULL', [arr([pm3, ps3])]), await reportRows(ps3)],
+  [2, 2, [['part', 'post', 'resolved', 'operator_deleted']]]);
+  const pc = await comment(u.owner, ps1, '묶음 공지 댓글');
+  await report(u.part, ps1, pc, 'spam');
+  check('댓글 신고·dismiss에 p_all_stores=true는 BOARD_MODERATION_INVALID', [await su("private.board_moderate($1,'hide',NULL,true)", [await reportId('part', ps1, pc)]),
+    await su("private.board_moderate($1,'dismiss',NULL,true)", [await reportId('part', ps1)]), await reportRows(ps1)],
+  ['BOARD_MODERATION_INVALID', 'BOARD_MODERATION_INVALID', [['part', 'post', 'open', null], ['part', 'comment', 'open', null]]]);
 
   // ── 쓰기 제한 ──
   const [bp0] = await post(u.blocked, { title: '막히기 전 글' });
@@ -496,7 +590,7 @@ try {
   check('운영 스크립트를 고치지 않고 실행하면 멈춤', await runOps(ops), 'BOARD_MODERATION_INPUT_REQUIRED');
   check('운영 스크립트: 아무것도 안 바뀜', await snapshot(), before);
   const fill = values => Object.entries(values).reduce((sql, [k, v]) => {
-    const line = new RegExp(`(${k} [a-z]+ := )NULL;`); assert.ok(line.test(sql), `ops input ${k}`); return sql.replace(line, `$1${v};`);
+    const line = new RegExp(`(${k} [a-z]+ := )(?:NULL|false);`); assert.ok(line.test(sql), `ops input ${k}`); return sql.replace(line, `$1${v};`);
   }, ops);
   check('실행 ID 형식이 틀리면 멈춤', await runOps(fill({ v_run_id: "'QA-20261206-BOARD-1'", v_task: "'unblock'", v_user_id: `'${u.x9}'` })), 'BOARD_MODERATION_INPUT_REQUIRED');
   check('메모 없이 block은 멈춤', await runOps(fill({ v_run_id: "'OPS-20261206-BOARD-1'", v_task: "'block'", v_user_id: `'${u.x7}'` })), 'BOARD_MODERATION_INPUT_REQUIRED');
@@ -508,6 +602,13 @@ try {
   check('운영 스크립트 moderate, 다시 실행하면 멈춤', [await runOps(moderateOps), await one('SELECT status, resolution, resolution_note FROM board_reports WHERE id=$1', [stillOpen]),
     await runOps(moderateOps)], ['ok', { status: 'resolved', resolution: 'dismissed', resolution_note: 'OPS-20261206-BOARD-4 QA 확인' }, 'BOARD_MODERATION_INVALID']);
   check('운영 스크립트 restore(숨김이 없으면 멈춤)', await runOps(fill({ v_run_id: "'OPS-20261206-BOARD-5'", v_task: "'restore'", v_post_id: `'${ds}'` })), 'BOARD_MODERATION_INVALID');
+  const [pm4, ps4] = await pair('묶음 공지 4');
+  await report(u.part, ps4, null, 'spam');
+  check('운영 스크립트 moderate v_all_stores=true: 두 매장 글 모두 숨김', [await runOps(fill({ v_run_id: "'OPS-20261206-BOARD-7'", v_task: "'moderate'",
+    v_report_id: `'${await reportId('part', ps4)}'`, v_action: "'hide'", v_all_stores: 'true', v_note: "'QA 묶음'" })),
+  await count('board_posts WHERE id = ANY($1::uuid[]) AND moderated_at IS NOT NULL', [arr([pm4, ps4])])], ['ok', 2]);
+  check('운영 스크립트 v_all_stores=NULL이면 멈춤', await runOps(fill({ v_run_id: "'OPS-20261206-BOARD-8'", v_task: "'moderate'",
+    v_report_id: `'${await reportId('part', ps1)}'`, v_action: "'hide'", v_all_stores: 'NULL', v_note: "'QA'" })), 'BOARD_MODERATION_INPUT_REQUIRED');
   const bare = new PGlite();
   try {
     check('선행 파일이 없으면 BOARD_MODERATION_MIGRATION_MISSING', await bare.exec(fill({ v_run_id: "'OPS-20261206-BOARD-6'", v_task: "'unblock'", v_user_id: `'${u.x7}'` }))

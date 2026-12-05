@@ -8,7 +8,9 @@
 --      (board_photos/faq_photos의 removed, 24시간 넘은 pending, 아무 글·질문도 안 쓰는 ready(줄 만든 지 1시간 넘음)).
 --      파일이 아직 있으면 줄을 남겨 다음 실행 때 다시 집는다. Edge Function의 결과를 믿지 않고 스스로 확인하므로
 --      응답이 유실돼도 줄만 지워지고 파일이 남는 일이 없다.
---   3) public.claim_photo_cleanup(p_limit): 먼저 sweep, 그다음 지울 파일(버킷·경로)을 1~500개 돌려준다(버킷·이름순).
+--   3) public.claim_photo_cleanup(p_limit): 먼저 sweep, 그다음 지울 파일(버킷·경로)을 1~500개(기본 200) 돌려준다.
+--      버킷마다 후보를 무작위로 상한까지 모으고, 합친 것에서 다시 무작위로 상한만큼 고른다(계속 실패하는 파일이
+--      늘 앞자리를 차지해 다른 파일·다른 버킷이 밀리지 않게).
 --      board-photos <set_id>/<photo_id>.jpg: ① 줄 removed ② 줄 pending 24시간 넘음 ③ 줄 ready인데 그 묶음을 쓰는
 --        deleted_at IS NULL 글이 없음(줄 만든 지 1시간 넘음) ④ 맞는 줄이 없고 파일이 24시간 넘음.
 --      faq-photos <photo_id>.jpg(public.faq_photos가 있을 때만): ① removed ② pending 24시간 ③ ready인데 어느
@@ -78,20 +80,25 @@ END $$;
 
 -- ── 3. 지울 파일 고르기(Edge Function photo-cleanup이 부른다) ──────────
 -- 이름 모양이 맞을 때만 uuid로 바꾼다(CASE 안에서만 캐스팅해 이상한 이름에서 오류가 나지 않게 한다).
--- 버킷 이름순(avatars → board-photos → faq-photos)으로 남은 개수만큼 채운다.
+-- 버킷마다 후보를 무작위로 상한까지 모은 뒤, 합친 것에서 다시 무작위로 상한만큼 돌려준다.
+-- 늘 같은 순서로 집으면 계속 실패하는 파일이 앞자리를 차지해 뒤쪽 파일·다른 버킷이 영영 안 지워질 수 있어서다.
+-- 두 배열은 같은 정렬(버킷 안에서 유일한 경로)로 모아 짝이 어긋나지 않는다.
 CREATE OR REPLACE FUNCTION public.claim_photo_cleanup(p_limit integer DEFAULT 200)
 RETURNS TABLE(bucket_id text, path text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 #variable_conflict use_column
 DECLARE
-  v_left integer := LEAST(GREATEST(COALESCE(p_limit, 200), 1), 500);
-  v_got integer;
+  v_limit integer := LEAST(GREATEST(COALESCE(p_limit, 200), 1), 500);
+  v_buckets text[] := '{}';
+  v_paths text[] := '{}';
 BEGIN
   PERFORM private.photo_cleanup_sweep_rows();
 
   -- 대표 이미지: 맞는 user_avatars 줄이 없고 24시간 넘은 파일.
-  RETURN QUERY
-    SELECT f.bucket_id::text, f.name::text
+  SELECT v_buckets || COALESCE(array_agg(x.b ORDER BY x.p), '{}'), v_paths || COALESCE(array_agg(x.p ORDER BY x.p), '{}')
+  INTO v_buckets, v_paths
+  FROM (
+    SELECT f.bucket_id::text AS b, f.name::text AS p
     FROM (
       SELECT o.bucket_id, o.name, GREATEST(o.created_at, o.updated_at) AS file_at,
         CASE WHEN o.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$'
@@ -99,14 +106,13 @@ BEGIN
       FROM storage.objects o WHERE o.bucket_id = 'avatars') f
     WHERE f.owner_id IS NOT NULL AND f.file_at < now() - interval '24 hours'
       AND NOT EXISTS (SELECT 1 FROM public.user_avatars a WHERE a.user_id = f.owner_id)
-    ORDER BY f.name LIMIT v_left;
-  GET DIAGNOSTICS v_got = ROW_COUNT;
-  v_left := v_left - v_got;
-  IF v_left <= 0 THEN RETURN; END IF;
+    ORDER BY random() LIMIT v_limit) x;
 
   -- 게시판 사진.
-  RETURN QUERY
-    SELECT f.bucket_id::text, f.name::text
+  SELECT v_buckets || COALESCE(array_agg(x.b ORDER BY x.p), '{}'), v_paths || COALESCE(array_agg(x.p ORDER BY x.p), '{}')
+  INTO v_buckets, v_paths
+  FROM (
+    SELECT f.bucket_id::text AS b, f.name::text AS p
     FROM (
       SELECT o.bucket_id, o.name, GREATEST(o.created_at, o.updated_at) AS file_at,
         CASE WHEN o.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$'
@@ -121,15 +127,14 @@ BEGIN
       OR (ph.status = 'pending' AND ph.created_at < now() - interval '24 hours')
       OR (ph.status = 'ready' AND ph.created_at < now() - interval '1 hour'
           AND NOT EXISTS (SELECT 1 FROM public.board_posts p WHERE p.photo_set_id = ph.set_id AND p.deleted_at IS NULL)))
-    ORDER BY f.name LIMIT v_left;
-  GET DIAGNOSTICS v_got = ROW_COUNT;
-  v_left := v_left - v_got;
-  IF v_left <= 0 THEN RETURN; END IF;
+    ORDER BY random() LIMIT v_limit) x;
 
   -- FAQ 사진(표가 있을 때만).
   IF to_regclass('public.faq_photos') IS NOT NULL AND to_regclass('public.faq_items') IS NOT NULL THEN
-    RETURN QUERY
-      SELECT f.bucket_id::text, f.name::text
+    SELECT v_buckets || COALESCE(array_agg(x.b ORDER BY x.p), '{}'), v_paths || COALESCE(array_agg(x.p ORDER BY x.p), '{}')
+    INTO v_buckets, v_paths
+    FROM (
+      SELECT f.bucket_id::text AS b, f.name::text AS p
       FROM (
         SELECT o.bucket_id, o.name, GREATEST(o.created_at, o.updated_at) AS file_at,
           CASE WHEN o.name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.jpg$'
@@ -142,8 +147,12 @@ BEGIN
         OR (ph.status = 'pending' AND ph.created_at < now() - interval '24 hours')
         OR (ph.status = 'ready' AND ph.created_at < now() - interval '1 hour'
             AND NOT EXISTS (SELECT 1 FROM public.faq_items i WHERE i.photo_ids @> ARRAY[ph.id])))
-      ORDER BY f.name LIMIT v_left;
+      ORDER BY random() LIMIT v_limit) x;
   END IF;
+
+  RETURN QUERY
+    SELECT t.b, t.p FROM unnest(v_buckets, v_paths) AS t(b, p)
+    ORDER BY random() LIMIT v_limit;
 END $$;
 
 -- ── 4. 실행 마무리 ───────────────────────────────────────────────────

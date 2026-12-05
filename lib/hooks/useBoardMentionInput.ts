@@ -61,8 +61,13 @@ export function useBoardMentionInput(postId: string, text: string, setText: (nex
     setText(next.text);
     setCursor(next.cursor);
     setForced({ start: next.cursor, end: next.cursor });
-    setPicked(current => (current.some(item => item.userId === person.user_id) ? current : [...current, { userId: person.user_id, name: person.name }]));
-  }, [active, text, cursor, setText]);
+    // 이름이 같은 다른 사람을 골랐다가 태그 글자를 지운 경우, 그 사람이 이 '@이름' 자리를 가져가지 않게 뺀다.
+    const stillTagged = new Set(tagged.map(item => item.user_id));
+    setPicked(current => [
+      ...current.filter(item => item.userId !== person.user_id && !(item.name === person.name && !stillTagged.has(item.userId))),
+      { userId: person.user_id, name: person.name },
+    ]);
+  }, [active, text, cursor, setText, tagged]);
 
   const resolve = useCallback((body: string) => resolveMentions(body, picked), [picked]);
   const reset = useCallback((mentions: readonly BoardCommentMention[] = [], cursorAt = 0) => {

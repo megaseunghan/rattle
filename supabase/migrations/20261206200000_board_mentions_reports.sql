@@ -9,19 +9,25 @@
 --      태그 후보 목록 RPC list_board_mention_candidates. board_comments.body 길이 제약을 1~1000 → 1~1100으로 넓힌다
 --      (RPC는 계속 1000자까지만 받는다. 탈퇴 때 '@이름'을 '@탈퇴한 사용자'로 바꾸며 늘어난 본문이 제약에 막혀 탈퇴가 멈추지 않게).
 --   2) 신고: 새 표 board_reports, RPC report_board_content(사장·점장에게 알림 board_report, 푸시 없음).
---      사장·점장이 숨기거나 글쓴이가 지우면 열린 신고가 저절로 닫힌다(트리거).
+--      사장·점장이 숨기거나 글쓴이가 지우면 열린 신고가 저절로 닫힌다(트리거). 사장·점장이 숨김을 되돌리면 그 숨김으로 닫힌
+--      신고(store_hidden)가 다시 열린다(지웠거나 운영자가 숨긴 글·댓글, 같은 사람의 열린 신고가 이미 있으면 다시 열지 않는다).
 --   3) 운영자 조치: board_posts·board_comments에 moderated_at·moderation_note. 운영자가 숨긴 글·댓글은 글쓴이·사장·점장을 포함해
 --      아무에게도 안 보이고 사장·점장이 되돌릴 수 없다. 운영자 도구(private.board_report_queue, board_moderate, board_moderation_restore,
 --      board_set_write_block, board_clear_write_block, purge_board_reports)는 SQL 편집기에서만 부른다(supabase/operations/board-moderation.sql).
+--      board_moderate(p_all_stores => true)는 여러 매장에 한 번에 올린 공지(같은 batch_id)를 모두 숨기거나 지운다.
 --   4) 쓰기 막기: 새 표 board_write_blocks(계정 단위, 모든 매장 게시판). 막힌 계정이 글·댓글을 쓰거나 제목·본문을 고치면
 --      BOARD_WRITE_BLOCKED(트리거). 지우기·숨기기·탈퇴 처리·서버 작업은 막지 않는다. 앱 안내용 RPC get_board_write_block.
 --   5) 1차 함수 다시 정의(본문은 1차 그대로, 표시한 줄만 더함):
 --      private.board_post_visible(운영자 숨김 제외), private.board_post_json(댓글 수에서 운영자 숨김 제외),
 --      private.board_comments_json(운영자 숨김 자리 표시·mentions), private.board_comment_for_write(운영자 숨김 제외),
 --      public.create_board_comment(p_mentions·답글 대상 운영자 숨김 제외), public.update_board_comment(p_mentions),
---      public.board_account_deletion(태그 이름 바꾸기).
--- 바꾸지 않는 것: 다른 1차 RPC(목록·상세·글 쓰기·고치기·지우기·숨기기·사진), claim_board_push(댓글 ID로 태그 알림도 같이 가져간다),
---   권한 함수(is_store_member 등), 알림 표 정책·가드, 기존 글·댓글·알림 자료(백필 없음).
+--      public.board_account_deletion(태그 이름 바꾸기),
+--      public.claim_board_push(20261205151000 — 운영자가 숨긴 글·댓글의 알림은 푸시로 가져가지 않음. 댓글 ID로 태그 알림도 같이 가져간다).
+--      update_board_comment는 create_board_comment와 같은 글 단위 공유 잠금을 먼저 잡는다(운영자 조치와 줄 세우기).
+-- 바꾸지 않는 것: 다른 1차 RPC(목록·상세·글 쓰기·고치기·지우기·숨기기·사진), 권한 함수(is_store_member 등), 알림 표 정책·가드,
+--   기존 글·댓글·알림 자료(백필 없음).
+-- 주의: 이 파일을 적용한 뒤 20261205150000·20261205151000을 다시 실행하지 않는다(예전 시그니처 함수가 되살아나 PostgREST가 고르지 못하고,
+--   보이기 규칙이 예전으로 돌아간다).
 -- 권한 요약:
 --   - 새 표 셋은 RLS를 켜고 클라이언트 역할 권한을 주지 않는다(정책 없음, RPC로만).
 --   - 새 RPC(list_board_mention_candidates, report_board_content, get_board_write_block)와 바꾼 댓글 RPC는 authenticated만 실행한다.
@@ -250,7 +256,7 @@ CREATE OR REPLACE FUNCTION private.board_apply_mentions(c public.board_comments,
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE v_actor uuid := auth.uid(); r record; v_role text; v_name text; v_len integer; v_end integer := 0;
   v_ids uuid[] := '{}'; v_names text[] := '{}'; v_starts integer[] := '{}'; v_roles text[] := '{}';
-  v_target uuid; v_existed boolean; i integer;
+  v_target uuid; v_existed boolean; i integer; v_people text[];
 BEGIN
   IF p_mentions IS NULL THEN
     -- 본문만 고친 경우: 자리가 더는 '@이름'이 아닌 태그만 뺀다(알림 없음).
@@ -266,6 +272,8 @@ BEGIN
   -- 쓰기가 막힌 계정은 본문을 그대로 두고 태그만 바꿔 알림을 보내지 못한다(본문을 바꾸면 트리거가 먼저 막는다).
   IF v_actor IS NOT NULL AND private.board_write_blocked(v_actor) THEN
     RAISE EXCEPTION 'BOARD_WRITE_BLOCKED' USING ERRCODE = '42501'; END IF;
+  -- 이름 앞부분만 맞는 태그를 가려내려고 지금 매장 사람 이름을 한 번만 읽는다.
+  SELECT array_agg(sp.name) INTO v_people FROM private.board_store_people(p.store_id) sp;
 
   FOR r IN
     SELECT (x.v->>'user_id')::uuid AS uid, (x.v->>'start')::integer AS st
@@ -282,6 +290,9 @@ BEGIN
     v_name := private.board_display_name(p.store_id, r.uid);
     v_len := char_length(v_name) + 1;
     CONTINUE WHEN substr(c.body, r.st + 1, v_len) IS DISTINCT FROM '@' || v_name;
+    -- 그 자리가 더 긴 이름을 가진 다른 매장 사람의 '@이름'이면 뺀다('@직원-part2'의 '직원-part'). '@김민님'처럼 조사가 붙은 건 받아들인다.
+    CONTINUE WHEN EXISTS (SELECT 1 FROM unnest(v_people) AS n(nm)
+      WHERE char_length(n.nm) > char_length(v_name) AND substr(c.body, r.st + 1, char_length(n.nm) + 1) = '@' || n.nm);
     v_ids := v_ids || r.uid; v_names := v_names || v_name; v_starts := v_starts || r.st; v_roles := v_roles || v_role;
     v_end := r.st + v_len;
   END LOOP;
@@ -302,7 +313,8 @@ BEGIN
     INSERT INTO public.board_comment_mentions (comment_id, user_id, name, start_pos)
     VALUES (c.id, v_ids[i], v_names[i], v_starts[i])
     ON CONFLICT (comment_id, user_id) DO UPDATE SET start_pos = excluded.start_pos, name = excluded.name;
-    IF NOT v_existed AND v_ids[i] IS DISTINCT FROM v_target
+    -- 댓글 쓴 사람이 아닌 사람(떠난 사람의 댓글을 고치는 사장)이 넣은 태그는 저장만 한다(알림 제목이 떠난 사람 이름으로 나가지 않게).
+    IF NOT v_existed AND v_actor IS NOT DISTINCT FROM c.author_id AND v_ids[i] IS DISTINCT FROM v_target
       AND private.board_pref_enabled(p.store_id, v_ids[i], 'board_comment')
       -- 숨긴 댓글은 사장·점장만 본다(그 밖의 사람에게는 알림을 만들지 않는다).
       AND (c.hidden_at IS NULL OR v_roles[i] IN ('owner', 'manager')) THEN
@@ -390,8 +402,12 @@ END $$;
 -- 2차: p_mentions가 있으면 태그를 다시 맞추고(새로 태그된 사람에게만 알림), 없으면 자리가 어긋난 태그만 뺀다.
 CREATE OR REPLACE FUNCTION public.update_board_comment(p_comment_id uuid, p_body text, p_mentions jsonb DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
-DECLARE w record; v_body text := btrim(COALESCE(p_body, '')); v_c public.board_comments;
+DECLARE w record; v_body text := btrim(COALESCE(p_body, '')); v_c public.board_comments; v_post uuid;
 BEGIN
+  -- 2차: create_board_comment와 같은 글 단위 공유 잠금(운영자 조치·글 숨기기와 줄 세워 숨긴 글로 태그 알림이 나가지 않게).
+  -- 댓글이 없으면 잠금 없이 아래 board_comment_for_write가 BOARD_COMMENT_NOT_FOUND를 낸다.
+  SELECT bc.post_id INTO v_post FROM public.board_comments bc WHERE bc.id = p_comment_id;
+  IF v_post IS NOT NULL THEN PERFORM pg_advisory_xact_lock_shared(hashtextextended('board_post_row:' || v_post::text, 0)); END IF;
   SELECT * INTO w FROM private.board_comment_for_write(p_comment_id);
   IF NOT private.board_can_remove((w.p).store_id, (w.c).author_id, auth.uid(), w.v_role) THEN
     RAISE EXCEPTION 'BOARD_FORBIDDEN' USING ERRCODE = '42501'; END IF;
@@ -452,39 +468,44 @@ BEGIN
   RETURN jsonb_build_object('reused', false);
 END $$;
 
--- 사장·점장이 숨기거나 글쓴이(또는 운영자)가 지우면 열린 신고를 닫는다.
+-- 사장·점장이 숨기거나 글쓴이(또는 운영자)가 지우면 열린 신고를 닫는다. 사장·점장이 숨김을 되돌리면 그 숨김으로 닫힌 신고를 다시 연다.
 CREATE OR REPLACE FUNCTION public.board_reports_auto_resolve() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+DECLARE v_post boolean := TG_TABLE_NAME = 'board_posts';
 BEGIN
-  IF TG_TABLE_NAME = 'board_posts' THEN
-    IF OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
-      -- 글을 지우면 그 글의 댓글 신고까지 닫는다.
-      UPDATE public.board_reports SET status = 'resolved', resolution = 'content_deleted', resolved_at = now()
-      WHERE post_id = NEW.id AND status = 'open';
-    END IF;
-    IF OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL THEN
-      UPDATE public.board_reports SET status = 'resolved', resolution = 'store_hidden', resolved_at = now()
-      WHERE post_id = NEW.id AND comment_id IS NULL AND status = 'open';
-    END IF;
-  ELSE
-    IF OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
-      UPDATE public.board_reports SET status = 'resolved', resolution = 'content_deleted', resolved_at = now()
-      WHERE comment_id = NEW.id AND status = 'open';
-    END IF;
-    IF OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL THEN
-      UPDATE public.board_reports SET status = 'resolved', resolution = 'store_hidden', resolved_at = now()
-      WHERE comment_id = NEW.id AND status = 'open';
-    END IF;
+  IF OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL THEN
+    -- 글을 지우면 그 글의 댓글 신고까지 닫는다.
+    UPDATE public.board_reports SET status = 'resolved', resolution = 'content_deleted', resolved_at = now()
+    WHERE status = 'open' AND CASE WHEN v_post THEN post_id = NEW.id ELSE comment_id = NEW.id END;
+  END IF;
+  IF OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL THEN
+    UPDATE public.board_reports SET status = 'resolved', resolution = 'store_hidden', resolved_at = now()
+    WHERE status = 'open' AND CASE WHEN v_post THEN post_id = NEW.id AND comment_id IS NULL ELSE comment_id = NEW.id END;
+  END IF;
+  -- 되돌리기: 지웠거나 운영자가 숨긴 대상은 다시 열지 않는다. 같은 사람·같은 대상의 열린 신고가 이미 있으면 그 사람 줄은 그대로 두고,
+  -- 닫힌 줄이 여럿이면 가장 최근 것 하나만 연다(부분 유일 색인 board_reports_open_once 때문에 되돌리기가 실패하지 않게).
+  IF OLD.hidden_at IS NOT NULL AND NEW.hidden_at IS NULL AND NEW.deleted_at IS NULL AND NEW.moderated_at IS NULL THEN
+    UPDATE public.board_reports SET status = 'open', resolution = NULL, resolved_at = NULL, resolution_note = NULL
+    WHERE id IN (
+      SELECT DISTINCT ON (COALESCE(x.reporter_id::text, x.id::text)) x.id
+      FROM public.board_reports x
+      WHERE x.status = 'resolved' AND x.resolution = 'store_hidden'
+        AND CASE WHEN v_post THEN x.post_id = NEW.id AND x.comment_id IS NULL ELSE x.comment_id = NEW.id END
+        AND NOT EXISTS (SELECT 1 FROM public.board_reports o WHERE o.status = 'open' AND o.reporter_id = x.reporter_id
+          AND o.post_id = x.post_id AND o.comment_id IS NOT DISTINCT FROM x.comment_id)
+      ORDER BY COALESCE(x.reporter_id::text, x.id::text), x.created_at DESC, x.id DESC);
   END IF;
   RETURN NULL;
 END $$;
 DROP TRIGGER IF EXISTS board_reports_auto_resolve ON public.board_posts;
 CREATE TRIGGER board_reports_auto_resolve AFTER UPDATE OF deleted_at, hidden_at ON public.board_posts
-  FOR EACH ROW WHEN ((OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) OR (OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL))
+  FOR EACH ROW WHEN ((OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) OR (OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL)
+    OR (OLD.hidden_at IS NOT NULL AND NEW.hidden_at IS NULL))
   EXECUTE FUNCTION public.board_reports_auto_resolve();
 DROP TRIGGER IF EXISTS board_reports_auto_resolve ON public.board_comments;
 CREATE TRIGGER board_reports_auto_resolve AFTER UPDATE OF deleted_at, hidden_at ON public.board_comments
-  FOR EACH ROW WHEN ((OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) OR (OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL))
+  FOR EACH ROW WHEN ((OLD.deleted_at IS NULL AND NEW.deleted_at IS NOT NULL) OR (OLD.hidden_at IS NULL AND NEW.hidden_at IS NOT NULL)
+    OR (OLD.hidden_at IS NOT NULL AND NEW.hidden_at IS NULL))
   EXECUTE FUNCTION public.board_reports_auto_resolve();
 
 -- ── 7. 운영자 도구(SQL 편집기 전용, 어느 클라이언트·서버 역할도 부르지 못한다) ─────────────────
@@ -497,8 +518,12 @@ CREATE OR REPLACE VIEW private.board_report_queue AS
     (CASE WHEN r.comment_id IS NULL THEN bp.title || E'\n' || bp.body ELSE bc.body END) IS DISTINCT FROM r.target_snapshot AS edited_after_report,
     r.target_author_id,
     (SELECT count(*) FROM public.board_reports h WHERE h.target_author_id = r.target_author_id AND h.status = 'resolved'
-      AND h.resolution IN ('store_hidden', 'operator_hidden', 'operator_deleted')) AS author_past_actions,
-    (SELECT count(*) FROM public.board_reports o WHERE o.post_id = r.post_id AND o.comment_id IS NOT DISTINCT FROM r.comment_id) AS same_target_reports
+      AND h.resolution IN ('store_hidden', 'content_deleted', 'operator_hidden', 'operator_deleted')) AS author_past_actions,
+    (SELECT count(*) FROM public.board_reports o WHERE o.post_id = r.post_id AND o.comment_id IS NOT DISTINCT FROM r.comment_id) AS same_target_reports,
+    -- 여러 매장에 한 번에 올린 공지는 같은 batch_id다. 지워지지 않은 같은 묶음 글 수(묶음 처리는 board_moderate의 p_all_stores).
+    bp.batch_id,
+    CASE WHEN bp.batch_id IS NULL THEN 1
+      ELSE (SELECT count(*) FROM public.board_posts b WHERE b.batch_id = bp.batch_id AND b.deleted_at IS NULL) END AS same_batch_posts
   FROM public.board_reports r
   JOIN public.stores s ON s.id = r.store_id
   JOIN public.board_posts bp ON bp.id = r.post_id
@@ -506,19 +531,32 @@ CREATE OR REPLACE VIEW private.board_report_queue AS
   WHERE r.status = 'open';
 
 -- 신고 처리: hide(운영자 숨김) / delete(지움) / dismiss(조치 없음). 같은 대상의 열린 신고를 모두 먼저 닫는다.
-CREATE OR REPLACE FUNCTION private.board_moderate(p_report_id uuid, p_action text, p_note text DEFAULT NULL)
+-- p_all_stores: 글 신고의 hide·delete에서 true면 여러 매장에 한 번에 올린 같은 묶음(batch_id)의 지워지지 않은 글 전부에 같은 조치를 한다.
+DROP FUNCTION IF EXISTS private.board_moderate(uuid, text, text);
+CREATE OR REPLACE FUNCTION private.board_moderate(p_report_id uuid, p_action text, p_note text DEFAULT NULL, p_all_stores boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql SET search_path = pg_catalog, public, private, pg_temp AS $$
-DECLARE r public.board_reports; v_resolution text; v_closed integer; v_note text := NULLIF(btrim(COALESCE(p_note, '')), '');
+DECLARE r public.board_reports; v_resolution text; v_closed integer; v_changed integer := 0; v_note text := NULLIF(btrim(COALESCE(p_note, '')), '');
+  v_all boolean := COALESCE(p_all_stores, false); v_posts uuid[]; v_pid uuid;
 BEGIN
   IF p_action IS NULL OR p_action NOT IN ('hide', 'delete', 'dismiss') THEN
     RAISE EXCEPTION 'BOARD_MODERATION_INVALID' USING ERRCODE = '22023'; END IF;
   SELECT * INTO r FROM public.board_reports WHERE id = p_report_id;
   IF NOT FOUND OR r.status <> 'open' THEN RAISE EXCEPTION 'BOARD_MODERATION_INVALID' USING ERRCODE = '22023'; END IF;
-  -- 1차와 같은 글 단위 잠금: 숨기는 동안 그 글에 새 댓글·알림이 생기지 않게.
-  PERFORM pg_advisory_xact_lock(hashtextextended('board_post_row:' || r.post_id::text, 0));
+  IF v_all AND (r.comment_id IS NOT NULL OR p_action = 'dismiss') THEN RAISE EXCEPTION 'BOARD_MODERATION_INVALID' USING ERRCODE = '22023'; END IF;
+  IF v_all THEN
+    SELECT array_agg(b.id ORDER BY b.id) INTO v_posts FROM public.board_posts b
+    WHERE b.batch_id = (SELECT bp.batch_id FROM public.board_posts bp WHERE bp.id = r.post_id) AND (b.deleted_at IS NULL OR b.id = r.post_id);
+  ELSE
+    v_posts := ARRAY[r.post_id];
+  END IF;
+  -- 1차와 같은 글 단위 잠금: 숨기는 동안 그 글에 새 댓글·알림이 생기지 않게. 묶음이면 글 ID 순서로 잡는다(교착 방지).
+  FOREACH v_pid IN ARRAY v_posts LOOP
+    PERFORM pg_advisory_xact_lock(hashtextextended('board_post_row:' || v_pid::text, 0));
+  END LOOP;
   v_resolution := CASE p_action WHEN 'hide' THEN 'operator_hidden' WHEN 'delete' THEN 'operator_deleted' ELSE 'dismissed' END;
   UPDATE public.board_reports SET status = 'resolved', resolution = v_resolution, resolved_at = now(), resolution_note = v_note
-  WHERE status = 'open' AND post_id = r.post_id AND comment_id IS NOT DISTINCT FROM r.comment_id;
+  WHERE status = 'open' AND CASE WHEN r.comment_id IS NULL THEN post_id = ANY (v_posts) AND comment_id IS NULL
+    ELSE post_id = r.post_id AND comment_id = r.comment_id END;
   GET DIAGNOSTICS v_closed = ROW_COUNT;
   IF p_action IN ('hide', 'delete') THEN
     IF r.comment_id IS NULL THEN
@@ -526,8 +564,9 @@ BEGIN
         moderated_at = CASE WHEN p_action = 'hide' THEN COALESCE(moderated_at, now()) ELSE moderated_at END,
         moderation_note = CASE WHEN p_action = 'hide' THEN v_note ELSE moderation_note END,
         deleted_at = CASE WHEN p_action = 'delete' THEN COALESCE(deleted_at, now()) ELSE deleted_at END
-      WHERE id = r.post_id;
-      DELETE FROM public.notifications n WHERE n.category = 'board' AND n.board_post_id = r.post_id;
+      WHERE id = ANY (v_posts);
+      GET DIAGNOSTICS v_changed = ROW_COUNT;
+      DELETE FROM public.notifications n WHERE n.category = 'board' AND n.board_post_id = ANY (v_posts);
     ELSE
       UPDATE public.board_comments SET
         moderated_at = CASE WHEN p_action = 'hide' THEN COALESCE(moderated_at, now()) ELSE moderated_at END,
@@ -538,7 +577,7 @@ BEGIN
     END IF;
   END IF;
   RETURN jsonb_build_object('report_id', r.id, 'action', p_action, 'resolution', v_resolution, 'closed_reports', v_closed,
-    'post_id', r.post_id, 'comment_id', r.comment_id);
+    'post_id', r.post_id, 'comment_id', r.comment_id, 'posts_changed', v_changed);
 END $$;
 
 -- 운영자 숨김 풀기(지운 글·댓글은 되살리지 않는다). 지운 알림은 돌아오지 않는다.
@@ -624,11 +663,41 @@ BEGIN
   RETURN OLD;
 END $$;
 
--- ── 9. 권한 ──────────────────────────────────────────────────────────
+-- ── 9. 푸시 가져가기(20261205151000 함수 다시 정의 — 본문은 그대로, '2차:' 표시 줄만 더함) ─────────────────
+-- 방금 올린 글(여러 매장 공지면 여러 건) 또는 댓글 한 건에서 생긴, 아직 푸시를 보내지 않은 알림 줄을 가져간다.
+-- 쓴 사람 본인 것만, 만든 지 15분 안의 것만. 받는 사람의 기기 토큰마다 한 줄을 돌려준다(토큰이 없으면 줄이 없다).
+CREATE OR REPLACE FUNCTION public.claim_board_push(p_actor uuid, p_post_ids uuid[], p_comment_id uuid)
+RETURNS TABLE(notification_id uuid, token text, title text, body text, store_id uuid, store_name text, post_id uuid, comment_id uuid, kind text)
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  WITH claimed AS (
+    UPDATE public.notifications n SET push_claimed_at = now()
+    WHERE n.category = 'board' AND n.push_claimed_at IS NULL AND n.created_at > now() - interval '15 minutes'
+      AND p_actor IS NOT NULL
+      AND ((p_comment_id IS NULL AND n.board_comment_id IS NULL AND cardinality(p_post_ids) BETWEEN 1 AND 20
+            AND n.board_post_id = ANY (p_post_ids)
+            AND EXISTS (SELECT 1 FROM public.board_posts bp WHERE bp.id = n.board_post_id AND bp.author_id = p_actor
+              -- 2차: 운영자가 숨긴 글은 푸시로 내보내지 않는다.
+              AND bp.deleted_at IS NULL AND bp.hidden_at IS NULL AND bp.moderated_at IS NULL))
+        OR (p_comment_id IS NOT NULL AND n.board_comment_id = p_comment_id
+            AND EXISTS (SELECT 1 FROM public.board_comments bc JOIN public.board_posts bp ON bp.id = bc.post_id
+              WHERE bc.id = n.board_comment_id AND bc.author_id = p_actor AND bc.deleted_at IS NULL AND bc.hidden_at IS NULL
+                -- 2차: 운영자가 숨긴 글·댓글은 푸시로 내보내지 않는다.
+                AND bc.moderated_at IS NULL
+                AND bp.deleted_at IS NULL AND bp.hidden_at IS NULL AND bp.moderated_at IS NULL)))
+    RETURNING n.id, n.store_id, n.recipient_user_id, n.title, n.message, n.board_post_id, n.board_comment_id, n.type)
+  SELECT c.id, t.token, c.title, c.message, c.store_id, s.name, c.board_post_id, c.board_comment_id, c.type
+  FROM claimed c
+  JOIN public.push_tokens t ON t.user_id = c.recipient_user_id
+  JOIN public.stores s ON s.id = c.store_id;
+$$;
+REVOKE ALL ON FUNCTION public.claim_board_push(uuid, uuid[], uuid) FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.claim_board_push(uuid, uuid[], uuid) TO service_role;
+
+-- ── 10. 권한 ─────────────────────────────────────────────────────────
 REVOKE ALL ON FUNCTION private.board_post_visible(public.board_posts, uuid, text), private.board_post_json(public.board_posts, uuid, text),
   private.board_comments_json(public.board_posts, uuid, text), private.board_comment_for_write(uuid),
   private.board_write_blocked(uuid), private.board_apply_mentions(public.board_comments, public.board_posts, jsonb, boolean),
-  private.board_moderate(uuid, text, text), private.board_moderation_restore(uuid, uuid),
+  private.board_moderate(uuid, text, text, boolean), private.board_moderation_restore(uuid, uuid),
   private.board_set_write_block(uuid, timestamptz, text), private.board_clear_write_block(uuid), private.purge_board_reports(integer),
   public.guard_board_write_block(), public.board_reports_auto_resolve(), public.board_account_deletion()
   FROM PUBLIC, anon, authenticated, service_role;

@@ -64,6 +64,8 @@ interface MenuActions {
   run: (action: () => Promise<void>, failure: string, after?: () => void) => Promise<void>;
   startEdit: (comment: BoardVisibleComment) => void;
   report: (commentId: string | null) => void;
+  /** 게시판 쓰기가 막힌 계정은 고치기를 보이지 않는다(다 적은 뒤에야 막히지 않게). 지우기·숨기기는 그대로 된다. */
+  writeBlocked: boolean;
 }
 
 function confirmDelete(title: string, onConfirm: () => void) {
@@ -75,9 +77,9 @@ function reportItem(mine: boolean, commentId: string | null, { afterMenu, report
 }
 
 function postMenu(current: BoardPostDetail, actions: MenuActions): BoardMenuItem[] {
-  const { board, afterMenu, run } = actions;
+  const { board, afterMenu, run, writeBlocked } = actions;
   return [
-    ...(current.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => router.push({ pathname: '/board/new', params: { id: current.id } } as never)) }] : []),
+    ...(current.can_edit && !writeBlocked ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => router.push({ pathname: '/board/new', params: { id: current.id } } as never)) }] : []),
     ...(current.can_hide ? [{
       key: 'hide', label: current.hidden ? '되돌리기' : '숨기기',
       onPress: () => afterMenu(() => { void run(() => board.setHidden(!current.hidden), current.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
@@ -91,9 +93,9 @@ function postMenu(current: BoardPostDetail, actions: MenuActions): BoardMenuItem
 }
 
 function commentMenu(comment: BoardVisibleComment, actions: MenuActions): BoardMenuItem[] {
-  const { board, afterMenu, run, startEdit } = actions;
+  const { board, afterMenu, run, startEdit, writeBlocked } = actions;
   return [
-    ...(comment.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => startEdit(comment)) }] : []),
+    ...(comment.can_edit && !writeBlocked ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => startEdit(comment)) }] : []),
     ...(comment.can_hide ? [{
       key: 'hide', label: comment.hidden ? '되돌리기' : '숨기기',
       onPress: () => afterMenu(() => { void run(() => board.setCommentHidden(comment.id, !comment.hidden), comment.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
@@ -188,7 +190,7 @@ export default function BoardPostScreen() {
   }
 
   const mode: BoardCommentMode = draft.editing ? { type: 'edit' } : draft.replyTo ? { type: 'reply', name: draft.replyTo.author_name } : null;
-  const actions: MenuActions = { board, afterMenu, run, startEdit, report: commentId => setReporting({ commentId }) };
+  const actions: MenuActions = { board, afterMenu, run, startEdit, report: commentId => setReporting({ commentId }), writeBlocked };
   const menuItems = menu === 'post' ? (post ? postMenu(post, actions) : []) : menu ? commentMenu(menu, actions) : [];
   // 남의 글은 누구나 신고할 수 있어 메뉴 버튼을 늘 보인다.
   const hasPostMenu = !!post && (post.can_edit || post.can_hide || post.can_delete || !post.is_mine);

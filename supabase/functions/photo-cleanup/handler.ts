@@ -70,34 +70,63 @@ function groupByBucket(rows: unknown[]): { groups: Map<string, string[]>; skippe
   return { groups, skipped };
 }
 
+/** 한 묶음을 버킷별로 100개씩 지운다. 한 묶음이 던져도 그 묶음만 실패로 세고 계속한다. */
+async function removeBatch(deps: Dependencies, rows: unknown[]): Promise<{ removed: number; failed: number }> {
+  const { groups, skipped } = groupByBucket(rows);
+  let removed = 0;
+  let failed = skipped;
+  for (const [bucket, paths] of groups) {
+    for (let start = 0; start < paths.length; start += CHUNK) {
+      const chunk = paths.slice(start, start + CHUNK);
+      try {
+        const count = await deps.remove(bucket, chunk);
+        const done = Number.isFinite(count) ? Math.min(Math.max(Math.trunc(count), 0), chunk.length) : 0;
+        removed += done;
+        failed += chunk.length - done;
+      } catch { failed += chunk.length; }
+    }
+  }
+  return { removed, failed };
+}
+
+async function claimRows(deps: Dependencies): Promise<unknown[]> {
+  const rows = await deps.claim();
+  if (!Array.isArray(rows)) throw new Error('CLEANUP_MALFORMED');
+  return rows;
+}
+
+// 한 번 불리면 묶음(claim → 지우기)을 최대 MAX_ROUNDS번 돈다(index.ts의 묶음 200개 기준 하루 최대 1,000개).
+// 그만두는 때: 가져온 것이 0개 / 그 묶음에서 하나도 못 지움(같은 실패 파일만 다시 집는 헛돌기 방지) / claim 실패.
+// 다음 묶음의 claim은 먼저 줄 정리(sweep)를 하므로 이미 지운 파일은 다시 나오지 않는다. 다만 지우기에 실패한 파일은
+// 다음 묶음에 다시 나올 수 있어 합계의 claimed·failed는 같은 파일을 겹쳐 셀 수 있다.
+export const MAX_ROUNDS = 5;
+
 export function createPhotoCleanupHandler(deps: Dependencies) {
   return async (req: Request) => {
     if (req.method !== 'POST') return reply(405, { code: 'METHOD_NOT_ALLOWED' });
     if (!(await authorized(deps, req.headers.get('x-photo-cleanup-token')))) return reply(401, { code: 'AUTH_REQUIRED' });
 
-    let rows: unknown[];
-    try {
-      const claimed = await deps.claim();
-      if (!Array.isArray(claimed)) throw new Error('CLEANUP_MALFORMED');
-      rows = claimed;
-    } catch { return reply(503, { code: 'CLEANUP_UNAVAILABLE' }); }
-
-    const { groups, skipped } = groupByBucket(rows);
+    let rounds = 0;
+    let claimed = 0;
     let removed = 0;
-    let failed = skipped;
-    for (const [bucket, paths] of groups) {
-      for (let start = 0; start < paths.length; start += CHUNK) {
-        const chunk = paths.slice(start, start + CHUNK);
-        try {
-          const count = await deps.remove(bucket, chunk);
-          const done = Number.isFinite(count) ? Math.min(Math.max(Math.trunc(count), 0), chunk.length) : 0;
-          removed += done;
-          failed += chunk.length - done;
-        } catch { failed += chunk.length; }
+    let failed = 0;
+    while (rounds < MAX_ROUNDS) {
+      let rows: unknown[];
+      try { rows = await claimRows(deps); } catch {
+        // 첫 묶음부터 못 가져오면 아무것도 안 한 것이다. 그 뒤 묶음이면 지금까지 한 것으로 마무리한다.
+        if (rounds === 0) return reply(503, { code: 'CLEANUP_UNAVAILABLE' });
+        break;
       }
+      rounds += 1;
+      if (rows.length === 0) break;
+      const result = await removeBatch(deps, rows);
+      claimed += rows.length;
+      removed += result.removed;
+      failed += result.failed;
+      if (result.removed === 0) break;
     }
     // 기록은 덤이다. 실패해도 다음 날 다시 돌며 줄 정리도 그때 된다.
-    try { await deps.finish(rows.length, removed, failed); } catch { /* 다음 실행이 다시 정리한다 */ }
-    return reply(200, { claimed: rows.length, removed, failed });
+    try { await deps.finish(claimed, removed, failed); } catch { /* 다음 실행이 다시 정리한다 */ }
+    return reply(200, { claimed, removed, failed, rounds });
   };
 }

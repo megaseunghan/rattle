@@ -92,3 +92,28 @@ test('고치기를 시작하면 그 댓글의 태그(탈퇴한 사람 제외)를
   act(() => { result.current.mention.reset(); });
   expect(result.current.mention.resolve('@김민')).toEqual([]);
 });
+
+test('이름이 같은 두 사람: 먼저 고른 사람의 태그를 지우고 다른 사람을 고르면 나중에 고른 사람이 태그된다', () => {
+  // Arrange
+  const twins = [{ user_id: 'a', name: '김민지', role: 'employee' }, { user_id: 'b', name: '김민지', role: 'manager' }];
+  mockCandidates.mockReturnValue(twins);
+  const { result } = setup();
+  // Act: A를 골랐다가 태그 글자를 지우고 B를 고른다.
+  act(() => { result.current.mention.onChangeText('@김'); });
+  act(() => { result.current.mention.picker!.onPick(twins[0] as never); });
+  act(() => { result.current.mention.onChangeText('@김'); });
+  act(() => { result.current.mention.picker!.onPick(twins[1] as never); });
+  // Assert
+  expect(result.current.mention.resolve(result.current.text.trim())).toEqual([{ user_id: 'b', name: '김민지', start: 0 }]);
+});
+
+test('이름이 같은 두 사람을 한 댓글에서 모두 부를 수 있다', () => {
+  const twins = [{ user_id: 'a', name: '김민지', role: 'employee' }, { user_id: 'b', name: '김민지', role: 'manager' }];
+  mockCandidates.mockReturnValue(twins);
+  const { result } = setup();
+  act(() => { result.current.mention.onChangeText('@김'); });
+  act(() => { result.current.mention.picker!.onPick(twins[0] as never); });
+  act(() => { result.current.mention.onChangeText(`${result.current.text}@김`); });
+  act(() => { result.current.mention.picker!.onPick(twins[1] as never); });
+  expect(result.current.mention.resolve(result.current.text.trim()).map(item => item.user_id).sort()).toEqual(['a', 'b']);
+});

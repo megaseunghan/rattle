@@ -240,7 +240,6 @@ try {
   check('대표 이미지: 줄 없고 24시간 넘은 파일은 나옴', has(c, 'avatars', `${u.noRow}.jpg`), true);
   check('대표 이미지: 올린 지 얼마 안 된 파일은 안 나옴', has(c, 'avatars', `${u.fresh}.jpg`), false);
   check('대표 이미지: 방금 덮어 올린 파일은 안 나옴', has(c, 'avatars', `${u.reupload}.jpg`), false);
-  check('버킷·이름순', c, [...c].sort());
   check('이 단계에서 나온 것 전부', c.sort(), [`avatars:${u.noRow}.jpg`, `board-photos:${boardPath(goneSet, gone)}`].sort());
 
   // 공지 한 곳만 지움 → 아직 안 나옴, 둘 다 지움 → 나옴.
@@ -354,13 +353,32 @@ try {
   await db.exec(cleanup);
   check('FAQ 표가 있을 때 재적용 뒤에도 같은 판정', has(await claim(), 'faq-photos', `${faqUsed}.jpg`), true);
 
+  // ── 고르는 방식: 버킷마다 상한까지 무작위로 모은 뒤 합친 것에서 다시 무작위로(순서에 기대지 않는 검사) ──
+  const def = (await one(`SELECT pg_get_functiondef('public.claim_photo_cleanup(integer)'::regprocedure) AS d`)).d;
+  check('구조: 버킷 셋 + 합치기, 네 단계 모두 ORDER BY random() LIMIT v_limit', (def.match(/ORDER BY random\(\) LIMIT v_limit/g) ?? []).length, 4);
+  check('구조: 버킷마다 남은 개수가 아니라 상한(v_limit)까지 모음', [/v_left/.test(def), /ORDER BY f\.name/.test(def)], [false, false]);
+  check('구조: 마지막은 모은 것을 합쳐 고름', /FROM unnest\(v_buckets, v_paths\)[^;]*ORDER BY random\(\) LIMIT v_limit/.test(def), true);
+  const before = await claim();
+  check('세 버킷 후보가 다 있음', ['avatars:', 'board-photos:', 'faq-photos:'].map(b => before.some(x => x.startsWith(b))), [true, true, true]);
+  const extraAvatars = [newId(), newId(), newId()].map(x => `avatars:${x}.jpg`);
+  for (const x of extraAvatars) await putFile('avatars', x.slice('avatars:'.length), 30);
+  const all = [...before, ...extraAvatars].sort();
+  check('합친 후보가 상한 이하면 버킷과 상관없이 전부 나옴', (await claim(all.length)).sort(), all);
+  check('같은 개수를 여러 번 불러도 늘 전부(순서만 다름)', (await claim(all.length)).sort(), all);
+  check('상한보다 하나 적으면 그만큼만, 모두 후보 안에서', await claim(all.length - 1).then(r => [r.length, new Set(r).size, r.every(x => all.includes(x))]),
+    [all.length - 1, all.length - 1, true]);
+
   // ── 상한 ──
-  for (let i = 0; i < 600; i++) await putFile('avatars', `${id(500000 + i)}.jpg`, 30);
+  const manyAvatars = Array.from({ length: 600 }, (_, i) => `avatars:${id(500000 + i)}.jpg`);
+  for (const x of manyAvatars) await putFile('avatars', x.slice('avatars:'.length), 30);
+  const candidates = new Set([...all, ...manyAvatars]);
   check('p_limit 3 → 3개', (await claim(3)).length, 3);
   check('p_limit 0 → 1개', (await claim(0)).length, 1);
   check('p_limit NULL → 기본 200개', (await claim(null)).length, 200);
   check('p_limit -5 → 1개', (await claim(-5)).length, 1);
   check('아주 큰 값 → 500개', (await claim(2147483647)).length, 500);
+  check('대표 이미지 후보가 상한보다 많아도 500개는 겹치지 않고 모두 후보', await claim(500).then(r => [r.length, new Set(r).size, r.every(x => candidates.has(x))]),
+    [500, 500, true]);
   check('기본값 → 200개', await db.exec('SET ROLE service_role').then(() => one('SELECT count(*)::int AS n FROM claim_photo_cleanup()')).finally(() => db.exec('RESET ROLE')).then(r => r.n), 200);
 
   // ── 실행 기록·점검 뷰 ──

@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { createHmac } from 'node:crypto';
-import { createPhotoCleanupHandler, verifyCleanupSignature } from '../../supabase/functions/photo-cleanup/handler';
+import { MAX_ROUNDS, createPhotoCleanupHandler, verifyCleanupSignature } from '../../supabase/functions/photo-cleanup/handler';
 
 const claim = jest.fn();
 const remove = jest.fn();
@@ -23,7 +23,7 @@ function request(init: { method?: string; token?: string | null } = {}): Request
 }
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  jest.resetAllMocks();
   claim.mockResolvedValue([]);
   remove.mockImplementation(async (_bucket: string, paths: string[]) => paths.length);
   finish.mockResolvedValue(undefined);
@@ -110,10 +110,10 @@ test('claim이 배열이 아니면 503', async () => {
 });
 
 test('버킷별로 지우고 개수를 모아 200으로 답한다', async () => {
-  claim.mockResolvedValue([avatar(1), board(2), board(3), faq(4)]);
+  claim.mockResolvedValueOnce([avatar(1), board(2), board(3), faq(4)]);
   const response = await handler(request());
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ claimed: 4, removed: 4, failed: 0 });
+  expect(await response.json()).toEqual({ claimed: 4, removed: 4, failed: 0, rounds: 2 });
   expect(remove.mock.calls).toEqual([
     ['avatars', [avatar(1).path]],
     ['board-photos', [board(2).path, board(3).path]],
@@ -123,7 +123,7 @@ test('버킷별로 지우고 개수를 모아 200으로 답한다', async () => 
 });
 
 test('허용하지 않은 버킷·모양이 다른 경로는 지우지 않고 실패로 센다', async () => {
-  claim.mockResolvedValue([
+  claim.mockResolvedValueOnce([
     { bucket_id: 'transaction-evidence', path: `${SET}/${photo(1)}/image.jpg` },
     { bucket_id: 'recipe-photos', path: `${photo(2)}.jpg` },
     { bucket_id: 'board-photos', path: `${photo(3)}.jpg` },
@@ -134,16 +134,16 @@ test('허용하지 않은 버킷·모양이 다른 경로는 지우지 않고 �
     board(6),
   ]);
   const response = await handler(request());
-  expect(await response.json()).toEqual({ claimed: 8, removed: 1, failed: 7 });
+  expect(await response.json()).toEqual({ claimed: 8, removed: 1, failed: 7, rounds: 2 });
   expect(remove.mock.calls).toEqual([['board-photos', [board(6).path]]]);
   expect(finish).toHaveBeenCalledWith(8, 1, 7);
 });
 
 test('한 버킷이 100개를 넘으면 100개씩 나눠 지운다', async () => {
   const rows = Array.from({ length: 250 }, (_, i) => board(i + 1));
-  claim.mockResolvedValue(rows);
+  claim.mockResolvedValueOnce(rows);
   const response = await handler(request());
-  expect(await response.json()).toEqual({ claimed: 250, removed: 250, failed: 0 });
+  expect(await response.json()).toEqual({ claimed: 250, removed: 250, failed: 0, rounds: 2 });
   expect(remove.mock.calls.map(([bucket, paths]) => [bucket, paths.length])).toEqual([
     ['board-photos', 100], ['board-photos', 100], ['board-photos', 50],
   ]);
@@ -151,36 +151,111 @@ test('한 버킷이 100개를 넘으면 100개씩 나눠 지운다', async () =>
 });
 
 test('한 묶음이 실패해도 나머지 묶음과 다른 버킷은 계속 지운다', async () => {
-  claim.mockResolvedValue([...Array.from({ length: 150 }, (_, i) => board(i + 1)), faq(900)]);
+  claim.mockResolvedValueOnce([...Array.from({ length: 150 }, (_, i) => board(i + 1)), faq(900)]);
   remove.mockImplementation(async (bucket: string, paths: string[]) => {
     if (bucket === 'board-photos' && paths.length === 100) throw Error('storage down');
     return paths.length;
   });
   const response = await handler(request());
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ claimed: 151, removed: 51, failed: 100 });
+  expect(await response.json()).toEqual({ claimed: 151, removed: 51, failed: 100, rounds: 2 });
   expect(remove).toHaveBeenCalledTimes(3);
   expect(finish).toHaveBeenCalledWith(151, 51, 100);
 });
 
 test('Storage가 일부만 지웠다고 하면 나머지는 실패로 센다', async () => {
-  claim.mockResolvedValue([board(1), board(2), board(3)]);
+  claim.mockResolvedValueOnce([board(1), board(2), board(3)]);
   remove.mockResolvedValue(1);
-  expect(await (await handler(request())).json()).toEqual({ claimed: 3, removed: 1, failed: 2 });
+  expect(await (await handler(request())).json()).toEqual({ claimed: 3, removed: 1, failed: 2, rounds: 2 });
 });
 
 test('finish가 실패해도 200으로 답한다', async () => {
-  claim.mockResolvedValue([avatar(1)]);
+  claim.mockResolvedValueOnce([avatar(1)]);
   finish.mockRejectedValue(Error('db down'));
   const response = await handler(request());
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ claimed: 1, removed: 1, failed: 0 });
+  expect(await response.json()).toEqual({ claimed: 1, removed: 1, failed: 0, rounds: 2 });
 });
 
 test('지울 것이 없어도 finish를 부른다', async () => {
   const response = await handler(request());
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ claimed: 0, removed: 0, failed: 0 });
+  expect(await response.json()).toEqual({ claimed: 0, removed: 0, failed: 0, rounds: 1 });
   expect(remove).not.toHaveBeenCalled();
   expect(finish).toHaveBeenCalledWith(0, 0, 0);
+});
+
+describe('여러 묶음', () => {
+  const many = (from: number, count: number) => Array.from({ length: count }, (_, i) => board(from + i));
+
+  test('묶음마다 지우고 합계로 한 번만 finish를 부른다', async () => {
+    claim.mockResolvedValueOnce(many(1, 200)).mockResolvedValueOnce([avatar(500), faq(501)]).mockResolvedValueOnce([]);
+    const response = await handler(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ claimed: 202, removed: 202, failed: 0, rounds: 3 });
+    expect(claim).toHaveBeenCalledTimes(3);
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith(202, 202, 0);
+  });
+
+  test('가져온 것이 0개면 그 자리에서 멈춘다', async () => {
+    claim.mockResolvedValueOnce([board(1)]).mockResolvedValueOnce([]).mockResolvedValueOnce([board(2)]);
+    expect(await (await handler(request())).json()).toEqual({ claimed: 1, removed: 1, failed: 0, rounds: 2 });
+    expect(claim).toHaveBeenCalledTimes(2);
+  });
+
+  test('한 묶음에서 하나도 못 지우면 같은 실패 파일을 다시 집지 않게 멈춘다', async () => {
+    claim.mockResolvedValue([board(1), board(2)]);
+    remove.mockResolvedValue(0);
+    expect(await (await handler(request())).json()).toEqual({ claimed: 2, removed: 0, failed: 2, rounds: 1 });
+    expect(claim).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith(2, 0, 2);
+  });
+
+  test('묶음 전체가 던져도(전부 실패) 멈춘다', async () => {
+    claim.mockResolvedValue([board(1)]);
+    remove.mockRejectedValue(Error('storage down'));
+    expect(await (await handler(request())).json()).toEqual({ claimed: 1, removed: 0, failed: 1, rounds: 1 });
+    expect(claim).toHaveBeenCalledTimes(1);
+  });
+
+  test(`최대 ${MAX_ROUNDS}번까지만 돈다`, async () => {
+    expect(MAX_ROUNDS).toBe(5);
+    let next = 0;
+    claim.mockImplementation(async () => many((next += 10), 3));
+    const body = await (await handler(request())).json();
+    expect(body).toEqual({ claimed: 15, removed: 15, failed: 0, rounds: 5 });
+    expect(claim).toHaveBeenCalledTimes(5);
+    expect(remove).toHaveBeenCalledTimes(5);
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith(15, 15, 0);
+  });
+
+  test('일부만 실패한 파일이 다음 묶음에 다시 나오면 claimed·failed는 겹쳐 센다', async () => {
+    claim.mockResolvedValueOnce([board(1), board(2)]).mockResolvedValueOnce([board(2), board(3)]).mockResolvedValueOnce([]);
+    remove.mockImplementation(async (_bucket: string, paths: string[]) => paths.filter(path => path !== board(2).path).length);
+    expect(await (await handler(request())).json()).toEqual({ claimed: 4, removed: 2, failed: 2, rounds: 3 });
+  });
+
+  test('둘째 묶음 claim이 실패하면 그때까지 한 것으로 200', async () => {
+    claim.mockResolvedValueOnce([board(1), avatar(2)]).mockRejectedValueOnce(Error('db down'));
+    const response = await handler(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ claimed: 2, removed: 2, failed: 0, rounds: 1 });
+    expect(finish).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith(2, 2, 0);
+  });
+
+  test('둘째 묶음이 배열이 아니어도 그때까지 한 것으로 200', async () => {
+    claim.mockResolvedValueOnce([board(1)]).mockResolvedValueOnce(null);
+    const response = await handler(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ claimed: 1, removed: 1, failed: 0, rounds: 1 });
+  });
+
+  test('첫 묶음 claim이 실패하면 finish 없이 503', async () => {
+    claim.mockRejectedValueOnce(Error('db down'));
+    expect((await handler(request())).status).toBe(503);
+    expect(finish).not.toHaveBeenCalled();
+  });
 });

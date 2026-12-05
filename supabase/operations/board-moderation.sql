@@ -2,6 +2,8 @@
 -- 하는 일(v_task 하나만):
 --   moderate — 신고 한 건을 처리한다. v_action 'hide'(글·댓글을 운영자 숨김: 글쓴이·사장·점장 포함 아무에게도 안 보이고 사장·점장이 되돌릴 수 없음),
 --              'delete'(지움), 'dismiss'(조치 없이 닫음). 같은 대상의 열린 신고를 모두 함께 닫고, hide·delete면 그 글·댓글에서 나온 게시판 알림을 지운다.
+--              v_all_stores true: 여러 매장에 한 번에 올린 공지(목록 뷰의 batch_id·same_batch_posts가 2 이상)를 묶음 전체에 같은 조치를 한다
+--              (그 글들의 열린 글 신고도 함께 닫는다). 글 신고의 hide·delete에서만 쓸 수 있다(댓글 신고·dismiss에 주면 BOARD_MODERATION_INVALID).
 --   restore  — 운영자 숨김을 푼다(v_post_id, 댓글이면 v_comment_id도). 지운 글·댓글과 지운 알림은 되살리지 않는다.
 --   block    — 그 계정의 게시판 쓰기(모든 매장 글·댓글 쓰기와 제목·본문 고치기)를 막는다. v_until NULL이면 풀 때까지. 이미 있으면 기한·메모를 바꾼다.
 --   unblock  — 쓰기 제한을 푼다.
@@ -31,6 +33,7 @@ DECLARE
   -- moderate
   v_report_id uuid := NULL;   -- private.board_report_queue의 report_id
   v_action text := NULL;      -- 'hide'|'delete'|'dismiss'
+  v_all_stores boolean := false; -- true: 같은 묶음(여러 매장 공지)의 모든 매장 글에 같은 조치(글 신고의 hide·delete만)
   -- moderate·block: 운영자 기록(앱에 보이지 않음). 비우면 멈춘다.
   v_note text := NULL;
   -- restore
@@ -43,13 +46,13 @@ DECLARE
 BEGIN
   IF v_run_id IS NULL OR v_run_id !~ '^OPS-[0-9]{8}-BOARD-[0-9]+$'
     OR v_task IS NULL OR v_task NOT IN ('moderate', 'restore', 'block', 'unblock')
-    OR (v_task = 'moderate' AND (v_report_id IS NULL OR v_action IS NULL OR NULLIF(btrim(v_note), '') IS NULL))
+    OR (v_task = 'moderate' AND (v_report_id IS NULL OR v_action IS NULL OR v_all_stores IS NULL OR NULLIF(btrim(v_note), '') IS NULL))
     OR (v_task = 'restore' AND v_post_id IS NULL)
     OR (v_task = 'block' AND (v_user_id IS NULL OR NULLIF(btrim(v_note), '') IS NULL))
     OR (v_task = 'unblock' AND v_user_id IS NULL) THEN
     RAISE EXCEPTION 'BOARD_MODERATION_INPUT_REQUIRED';
   END IF;
-  IF to_regprocedure('private.board_moderate(uuid,text,text)') IS NULL
+  IF to_regprocedure('private.board_moderate(uuid,text,text,boolean)') IS NULL
     OR to_regprocedure('private.board_moderation_restore(uuid,uuid)') IS NULL
     OR to_regprocedure('private.board_set_write_block(uuid,timestamptz,text)') IS NULL
     OR to_regprocedure('private.board_clear_write_block(uuid)') IS NULL THEN
@@ -57,7 +60,7 @@ BEGIN
   END IF;
 
   IF v_task = 'moderate' THEN
-    v_result := private.board_moderate(v_report_id, v_action, v_run_id || ' ' || btrim(v_note));
+    v_result := private.board_moderate(v_report_id, v_action, v_run_id || ' ' || btrim(v_note), v_all_stores);
   ELSIF v_task = 'restore' THEN
     PERFORM private.board_moderation_restore(v_post_id, v_comment_id);
     v_result := jsonb_build_object('post_id', v_post_id, 'comment_id', v_comment_id, 'restored', true);
