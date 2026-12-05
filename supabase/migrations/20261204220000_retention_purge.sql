@@ -4,22 +4,19 @@
 --   ① 근무표·출퇴근·급여 기록은 매장이 있는 동안 자동으로 지우지 않는다(사용자 결정 12-05, 노무사 답: 3년 보존 대상이고
 --      실무에서는 폐업 전까지 보존). 급여 명세·명세 이력·근무 제출·일별 근무와 그 이력·출퇴근 줄·인건비 반영 기록·정정 요청·
 --      예전 출퇴근·정정 기록·근무 묶음·근무표·근무표 변경 신청·급여 조건 이력·일용 근무/지급이 모두 여기에 든다. 매장 삭제·계정 탈퇴는 기존 규칙대로다.
---      단, 이 기록이 하나도 없는 퇴사 직원의 급여 조건 이력과 기본급·비과세·시급은 ②-2에서 5년 뒤 지운다(처리방침 4절에 같은 예외).
---      예외: 처리 안 된 인건비 반영 실패 기록(attendance_work_sync state='failed')은 근무일이 속한 달이 끝난 날부터 6년
---      (예전 보관 기간 5년 + 1년, 사용자 결정 12-05) 뒤 처리 여부와 관계없이 지우고, 그 '인건비를 확인해주세요' 알림을 해결한다.
---      실패 기록이 지워져도 그날 출퇴근 줄·일별 근무는 남는다. 오래된 실패 기록은 운영 점검(health.sql)에 드러난다.
---      실패 기록을 이번 실행에서 못 지운 날(잠금·한도·오류)의 알림은 해결하지 않고 다음 실행에 넘긴다.
---      그래서 dry-run의 실패 알림 해결 개수도 최소값이다(dry-run은 실패 기록을 실제로 지우지 않는다).
+--      급여 조건 이력과 직원의 기본급·비과세·시급 값도 근무·급여 기록이 없는 퇴사자까지 포함해 지우지 않는다(사용자 결정 12-05 저녁).
+--      인건비 반영 실패 기록(attendance_work_sync state='failed')과 그 '인건비를 확인해주세요' 알림도 지우거나 해결하지 않는다
+--      (사용자 결정 12-05 저녁: '회원이 탈퇴했거나 매장이 삭제된 경우가 아니면 놔둔다'. 미해결 실패는 계속 보여야 한다).
+--      이 원칙과 다른 예외(아래 ②~⑤, ③-2)는 PR #209 본문 맨 위 표에 모아 두었다.
 --   ② 퇴사 직원 연락처·계좌 3년 — 퇴사한 날(employees.resigned_at, 이 파일에서 추가)부터. 일용근로자는 마지막 근무일부터
 --      직원 행이 지워져 매장 멤버로만 남은 사람의 연락처는 매장에서 빠진 날(store_members.left_at, 이 파일에서 추가)부터 3년.
 --      처리 안 된 합류 대기 신청은 신청한(다시 낸) 날(store_members.requested_at, 이 파일에서 추가)부터 3년 뒤 신청서 행 전체를 지운다
 --      (이름·연락처·계좌 사본·급여 조건이 든 store_join_profiles도 외래키 CASCADE로 함께, 사용자 결정 12-04).
---   ②-2 퇴사 5년 — 퇴사한 달(일용근로자는 등록한 날)이 끝난 날부터 5년 뒤 이름을 가리고 급여 값을 비운다(사용자 결정 12-04).
+--   ②-2 퇴사 5년 — 퇴사한 달(일용근로자는 등록한 날)이 끝난 날부터 5년 뒤 이름을 가린다(사용자 결정 12-04).
 --      단, ①의 근무·급여 기록이 하나라도 남은 직원·일용근로자는 하지 않는다(기록과 이름이 함께 남아야 기록으로 쓸 수 있다,
 --      12-05 결정에 맞춘 처리). 기록은 매장이 있는 동안 남으므로 실제로는 근무·급여 기록이 전혀 없는 사람만 가려진다.
---      직원: 이름 → '(퇴사 직원)', 기본급·비과세·시급 비움, 로그인 계정 연결(user_id) 끊기(사용자 결정 12-04 밤),
---        남은 급여 조건 이력 줄 삭제(기록이 없는 직원만), 매장 멤버 행의 신청 이름 비움.
---        입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다.
+--      직원: 이름 → '(퇴사 직원)', 로그인 계정 연결(user_id) 끊기(사용자 결정 12-04 밤), 매장 멤버 행의 신청 이름 비움.
+--        기본급·비과세·시급과 급여 조건 이력, 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다(12-05 저녁).
 --        계정 연결을 끊기 전에 같은 계정의 승인된 매장 멤버 행(사장·관리자 행 제외)을 행 전체 삭제한다(신청서 사본 CASCADE,
 --        사용자 결정 12-04 밤 ㉠). 남은 멤버 행의 계정·시각으로 가린 직원 행을 다시 이을 수 없게 하려는 것이다.
 --        사장·관리자 멤버 행은 남기고 신청 이름·연락처·신청서 사본만 비운다. 멤버 행 처리가 밀린 날은 연결도 끊지 않고 다음 실행에 한다.
@@ -32,15 +29,15 @@
 --      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성(근무·지급 기록이 없는 사람만).
 --      dry-run 개수는 최소값이다(같은 실행에서 멤버 행을 실제로 처리하지 않아 직원 행 가림을 기다리는 것으로 세기 때문).
 --      이 파일 전에 생긴 행은 그 시각을 모르므로 추정하지 않고 적용 시각(retention_settings.legacy_resigned_basis)을 기준으로 쓴다.
---   ③ 앱 알림 1년 ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
+--   ③ 앱 알림 1년, ③-2 지운 게시판 글·댓글 1년(지운 시각부터, 사진 줄·파일은 남김) ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
 --   ⑥ 실제 삭제는 꺼진 상태(dry-run)로 들어간다. 켜는 것은 사용자 승인 뒤 운영자가 한 줄로 한다(아래 '켜고 끄기').
 -- 지우기와 비우기:
---   삭제 — 6년 지난 인건비 반영 실패 기록, 알림, 열람 기록, 연결 안 된 토스 대기 정보, 퇴사자의 승인된 합류 신청서(계좌 사본),
---     오래 처리 안 된 합류 대기 신청(신청서 행 전체), 퇴사 5년 지난 직원(근무·급여 기록 없음)의 남은 급여 조건 이력과
---     승인된 매장 멤버 행(사장·관리자 제외)
+--   삭제 — 알림, 열람 기록, 연결 안 된 토스 대기 정보, 퇴사자의 승인된 합류 신청서(계좌 사본),
+--     오래 처리 안 된 합류 대기 신청(신청서 행 전체), 퇴사 5년 지난 직원(근무·급여 기록 없음)의
+--     승인된 매장 멤버 행(사장·관리자 제외), 지운 지 1년 지난 게시판 글·댓글 행(③-2)
 --   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(3년, 이름은 남김), 퇴사 직원·매장에서 빠진 멤버의
---     매장 멤버 행 휴대폰·이메일(3년), 퇴사 5년 지난 직원·일용근로자(근무·급여 기록 없음)·관리자 멤버의 이름(가림)·급여 값·
---     메모(일용은 비활성)·직원 행 계정 연결, 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
+--     매장 멤버 행 휴대폰·이메일(3년), 퇴사 5년 지난 직원·일용근로자(근무·급여 기록 없음)·관리자 멤버의 이름(가림)·
+--     일용근로자 메모·일당(비활성)·직원 행 계정 연결(직원 급여 값과 급여 조건 이력은 남김), 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
 --   근무·급여 기록(출퇴근 원장·정정 사슬·급여 스냅샷)은 이 장치가 건드리지 않는다.
 -- 켜고 끄기(운영자, 사용자 승인 뒤). 켜는 때는 처리방침 공개 직전이다(사용자 결정 12-04: 켠 다음 공개 — 꺼진 동안은 '삭제합니다'가 사실이 아님):
 --   켜기:  UPDATE private.retention_settings SET delete_enabled = true, updated_at = now();
@@ -76,16 +73,16 @@ COMMENT ON TABLE private.retention_settings IS
   '보유 기간 파기 스위치(20261204220000). delete_enabled=false면 개수만 기록한다. 켜는 것은 사용자 승인 뒤';
 
 CREATE TABLE IF NOT EXISTS private.retention_policies (
-  item text PRIMARY KEY CHECK (item IN ('sync_failures', 'staff_contacts', 'resigned_staff', 'notifications', 'access_logs', 'toss_pending')),
+  item text PRIMARY KEY CHECK (item IN ('staff_contacts', 'resigned_staff', 'notifications', 'board_deleted', 'access_logs', 'toss_pending')),
   keep_for interval NOT NULL CHECK (keep_for >= interval '30 days'),  -- 실수로 0이나 1일을 넣어 한꺼번에 지우는 것을 막는다
   basis text NOT NULL,
   note text
 );
 INSERT INTO private.retention_policies(item, keep_for, basis, note) VALUES
-  ('sync_failures', interval '6 years', '처리 안 된 인건비 반영 실패 기록의 근무일이 속한 달이 끝난 날', '근무·출퇴근·급여 기록 자체는 매장이 있는 동안 지우지 않는다(사용자 결정 12-05). 이 기간은 실패 기록과 그 알림에만 쓴다'),
   ('staff_contacts', interval '3 years', '직원=퇴사 시각(resigned_at), 직원 행 없는 멤버=빠진 시각(left_at), 대기 신청=신청·재신청 시각(requested_at, 신청서 수정 시각), 모르면 적용 시각. 일용근로자=마지막 근무일', '임시 — 전문가 확인 필요'),
-  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=등록한 날)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 근무·급여 기록이 없는 사람만. 이름 가림·급여 값·계정 연결 비움, 관리자 아닌 멤버 행 삭제, 점장 지정 이력의 계정·멤버 ID 비움, 출퇴근 알림 문구 가림·해결. 관리자 멤버 행이 있으면 staff_contacts(3년)가 먼저 비워야 연결을 끊는다. 전문가 확인 필요'),
+  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=등록한 날)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 근무·급여 기록이 없는 사람만. 이름 가림·계정 연결 비움(직원 급여 값·조건 이력은 남김, 일용근로자 메모·일당은 비움), 관리자 아닌 멤버 행 삭제, 점장 지정 이력의 계정·멤버 ID 비움, 출퇴근 알림 문구 가림·해결. 관리자 멤버 행이 있으면 staff_contacts(3년)가 먼저 비워야 연결을 끊는다. 전문가 확인 필요'),
   ('notifications', interval '1 year', '알림을 만든 시각', '임시'),
+  ('board_deleted', interval '1 year', '게시판 글·댓글을 지운 시각(deleted_at)', '사용자 결정 12-05 저녁. 글 행과 그 댓글·읽은 기록·게시판 알림(CASCADE)만. 사진 줄·파일은 사진 정리 장치가 맡는다'),
   ('access_logs', interval '2 years', '열람 시각(retain_until에 미리 적음)', '검토 의견 2년 — 전문가 확인 필요'),
   ('toss_pending', interval '30 days', '연결 안 된 대기 정보를 받은(다시 받은) 시각. 연결·해제되면 바로 비움', '임시')
 ON CONFLICT (item) DO NOTHING;
@@ -365,24 +362,8 @@ BEGIN
   INSERT INTO private.retention_purge_runs(dry_run) VALUES (v_dry) RETURNING id INTO v_run;
   IF NOT v_dry THEN PERFORM set_config('rattle.retention_purge', 'on', true); END IF;
 
-  -- ① 근무표·출퇴근·급여 기록은 매장이 있는 동안 지우지 않는다(사용자 결정 12-05). 예외로 처리 안 된 인건비 반영 실패 기록만
-  --   근무일이 속한 달이 끝난 날부터 6년 뒤 지우고, 그 '인건비를 확인해주세요' 알림을 해결한다(처리 여부와 관계없이, 12-05).
-  --   그날 출퇴근 줄·일별 근무는 남는다. 해결한 알림은 ③ 앱 알림 1년 규칙으로 지워진다.
-  keep := private.retention_keep_for('sync_failures');
-  IF keep IS NOT NULL THEN
-    cd := date_trunc('month', today - keep)::date;
-    ct := cd::timestamp AT TIME ZONE 'Asia/Seoul';
-    PERFORM private.retention_apply(v_run, 'sync_failures', 'attendance_work_sync', 'private.attendance_work_sync',
-      'SELECT t.ctid AS row_ref FROM private.attendance_work_sync t WHERE t.state = ''failed'' AND t.work_date < $2' || live,
-      NULL, v_dry, v_lim, ct, cd);
-    PERFORM private.retention_apply(v_run, 'sync_failures', 'notifications_failed_expired', 'public.notifications',
-      'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.type = ''attendance_labor_failed'' AND t.resolved_at IS NULL'
-      || ' AND t.attendance_work_date < $2'
-      -- 실패 기록이 아직 남은 날(잠금·한도·오류로 이번에 못 지움)의 알림은 열어 둔다. 다음 실행에서 기록이 지워진 뒤 해결한다.
-      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync s WHERE s.employee_id = t.attendance_employee_id'
-      || ' AND s.work_date = t.attendance_work_date AND s.state = ''failed'')' || live,
-      'resolved_at = clock_timestamp(), is_read = true', v_dry, v_lim, ct, cd);
-  END IF;
+  -- ① 근무표·출퇴근·급여 기록(인건비 반영 실패 기록과 그 알림 포함)은 매장이 있는 동안 지우지 않는다(사용자 결정 12-05 저녁).
+  --   이 함수에는 그 단계가 없다.
 
   -- ② 퇴사 직원·일용근로자의 연락처·계좌(비우기). 이름·급여 기록과의 연결은 남긴다.
   keep := private.retention_keep_for('staff_contacts');
@@ -429,7 +410,7 @@ BEGIN
       || live, 'phone = NULL, bank_name = NULL, account_number = NULL', v_dry, v_lim, ct, cd);
   END IF;
 
-  -- ②-2 퇴사 5년: 이름 가림·급여 값 비움·남은 급여 조건 이력 삭제(퇴사한 달이 끝난 날 기준 달 경계).
+  -- ②-2 퇴사 5년: 이름 가림·계정 연결 끊기(퇴사한 달이 끝난 날 기준 달 경계). 직원 급여 값·급여 조건 이력은 남긴다(12-05 저녁).
   --   근무·급여 기록(no_records)이 하나라도 남은 직원은 모든 단계에서 빠진다(emp_gone에 포함).
   keep := private.retention_keep_for('resigned_staff');
   IF keep IS NOT NULL THEN
@@ -437,9 +418,6 @@ BEGIN
     ct := cd::timestamp AT TIME ZONE 'Asia/Seoul';
     emp_gone := format('NOT %1$s.is_active AND coalesce(%1$s.resigned_at, %2$L::timestamptz) < $1', 'e', s.legacy_resigned_basis)
       || ' AND ' || format(no_records, 'e.id');
-    PERFORM private.retention_apply(v_run, 'resigned_staff', 'employee_wage_history_resigned', 'public.employee_wage_history',
-      'SELECT t.ctid AS row_ref FROM public.employee_wage_history t WHERE EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.employee_id AND '
-      || emp_gone || ')' || live, NULL, v_dry, v_lim, ct, cd);
     -- 순서: 멤버 행(삭제·신청 이름) → 직원 행(계정 연결 끊기). 연결을 끊은 뒤에는 멤버 행과 직원 행을 이을 수 없다.
     -- 멤버 행은 지웠는데 직원 행이 밀린 날(잠금·배치 한도)에는 다음 실행까지 '계정 연결은 있고 멤버 행은 없는' 상태가 된다.
     -- 관리자 판정은 role='admin'이다. 역할 모델(20261117150000) 이후 소유권을 넘긴 이전 사장은 'member'로 남아 삭제 대상이 될 수 있다.
@@ -482,10 +460,9 @@ BEGIN
       || ' AND (t.message IS DISTINCT FROM ' || format(masked_msg, 't') || ' OR t.resolved_at IS NULL)' || live,
       format('message = %s, resolved_at = coalesce(x.resolved_at, clock_timestamp()), is_read = true', format(masked_msg, 'x')),
       v_dry, v_lim, ct, cd);
-    -- 직원 행: 이름 가림·급여 값 비움·계정 연결 끊기. 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다.
+    -- 직원 행: 이름 가림·계정 연결 끊기. 급여 값(기본급·비과세·시급)과 입사일·고용 형태·주 근무시간·부양가족 수·수습 정보는 남긴다(12-05 저녁).
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'employees_identity', 'public.employees',
-      'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.base_salary <> 0 OR t.non_taxable <> 0'
-      || ' OR t.hourly_wage IS NOT NULL OR t.user_id IS NOT NULL)'
+      'SELECT t.ctid AS row_ref FROM public.employees t WHERE (t.name <> ''(퇴사 직원)'' OR t.user_id IS NOT NULL)'
       -- 근무·급여 기록이 남은 직원은 emp_gone에서 빠진다(보관 중인 명세·출퇴근이 '(퇴사 직원)'으로 보이지 않게).
       || ' AND EXISTS (SELECT 1 FROM public.employees e WHERE e.id = t.id AND ' || emp_gone || ')'
       -- 같은 계정의 멤버 행 처리(관리자 아닌 행 삭제, 관리자 행의 연락처·신청서 사본·신청 이름 비우기)가 끝난 뒤에만 한다.
@@ -494,7 +471,7 @@ BEGIN
       ||   ' AND (m.role IS DISTINCT FROM ''admin'' OR m.applicant_name IS NOT NULL OR m.phone IS NOT NULL OR m.user_email IS NOT NULL'
       ||     ' OR EXISTS (SELECT 1 FROM public.store_join_profiles p WHERE p.member_id = m.id))'
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.owner_id = m.user_id))' || live,
-      'name = ''(퇴사 직원)'', base_salary = 0, non_taxable = 0, hourly_wage = NULL, user_id = NULL', v_dry, v_lim, ct, cd);
+      'name = ''(퇴사 직원)'', user_id = NULL', v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
       'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
       || ' OR t.weekday_wage IS NOT NULL OR t.weekend_wage IS NOT NULL)'
@@ -513,6 +490,21 @@ BEGIN
     PERFORM private.retention_apply(v_run, 'notifications', 'notifications', 'public.notifications',
       'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.created_at < $1'
       || ' AND NOT (t.attendance_employee_id IS NOT NULL AND t.resolved_at IS NULL)' || live, NULL, v_dry, v_lim, ct, NULL);
+  END IF;
+
+  -- ③-2 지운 게시판 글·댓글(삭제, 사용자 결정 12-05 저녁): 지운 지 1년이 지나면 행을 지운다. 숨긴 글(hidden_at)은 대상이 아니다.
+  --   댓글: 답글(parent_id CASCADE)이 아직 살아 있거나 기한 전이면 기다린다(맨 위 댓글을 지우면 답글도 함께 지워지므로).
+  --   글: 그 글의 댓글·읽은 기록·게시판 알림은 외래키 CASCADE로 함께 지워진다. 사진 줄(board_photos)과 저장소 파일은
+  --   남긴다 — 사진은 글 ID가 아니라 묶음 ID로 이어지고, 파일 정리는 따로 만드는 사진 정리 장치가 맡는다.
+  keep := private.retention_keep_for('board_deleted');
+  IF keep IS NOT NULL THEN
+    ct := clock_timestamp() - keep;
+    PERFORM private.retention_apply(v_run, 'board_deleted', 'board_comments_deleted', 'public.board_comments',
+      'SELECT t.ctid AS row_ref FROM public.board_comments t WHERE t.deleted_at < $1'
+      || ' AND NOT EXISTS (SELECT 1 FROM public.board_comments c WHERE c.parent_id = t.id AND (c.deleted_at IS NULL OR c.deleted_at >= $1))'
+      || live, NULL, v_dry, v_lim, ct, NULL);
+    PERFORM private.retention_apply(v_run, 'board_deleted', 'board_posts_deleted', 'public.board_posts',
+      'SELECT t.ctid AS row_ref FROM public.board_posts t WHERE t.deleted_at < $1' || live, NULL, v_dry, v_lim, ct, NULL);
   END IF;
 
   -- ④ 개인정보 열람 기록(삭제). 매장이 지워져도 기한까지 남는 기록이라 매장 상태는 보지 않는다.

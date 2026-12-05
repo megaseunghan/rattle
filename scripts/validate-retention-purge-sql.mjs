@@ -131,6 +131,14 @@ await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_
   CREATE TABLE public.transaction_evidence(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL);
   CREATE TABLE public.recurring_fixed_expenses(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), store_id uuid NOT NULL);
   CREATE TABLE public.recurring_fixed_expense_versions(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), rule_id uuid NOT NULL);`);
+// 게시판(20261205150000 축약): 글 행을 지우면 댓글·읽은 기록·게시판 알림이 CASCADE로 함께 지워진다. 사진 줄은 묶음 ID로만 이어진다.
+await db.exec(`CREATE TABLE public.board_posts(id uuid PRIMARY KEY, store_id uuid NOT NULL, photo_set_id uuid, hidden_at timestamptz, deleted_at timestamptz);
+  CREATE TABLE public.board_photos(id uuid PRIMARY KEY, set_id uuid NOT NULL, status text NOT NULL);
+  CREATE TABLE public.board_post_reads(post_id uuid NOT NULL REFERENCES public.board_posts(id) ON DELETE CASCADE, user_id uuid NOT NULL, PRIMARY KEY(post_id, user_id));
+  CREATE TABLE public.board_comments(id uuid PRIMARY KEY, post_id uuid NOT NULL REFERENCES public.board_posts(id) ON DELETE CASCADE, store_id uuid NOT NULL,
+    parent_id uuid REFERENCES public.board_comments(id) ON DELETE CASCADE, deleted_at timestamptz);
+  ALTER TABLE public.notifications ADD COLUMN board_post_id uuid REFERENCES public.board_posts(id) ON DELETE CASCADE,
+    ADD COLUMN board_comment_id uuid REFERENCES public.board_comments(id) ON DELETE CASCADE;`);
 await db.exec(`CREATE TRIGGER daily_labor_entries_guard BEFORE INSERT OR UPDATE OR DELETE ON public.daily_labor_entries
   FOR EACH ROW EXECUTE FUNCTION private.guard_daily_labor_entry();
   -- 직원 계정 연결 보호(20261019). 본문은 마이그레이션이 같은 판정 + 파기 예외로 바꾼다.
@@ -317,10 +325,12 @@ for (const path of [MAIN, PHOTOS, SCHEDULE]) await db.exec(await file(path));
 check((await one('SELECT delete_enabled, batch_limit FROM private.retention_settings')), { delete_enabled: false, batch_limit: 7 }, 'rerun keeps settings, delete off by default');
 await db.query('UPDATE private.retention_settings SET batch_limit = 5000');
 check((await one("SELECT array_agg(item || '=' || keep_for::text ORDER BY item) AS a FROM private.retention_policies")).a,
-  ['access_logs=2 years', 'notifications=1 year', 'resigned_staff=5 years', 'staff_contacts=3 years', 'sync_failures=6 years', 'toss_pending=30 days'],
+  ['access_logs=2 years', 'board_deleted=1 year', 'notifications=1 year', 'resigned_staff=5 years', 'staff_contacts=3 years', 'toss_pending=30 days'],
   'temporary periods in one table; no work_records period (work records kept while the store exists)');
 await rejects(db.query("INSERT INTO private.retention_policies(item, keep_for, basis) VALUES ('work_records', interval '5 years', 'x')"), /check constraint/i,
   'work_records period cannot be added back by mistake');
+await rejects(db.query("INSERT INTO private.retention_policies(item, keep_for, basis) VALUES ('sync_failures', interval '6 years', 'x')"), /check constraint/i,
+  'failed sync period cannot be added back by mistake (failed syncs kept while the store exists, 12-05 evening)');
 // 마이그레이션은 급여 명세 삭제 이력·지급된 일용 근무 잠금을 건드리지 않는다(지울 일이 없으므로 예외도 두지 않는다).
 const mainSql = await file(MAIN);
 check([/FUNCTION public\.audit_payroll_work/.test(mainSql), /FUNCTION private\.guard_daily_labor_entry/.test(mainSql)], [false, false],
@@ -422,8 +432,10 @@ await rejects(db.transaction(async tx => { await tx.exec('SET LOCAL ROLE authent
 // 매장이 있는 동안 지우지 않는 근무·급여 기록 표(사용자 결정 12-05). 파기를 몇 번 돌려도 그대로여야 한다.
 const WORK_TABLES = ['public.payroll', 'public.payroll_work_history', 'public.payroll_work_submissions', 'public.payroll_daily_work', 'public.payroll_daily_work_history',
   'public.attendance_punches', 'public.attendance_correction_requests', 'public.attendance', 'public.attendance_corrections', 'private.attendance_work_shifts',
-  'public.employee_schedules', 'public.schedule_requests', 'public.daily_labor_entries', 'public.daily_labor_payments'];
-const TABLES = [...WORK_TABLES, 'private.attendance_work_sync', 'public.employee_wage_history', 'public.store_join_profiles',
+  'public.employee_schedules', 'public.schedule_requests', 'public.daily_labor_entries', 'public.daily_labor_payments',
+  'public.employee_wage_history'];
+const TABLES = [...WORK_TABLES, 'private.attendance_work_sync', 'public.store_join_profiles',
+  'public.board_posts', 'public.board_comments', 'public.board_post_reads', 'public.board_photos',
   'public.notifications', 'public.personal_info_access_logs', 'public.toss_pending_installations', 'public.employees', 'public.daily_laborers', 'public.store_members',
   'private.store_manager_events'];
 const snapshotOf = async tables => {
@@ -433,6 +445,27 @@ const snapshotOf = async tables => {
 };
 const snapshot = () => snapshotOf(TABLES);
 const workSnapshot = () => snapshotOf(WORK_TABLES);
+// 게시판: 지운 지 1년 지난 글·댓글 행만 지운다(사용자 결정 12-05 저녁). b(n) = 게시판 시험 ID.
+//   글: P1 2년 전 지움(살아 있는 댓글·읽은 기록·게시판 알림·사진 줄 있음) → 행 삭제, 댓글·읽음·알림 CASCADE, 사진 줄은 남김.
+//       P2 반년 전 지움 → 남김. P3 2년 전 숨김(지우지 않음) → 남김. P4 삭제 대기 매장의 2년 전 지운 글 → 남김(매장 파기가 맡음).
+//   P3 댓글: C1 2년 전 지움·답글 없음 → 삭제. C2 2년 전 지움·살아 있는 답글 C3 → 둘 다 남김. C4·C5(답글) 둘 다 2년 전 지움 → 둘 다 삭제.
+//       C6 2년 전 지움·답글 C7 반년 전 지움 → 둘 다 남김. C8 살아 있음 → 남김.
+const b = n => id(3500 + n);
+await db.exec(`INSERT INTO public.board_posts(id, store_id, photo_set_id, hidden_at, deleted_at) VALUES
+  ('${b(1)}', '${store}', '${b(90)}', NULL, now() - interval '2 years'), ('${b(2)}', '${store}', NULL, NULL, now() - interval '6 months'),
+  ('${b(3)}', '${store}', NULL, now() - interval '2 years', NULL), ('${b(4)}', '${deletedStore}', NULL, NULL, now() - interval '2 years');
+  INSERT INTO public.board_photos(id, set_id, status) VALUES ('${b(91)}', '${b(90)}', 'removed'), ('${b(92)}', '${b(90)}', 'removed');
+  INSERT INTO public.board_post_reads(post_id, user_id) VALUES ('${b(1)}', '${user.owner}'), ('${b(3)}', '${user.owner}');
+  INSERT INTO public.board_comments(id, post_id, store_id, parent_id, deleted_at) VALUES
+  ('${b(10)}', '${b(1)}', '${store}', NULL, NULL),
+  ('${b(11)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'),
+  ('${b(12)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(13)}', '${b(3)}', '${store}', '${b(12)}', NULL),
+  ('${b(14)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(15)}', '${b(3)}', '${store}', '${b(14)}', now() - interval '2 years'),
+  ('${b(16)}', '${b(3)}', '${store}', NULL, now() - interval '2 years'), ('${b(17)}', '${b(3)}', '${store}', '${b(16)}', now() - interval '6 months'),
+  ('${b(18)}', '${b(3)}', '${store}', NULL, NULL);
+  INSERT INTO public.notifications(id, store_id, category, type, board_post_id, board_comment_id) VALUES
+  ('${b(50)}', '${store}', 'board', 'board_notice', '${b(1)}', NULL), ('${b(51)}', '${store}', 'board', 'board_comment', '${b(3)}', '${b(11)}'),
+  ('${b(52)}', '${store}', 'board', 'board_comment', '${b(3)}', '${b(18)}');`);
 const before = await snapshot();
 const dry = await one('SELECT private.run_retention_purge() AS r');
 check(dry.r.dry_run, true, 'default run is dry-run');
@@ -442,13 +475,12 @@ check(await snapshot(), before, 'dry-run changes nothing');
 const matched = Object.fromEntries(dry.r.results.map(r => [r.target, r.matched]));
 check(dry.r.results.every(r => r.affected === 0 && r.error === null), true, 'dry-run affected 0, no errors');
 // 직원 행 이름 가림(employees_identity)은 같은 계정 멤버 행 처리가 먼저라 dry-run에서는 최소값이다(실제 실행에서는 같은 날 처리).
-// 근무·급여 기록 표는 대상 자체가 없다(sync_failures는 6년 지난 반영 실패 기록만, 이 자료에는 없음).
+// 근무·급여 기록 표(인건비 반영 실패 기록 포함)는 대상 자체가 없다(사용자 결정 12-05 저녁).
 check(matched, {
-  attendance_work_sync: 0, notifications_failed_expired: 2,
   employees: 3, store_members: 2, store_members_left: 3, store_members_pending: 1, store_join_profiles: 1, daily_laborers: 4,
-  employee_wage_history_resigned: 2, employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 1, store_members_resigned: 1,
+  employees_identity: 0, daily_laborers_identity: 1, store_members_identity: 1, store_members_resigned: 1,
   store_manager_events: 3, notifications_identity: 3,
-  notifications: 2, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
+  notifications: 2, board_comments_deleted: 3, board_posts_deleted: 1, personal_info_access_logs: 2, toss_pending_unlinked: 1, toss_pending_linked: 1,
 }, 'dry-run counts per target (no work-record targets)');
 
 // ---- 스위치 켜기: 실제 파기 ----
@@ -470,19 +502,26 @@ check(await one('SELECT daily_work_snapshot, regular_wage_snapshot FROM public.p
 check(await count('private.qa_sync_updates'), 0, 'no SET NULL updates on sync rows');
 check([await count('private.attendance_work_sync'), await count('private.attendance_work_sync', `work_date = ${y(7)}`)], [4, 1],
   'sync rows kept: 7-year-old completed sync and the failed one under 6 years');
-// 급여 조건 이력: 재직자·예전 퇴사자·기록이 남은 퇴사자의 줄은 모두 남는다. 기록이 없는 퇴사 6년 직원(resigned6y)의 줄만 지운다.
-check((await db.query('SELECT id FROM public.employee_wage_history ORDER BY id')).rows.map(r => r.id), [id(251), id(252), id(253), id(254), id(255), id(256), id(273)],
-  'wage history kept; only rows of resigned 5y staff without any work record deleted');
+// 급여 조건 이력: 기록이 없는 퇴사 6년 직원(resigned6y)의 줄까지 모두 남는다(사용자 결정 12-05 저녁).
+check((await db.query('SELECT id FROM public.employee_wage_history ORDER BY id')).rows.map(r => r.id),
+  [id(251), id(252), id(253), id(254), id(255), id(256), id(271), id(272), id(273)], 'wage history all kept, including resigned 5y staff without work records');
+// 게시판: 지운 지 1년 지난 글·댓글만 지운다.
+const boardIds = async t => (await db.query(`SELECT id FROM ${t} WHERE id::text LIKE '00000000-0000-4000-8000-0000000035%' ORDER BY id`)).rows.map(r => r.id);
+check([await boardIds('public.board_posts'), await boardIds('public.board_comments'),
+  (await db.query('SELECT post_id FROM public.board_post_reads ORDER BY post_id')).rows.map(r => r.post_id),
+  await boardIds('public.board_photos'), await boardIds('public.notifications')],
+  [[b(2), b(3), b(4)], [b(12), b(13), b(16), b(17), b(18)], [b(3)], [b(91), b(92)], [b(52)]],
+  'board: post deleted 1y+ gone with its comments, reads and notices; comment deleted 1y+ gone unless a reply is still kept; photo rows kept');
 // 연락처 비우기: 4년 전 퇴사자만. 이름은 남는다. 1년 전 퇴사·예전 퇴사(시각 모름)·재직자는 그대로.
 const contacts = (await db.query(`SELECT name, phone, bank_name, account_number, account_last4 FROM public.employees WHERE store_id = $1 ORDER BY id`, [store])).rows;
 check(contacts.map(r => [r.name, r.phone === null, r.account_number === null, r.account_last4 === null]), [
   ['가상재직', false, false, false], ['가상퇴사4년', true, true, true], ['가상퇴사1년', false, false, false], ['가상예전퇴사', false, false, false],
   ['가상재신청', true, true, true], ['(퇴사 직원)', true, true, true], ['가상퇴사6년명세', true, true, true],
   ['가상퇴사6년출퇴근', true, true, true], ['가상퇴사6년근무표', true, true, true]], 'employee contacts');
-// 퇴사 5년: 근무·급여 기록이 없는 직원만 이름 가림·급여 값 비움. 명세·출퇴근 줄·근무표 하나라도 남은 직원은 그대로.
+// 퇴사 5년: 근무·급여 기록이 없는 직원만 이름 가림(급여 값은 남김, 12-05 저녁). 명세·출퇴근 줄·근무표 하나라도 남은 직원은 그대로.
 check((await db.query('SELECT id, name, base_salary::int AS b, non_taxable::int AS n, hourly_wage FROM public.employees WHERE id = ANY($1) ORDER BY id',
   [[emp.resigned4y, emp.resigned6y, emp.resigned6yPay, emp.resigned6yPunch, emp.resigned6ySched]])).rows.map(r => [r.name, r.b, r.n, r.hourly_wage === null ? null : Number(r.hourly_wage)]),
-  [['가상퇴사4년', 0, 0, null], ['(퇴사 직원)', 0, 0, null], ['가상퇴사6년명세', 0, 0, 10000], ['가상퇴사6년출퇴근', 0, 0, 10000], ['가상퇴사6년근무표', 0, 0, 10000]],
+  [['가상퇴사4년', 0, 0, null], ['(퇴사 직원)', 2000000, 100000, null], ['가상퇴사6년명세', 0, 0, 10000], ['가상퇴사6년출퇴근', 0, 0, 10000], ['가상퇴사6년근무표', 0, 0, 10000]],
   'resigned 5y: name masked only without work records (payroll, punch or schedule keeps it)');
 // 퇴사 5년: 로그인 계정 연결도 끊는다(4년 전 퇴사자는 그대로). 끊기 전에 멤버 행에 빠진 시각(퇴사 시각)을 적어 둔다.
 check((await db.query('SELECT user_id FROM public.employees WHERE id = ANY($1) ORDER BY id', [[emp.resigned4y, emp.resigned6y]])).rows.map(r => r.user_id),
@@ -520,7 +559,7 @@ check(laborers.map(r => [r.name, r.gone]), [['가상일용옛', true], ['가상�
 check((await db.query('SELECT memo, weekday_wage, weekend_wage, is_active FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(301), id(302), id(306)]])).rows,
   [{ memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true }, { memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true },
    { memo: null, weekday_wage: null, weekend_wage: null, is_active: false }], 'laborer with old records keeps memo and wages; 5y without records cleared');
-check((await db.query('SELECT id FROM public.notifications ORDER BY id')).rows.map(r => r.id), [id(502), id(503), id(504), id(506), id(520), id(521), id(522), id(523)],
+check((await db.query("SELECT id FROM public.notifications WHERE category <> 'board' ORDER BY id")).rows.map(r => r.id), [id(502), id(503), id(504), id(506), id(520), id(521), id(522), id(523)],
   'notifications 1y, open attendance task and deleted store kept (520 resolved but under 1 year)');
 check(await count('public.personal_info_access_logs'), 2, 'access logs past retain_until deleted (deleted store too)');
 const toss = (await db.query('SELECT toss_merchant_id, owner_name, phone_number, raw_payload FROM public.toss_pending_installations ORDER BY toss_merchant_id')).rows;
@@ -638,61 +677,31 @@ await one('SELECT private.run_retention_purge()');  // batch_limit = 1 (위 부�
 check([await failedState(), await wageIds()], [[{ name: '가상반영실패', linked: true, wage: true }, true, { masked: false, resolved: false }], [id(264), id(265), id(266)]],
   'after failed sync handled: sync records remain, so the resigned 5y step still does not run');
 
-// 반영 실패 기록의 삭제 경계(근무일이 속한 달이 끝난 날부터 6년, 사용자 결정 12-05): 경계 날(FC)의 실패는 남기고, 하루 전(FC-1)은 지운다.
-//   그날 일별 근무·출퇴근 줄·근무 묶음·정정 요청·급여 조건 줄은 어느 쪽이든 남는다. 하루 전 실패의 알림은 해결된다(지우지 않음).
-//   퇴사 6년 직원: 하루 전 실패만 있던 직원은 실패 기록이 지워지면 다른 근무 기록이 없어 같은 실행에서 가린다. 경계 날 실패가 있으면 그대로다.
+// 인건비 반영 실패 기록은 아무리 오래돼도 지우지 않고, 그 알림도 해결하지 않는다(사용자 결정 12-05 저녁: 탈퇴·매장 삭제가 아니면 놔둔다).
+//   재직 직원의 6년·10년 지난 실패와 퇴사 6년 직원(실패 기록만 있음)의 6년 지난 실패를 둔다.
 await db.exec("UPDATE private.retention_settings SET batch_limit = 5000; SET qa.is_admin = 'on'");
-await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상실패만료', false), ($4, $2, $5, '가상실패경계', false)`,
-  [id(49), store, id(50), id(51), id(52)]);
+await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active) VALUES ($1, $2, $3, '가상실패만', false)`, [id(49), store, id(50)]);
 const syncAt = async (emp, d) => (await one(`SELECT count(*)::int AS c FROM private.attendance_work_sync WHERE employee_id = $1 AND work_date = ${d}`, [emp])).c;
 await db.exec(`SET qa.is_admin = 'off';
   ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
-  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id IN ('${id(49)}', '${id(51)}');
+  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id = '${id(49)}';
   ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
-  INSERT INTO public.payroll_daily_work(id, store_id, employee_id, work_date) VALUES
-  ('${id(141)}', '${store}', '${emp.active}', ${FC}), ('${id(142)}', '${store}', '${emp.active}', ${FC} - 1);
   INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source) VALUES
-  ('${id(1301)}', '${store}', '${emp.active}', ${FC}, 'scan'), ('${id(1302)}', '${store}', '${emp.active}', ${FC} - 1, 'scan');
+  ('${id(1301)}', '${store}', '${emp.active}', ${FC} - 1, 'scan'), ('${id(1302)}', '${store}', '${emp.active}', ${y(10)}, 'scan');
   INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES
-  ('${emp.active}', '${store}', ${FC}, 'failed'), ('${emp.active}', '${store}', ${FC} - 1, 'failed'),
-  ('${id(49)}', '${store}', ${FC} - 1, 'failed'), ('${id(51)}', '${store}', ${FC}, 'failed');
+  ('${emp.active}', '${store}', ${FC} - 1, 'failed'), ('${emp.active}', '${store}', ${y(10)}, 'failed'), ('${id(49)}', '${store}', ${FC} - 1, 'failed');
   INSERT INTO public.notifications(id, store_id, created_at, category, type, message, attendance_employee_id, attendance_punch_id, attendance_work_date) VALUES
-  ('${id(531)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 경계', '${emp.active}', '${id(1301)}', ${FC}),
-  ('${id(532)}', '${store}', now(), 'attendance', 'attendance_labor_failed', '가상재직님 · 하루 전', '${emp.active}', '${id(1302)}', ${FC} - 1);
-  -- 하루 전 실패에 묶여 있던 다른 기록: 정정 요청(요청 시각이 그날), 그날 근무 묶음의 출퇴근 줄(근무일은 그 전날), 그날 적용되던 조건 줄.
-  INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date, source) VALUES
-  ('${id(1303)}', '${store}', '${emp.active}', ${FC} - 2, 'scan'), ('${id(1304)}', '${store}', '${emp.active}', ${FC} - 2, 'scan');
-  INSERT INTO private.attendance_work_shifts(clock_out_id, clock_in_id, employee_id, store_id, work_date) VALUES
-  ('${id(1304)}', '${id(1303)}', '${emp.active}', '${store}', ${FC} - 1);
-  INSERT INTO public.attendance_correction_requests(id, store_id, employee_id, requested_time, created_at) VALUES
-  ('${id(215)}', '${store}', '${emp.active}', ((${FC} - 1) + interval '12 hours') AT TIME ZONE 'Asia/Seoul', ${ts(6)});
-  INSERT INTO public.employee_wage_history(id, store_id, employee_id, effective_date) VALUES
-  ('${id(267)}', '${store}', '${emp.active}', ${FC} - 40), ('${id(268)}', '${store}', '${emp.active}', ${FC} - 20), ('${id(269)}', '${store}', '${emp.active}', ${FC});
-  -- 실패 기록 삭제가 막힌 날(잠금·한도·오류): 실패 기록 삭제만 막고 돌린다.
-  CREATE FUNCTION private.qa_block_sync() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'QA_SYNC_LOCKED'; END $$;
-  CREATE TRIGGER qa_block_sync BEFORE DELETE ON private.attendance_work_sync FOR EACH ROW EXECUTE FUNCTION private.qa_block_sync();`);
+  ('${id(531)}', '${store}', ${ts(6)}, 'attendance', 'attendance_labor_failed', '가상재직님 · 6년 전', '${emp.active}', '${id(1301)}', ${FC} - 1),
+  ('${id(532)}', '${store}', ${ts(10)}, 'attendance', 'attendance_labor_failed', '가상재직님 · 10년 전', '${emp.active}', '${id(1302)}', ${y(10)});`);
 const failWork = await workSnapshot();
-const keptAround = async () => [await exists('public.payroll_daily_work', id(141)), await exists('public.payroll_daily_work', id(142)),
-  await exists('public.attendance_punches', id(1301)), await exists('public.attendance_punches', id(1302)), await exists('public.attendance_punches', id(1303)),
-  await exists('public.attendance_punches', id(1304)), await exists('public.attendance_correction_requests', id(215)),
-  await exists('public.employee_wage_history', id(267)), await exists('public.employee_wage_history', id(268)), await exists('public.employee_wage_history', id(269))];
-const ALL_KEPT = [true, true, true, true, true, true, true, true, true, true];
-const blocked = await one('SELECT private.run_retention_purge() AS r');
-check([await syncAt(emp.active, `${FC} - 1`), await syncAt(id(49), `${FC} - 1`), blocked.r.results.find(r => r.target === 'attendance_work_sync').error],
-  [1, 1, 'P0001'], 'sync deletion blocked: expired failed syncs remain this run');
-check([await keptAround(), (await one('SELECT name FROM public.employees WHERE id = $1', [id(49)])).name], [ALL_KEPT, '가상실패만료'],
-  'blocked: records around the failed date kept; resigned staff with a sync row not masked');
-check((await one('SELECT resolved_at IS NULL AS open FROM public.notifications WHERE id = $1', [id(532)])).open, true,
-  'blocked: notice stays open while its failed sync could not be deleted');
-await db.exec('DROP TRIGGER qa_block_sync ON private.attendance_work_sync');
 await one('SELECT private.run_retention_purge()');
-check([await syncAt(emp.active, FC), await syncAt(emp.active, `${FC} - 1`), await syncAt(id(49), `${FC} - 1`), await syncAt(id(51), FC)], [1, 0, 0, 1],
-  'failed sync on the 6y boundary day kept; one day before deleted');
-check([await keptAround(), await workSnapshot()], [ALL_KEPT, failWork], 'deleting a failed sync keeps its daily work, punches, shift, request and wage rows');
+await one('SELECT private.run_retention_purge()');
+check([await syncAt(emp.active, `${FC} - 1`), await syncAt(emp.active, y(10)), await syncAt(id(49), `${FC} - 1`)], [1, 1, 1],
+  'failed syncs older than 6 and 10 years are kept');
 check(await db.query('SELECT id, resolved_at IS NULL AS open FROM public.notifications WHERE id = ANY($1) ORDER BY id', [[id(531), id(532)]]).then(r => r.rows),
-  [{ id: id(531), open: true }, { id: id(532), open: false }], 'boundary-day notice stays open; notice of the deleted failed sync resolved (not deleted)');
-check([await one('SELECT name, user_id FROM public.employees WHERE id = $1', [id(49)]), await one('SELECT name, user_id IS NOT NULL AS linked FROM public.employees WHERE id = $1', [id(51)])],
-  [{ name: '(퇴사 직원)', user_id: null }, { name: '가상실패경계', linked: true }], 'resigned 5y: masked once the expired failed sync (its only record) is gone; boundary-day sync keeps it');
+  [{ id: id(531), open: true }, { id: id(532), open: true }], 'unresolved failed-sync notices stay open and are not deleted, even 10 years old');
+check([await workSnapshot(), await one('SELECT name, user_id IS NOT NULL AS linked FROM public.employees WHERE id = $1', [id(49)])],
+  [failWork, { name: '가상실패만', linked: true }], 'work tables unchanged; resigned staff with only a failed sync is not masked');
 
 // 퇴사 5년 가림은 근무·급여 기록이 하나라도 있으면 하지 않는다: 기록 표마다 그 표의 기록 한 줄만 가진 퇴사 6년 직원을 두고
 //   이름·계정 연결이 그대로인지 본다(교차검증 M2·L1). 일용근로자는 지급만·근무만 있는 사람을 둔다. 기록이 없는 사람은 가려져야 한다.
