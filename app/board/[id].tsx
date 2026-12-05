@@ -12,6 +12,7 @@ import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useBoardPhotoUrls, useBoardPost } from '../../lib/hooks/useBoard';
+import { useAvatarSources, type AvatarLookup } from '../../lib/hooks/useAvatars';
 import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { getErrorMessage } from '../../lib/utils/error';
 import { Button, EmptyState } from '../../lib/components/ui';
@@ -26,6 +27,17 @@ import { BoardCommentBar, type BoardCommentMode } from '../../lib/components/boa
 import { BoardPhotoStrip } from '../../lib/components/board/BoardPhotos';
 import { BoardReadersRow, BoardReadersSheet } from '../../lib/components/board/BoardReaders';
 import { BOARD_AUDIENCE_LABELS, BOARD_ROLE_LABELS, type BoardPostDetail, type BoardVisibleComment } from '../../lib/types/board';
+
+/** 글쓴이와 댓글·답글 쓴 사람(탈퇴해 ID가 없으면 빠지고 이름 첫 글자로 보인다). */
+function authorIds(post: BoardPostDetail | null): (string | null)[] {
+  if (!post) return [];
+  const ids: (string | null)[] = [post.author_id];
+  for (const thread of post.comments) {
+    if (thread.state === 'visible') ids.push(thread.author_id);
+    for (const reply of thread.replies) ids.push(reply.author_id);
+  }
+  return ids;
+}
 
 const EMPTY_PATHS: readonly string[] = [];
 type Draft = { replyTo: BoardVisibleComment | null; editing: BoardVisibleComment | null };
@@ -48,6 +60,7 @@ export default function BoardPostScreen() {
   const board = useBoardPost(postId);
   const { post } = board;
   const photoUrls = useBoardPhotoUrls(post ? post.photos.map(photo => photo.path) : EMPTY_PATHS);
+  const avatarOf = useAvatarSources(authorIds(post));
   const input = useRef<TextInput>(null);
   /** 응답을 못 받아 다시 보낼 때 같은 댓글 ID를 쓴다(두 번 남지 않게). */
   const pending = useRef<{ id: string; signature: string } | null>(null);
@@ -155,7 +168,7 @@ export default function BoardPostScreen() {
       ? <EmptyState icon="document-outline" illustration={null} title="볼 수 없는 글이에요" description="지웠거나, 볼 수 있는 사람이 바뀐 글이에요." ctaLabel="게시판으로" onCtaPress={goBack} />
       : <GrayNotice text="글을 불러오지 못했어요." action="다시 시도" onPress={() => { void board.refetch(); }} />;
   } else {
-    body = <PostContent post={post} photoUrls={photoUrls} busy={busy}
+    body = <PostContent post={post} photoUrls={photoUrls} avatarOf={avatarOf} busy={busy}
       onReaders={() => setReadersOpen(true)}
       onRestore={() => { void run(() => board.setHidden(false), '되돌리지 못했어요. 다시 시도해 주세요.'); }}
       onConfirm={() => { void run(board.confirm, '확인을 남기지 못했어요. 다시 시도해 주세요.'); }}
@@ -183,6 +196,7 @@ export default function BoardPostScreen() {
 interface PostContentProps {
   post: BoardPostDetail;
   photoUrls: Record<string, string>;
+  avatarOf: AvatarLookup;
   busy: boolean;
   onReaders: () => void;
   onRestore: () => void;
@@ -191,7 +205,7 @@ interface PostContentProps {
   onCommentMenu: (comment: BoardVisibleComment) => void;
 }
 
-function PostContent({ post, photoUrls, busy, onReaders, onRestore, onConfirm, onReply, onCommentMenu }: PostContentProps) {
+function PostContent({ post, photoUrls, avatarOf, busy, onReaders, onRestore, onConfirm, onReply, onCommentMenu }: PostContentProps) {
   const mustConfirmDone = post.must_confirm && !!post.confirmed_at;
   return <>
     <View style={styles.head}>
@@ -205,7 +219,7 @@ function PostContent({ post, photoUrls, busy, onReaders, onRestore, onConfirm, o
       </View>
       <Text style={styles.title} accessibilityRole="header">{post.title}</Text>
       <View style={styles.who}>
-        <BoardAvatar name={post.author_name} />
+        <BoardAvatar name={post.author_name} source={avatarOf(post.author_id)} />
         <Text style={styles.whoText} numberOfLines={1}>
           <Text style={styles.whoName}>{post.author_name}</Text> {BOARD_ROLE_LABELS[post.author_role]} · {formatBoardDateTime(post.created_at)}{post.edited_at ? ' · 고침' : ''}
         </Text>
@@ -223,7 +237,7 @@ function PostContent({ post, photoUrls, busy, onReaders, onRestore, onConfirm, o
     <View style={styles.comments}>
       <Text style={styles.commentsTitle} accessibilityRole="header">댓글 <Text style={styles.commentsCount}>{post.comment_count}</Text></Text>
       {post.comments.length > 0
-        ? <BoardCard><BoardComments threads={post.comments} onReply={onReply} onMenu={onCommentMenu} /></BoardCard>
+        ? <BoardCard><BoardComments threads={post.comments} onReply={onReply} onMenu={onCommentMenu} avatarOf={avatarOf} /></BoardCard>
         : post.can_comment && <Text style={styles.commentsNone}>첫 댓글을 남겨 보세요.</Text>}
       {!post.can_comment && <Text style={styles.commentsNone}>
         {post.hidden ? '숨긴 글에는 댓글을 달 수 없어요.' : '댓글을 허용하지 않은 공지예요.'}

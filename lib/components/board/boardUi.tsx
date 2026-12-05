@@ -5,8 +5,10 @@ import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
 import { SheetModal } from '../ui/SheetModal';
+import { Avatar } from '../ui/Avatar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BOARD_KIND_LABELS, type BoardKind } from '../../types/board';
+import type { AvatarSource } from '../../types/avatar';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -46,11 +48,9 @@ export function BoardKindChip({ kind }: { kind: BoardKind }) {
   return <BoardChip label={BOARD_KIND_LABELS[kind]} tone={kind === 'notice' ? 'notice' : 'gray'} />;
 }
 
-/** 이름 첫 글자 동그라미. */
-export function BoardAvatar({ name, size = 28 }: { name: string; size?: number }) {
-  return <View style={[styles.avatar, { width: size, height: size, borderRadius: size / 2 }]} accessible={false}>
-    <Text style={[styles.avatarText, { fontSize: Math.round(size * 0.46) }]}>{name.trim().charAt(0) || '?'}</Text>
-  </View>;
+/** 글쓴이 동그라미: 대표 이미지가 있으면 사진, 없으면 이름 첫 글자. */
+export function BoardAvatar({ name, size = 28, source }: { name: string; size?: number; source?: AvatarSource | null }) {
+  return <Avatar name={name} size={size} source={source} />;
 }
 
 interface BoardAppBarProps {
@@ -127,8 +127,6 @@ const chipTextTones = StyleSheet.create({
 const styles = StyleSheet.create({
   chip: { borderRadius: 8, paddingVertical: 3, paddingHorizontal: 8, flexShrink: 0 },
   chipText: { fontFamily: Fonts.wantedSemiBold, fontSize: 12, lineHeight: 16 },
-  avatar: { backgroundColor: Colors.tinted, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
-  avatarText: { fontFamily: Fonts.wantedBold, color: Colors.action },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 2, height: 56, paddingHorizontal: 8, backgroundColor: Colors.homeCanvas },
   iconButton: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   iconPressed: { backgroundColor: Colors.tinted },
