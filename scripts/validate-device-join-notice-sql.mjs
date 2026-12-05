@@ -9,6 +9,8 @@
 //   최종 합류 approve_join_onboarding(20261118160000)은 급여 검토·지연 제약 의존이 커 태우지 않는다. 그 함수는 위 두 함수
 //   (approve_store_member / resolve_store_member_approval)를 불러 employees·store_members를 바꾸므로 그 두 함수를 태운다.
 // 표는 축약 스키마다. 단일 연결이라 동시 트랜잭션(합류와 승인이 겹침)은 보증하지 않는다.
+// 3차 교차검증: 실제 외래 키(계정 삭제·매장 삭제 CASCADE/SET NULL), 게시판 알림 제약·감시(20261205150000), 삭제 대기 매장
+//   쓰기 감시(20261114120000의 guard_deleted_store_write와 표마다 다는 실제 DO 블록)를 붙여 STORE_DELETED 회귀를 본다.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const { PGlite } = await import(process.env.RATTLE_PGLITE_MODULE ?? '@electric-sql/pglite');
@@ -22,8 +24,10 @@ const U = {
   oA: id(1), mA: id(2), oN: id(3), mN: id(4), selfOwner: id(5),
   p0: id(10), p1: id(11), p2: id(12), p3: id(13), p4: id(14), p5: id(15), p6: id(16), p7: id(17), p8: id(18), p9: id(19), p10: id(20), p11: id(21),
   q1: id(41), q2: id(42), q3: id(43), q4: id(44), q5: id(45), q6: id(46), q7: id(47), q8: id(48),
+  r1: id(51), r2: id(52), r3: id(53), r4: id(54), r5: id(55), r6: id(56), r7: id(57), m1: id(61), m2: id(62), k1: id(63), k2: id(64),
+  z1: id(71), z2: id(72), z3: id(73),
 };
-const S = { A: id(31), N: id(32), Own: id(33), D: id(34), A2: id(35), Own2: id(36) };
+const S = { A: id(31), N: id(32), Own: id(33), D: id(34), A2: id(35), Own2: id(36), X: id(37), P: id(38), H: id(39) };
 let n = 100;
 const E = {}; // 직원 행 ID: E[`${user}@${store}`]
 let checks = 0;
@@ -80,6 +84,38 @@ await db.exec(`CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE ROLE anon; CREATE
     attendance_employee_id uuid, attendance_punch_id uuid, attendance_work_date date, resolved_at timestamptz, UNIQUE(store_id, dedupe_key));
   GRANT SELECT, INSERT, UPDATE, DELETE ON public.notifications TO authenticated;`);
 
+// ── 실제 외래 키·게시판 알림 제약·삭제 대기 매장 쓰기 감시(3차 교차검증) ──
+// 외래 키는 실제 마이그레이션 순서대로 만든다(계정 삭제 때 auth.users의 RI 트리거가 만든 순서로 돈다:
+//   멤버 → 직원 → 개인 숨김 → 기기 → 게시판 받는 사람). 매장 삭제는 멤버·직원·알림·숨김이 함께 지워진다.
+await db.exec(`
+  ALTER TABLE public.store_members ADD FOREIGN KEY (store_id) REFERENCES public.stores(id) ON DELETE CASCADE,
+    ADD FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+  ALTER TABLE public.employees ADD FOREIGN KEY (store_id) REFERENCES public.stores(id) ON DELETE CASCADE,
+    ADD FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
+  ALTER TABLE public.notifications ADD FOREIGN KEY (store_id) REFERENCES public.stores(id) ON DELETE CASCADE,
+    ADD FOREIGN KEY (attendance_employee_id) REFERENCES public.employees(id) ON DELETE CASCADE;
+  CREATE TABLE public.notification_dismissals(user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    notification_id uuid NOT NULL REFERENCES public.notifications(id) ON DELETE CASCADE,
+    store_id uuid NOT NULL REFERENCES public.stores(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, notification_id));
+  ALTER TABLE public.attendance_devices ADD FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+  ALTER TABLE public.notifications ADD COLUMN recipient_user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
+    ADD COLUMN board_post_id uuid, ADD COLUMN board_comment_id uuid, ADD COLUMN push_claimed_at timestamptz;`);
+const boardSql = await migration('20261205150000_store_board.sql');
+await db.exec(extract(boardSql, /ALTER TABLE public\.notifications ADD CONSTRAINT notifications_board_shape CHECK \([\s\S]*?\)\);/, 'notifications_board_shape'));
+await db.exec(extract(boardSql, /CREATE OR REPLACE FUNCTION public\.guard_board_notification_write\(\)[\s\S]*?\nEND \$\$;/, 'guard_board_notification_write'));
+await db.exec(extract(boardSql, /CREATE TRIGGER guard_board_notification_write[\s\S]*?;/, 'guard_board_notification_write trigger'));
+// 삭제 대기 매장 감시(20261114120000): 매장을 참조하는 public 표마다 RESTRICTIVE 읽기 정책과 BEFORE INSERT OR UPDATE 쓰기 감시 트리거를
+// 다는 실제 DO 블록을 그대로 돌린다(알림·직원·멤버·개인 숨김에 붙는다). 파기 중(rattle.store_purge=on)만 통과한다.
+const softDelete = await migration('20261114120000_store_soft_delete.sql');
+await db.exec(extract(softDelete, /CREATE OR REPLACE FUNCTION public\.deleted_store_ids\(\)[\s\S]*?\n\$\$;/, 'deleted_store_ids'));
+await db.exec(extract(softDelete, /CREATE OR REPLACE FUNCTION public\.guard_deleted_store_write\(\)[\s\S]*?\n\$\$;/, 'guard_deleted_store_write'));
+await db.exec(`REVOKE ALL ON FUNCTION public.deleted_store_ids() FROM PUBLIC, anon; GRANT EXECUTE ON FUNCTION public.deleted_store_ids() TO authenticated;
+  REVOKE ALL ON FUNCTION public.guard_deleted_store_write() FROM PUBLIC, anon, authenticated;`);
+await db.exec(extract(softDelete, /DO \$\$\nDECLARE r record; policy_name text; trigger_name text;[\s\S]*?\nEND \$\$;/, 'deleted store guard loop'));
+check((await db.query(`SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.tgname = 'guard_deleted_store_store_id' ORDER BY 1`)).rows
+  .map(r => r.relname), ['employees', 'notification_dismissals', 'notifications', 'store_members'], 'schema: deleted-store write guard on store tables');
+
 // ── 실제 권한 함수·관문·트리거 정의 ──
 const core = await migration('20261117150000_role_model_core.sql');
 for (const name of ['is_store_owner', 'is_store_manager', 'is_store_admin']) {
@@ -118,6 +154,11 @@ await rejects(db.exec(await migration(MIGRATION)), '20261205210000_attendance_de
 await db.exec('ROLLBACK');
 check((await db.query(`SELECT count(*)::int AS c FROM pg_trigger WHERE tgname LIKE 'track_attendance_device_%'`)).rows[0].c, 0, 'precheck: nothing created');
 await db.exec(await migration('20261205210000_attendance_device_all_stores_approval.sql'));
+// 개인 숨김 표(20261106092915)가 없어도 맨 앞에서 멈춘다(트리거가 실행 중에 실패해 합류·퇴사가 막히지 않게).
+await db.exec('ALTER TABLE public.notification_dismissals RENAME TO notification_dismissals_hidden');
+await rejects(db.exec(await migration(MIGRATION)), '20261106092915_notification_personal_dismissals.sql을 먼저 적용해 주세요', 'precheck: dismissals table required');
+await db.exec('ROLLBACK');
+await db.exec('ALTER TABLE public.notification_dismissals_hidden RENAME TO notification_dismissals');
 // 실제 합류 경로.
 const autoLink = await migration('20261019_member_employee_auto_link.sql');
 const onboarding = await migration('20261022_employee_join_onboarding.sql');
@@ -131,7 +172,7 @@ await db.exec(extract(autoLink, /CREATE TRIGGER trg_member_approve_employee[\s\S
 await db.exec(`INSERT INTO auth.users VALUES ${Object.values(U).map(u => `('${u}')`).join(', ')};`);
 for (const [sid, owner, name, deleted] of [[S.A, U.oA, 'QA-A 매장', null], [S.N, U.oN, 'QA-새 매장', null],
   [S.Own, U.selfOwner, 'QA-자기 매장', null], [S.D, U.oN, 'QA-지운 매장', '2026-12-01'], [S.A2, U.oA, 'QA-A 2호점', null],
-  [S.Own2, U.q8, 'QA-큐팔 매장', null]]) {
+  [S.Own2, U.q8, 'QA-큐팔 매장', null], [S.X, U.oN, 'QA-지울 매장', null], [S.P, U.oN, 'QA-파기할 매장', null], [S.H, U.oN, 'QA-바로 지울 매장', null]]) {
   await db.query('INSERT INTO public.stores VALUES ($1, $2, $3, $4)', [sid, owner, name, deleted]);
 }
 const member = (user, store, status, extra = {}) => db.query(`INSERT INTO public.store_members(store_id, user_id, status, applicant_name, phone)
@@ -160,6 +201,17 @@ for (const [user, name] of [[U.q1, '큐일'], [U.q2, '큐이'], [U.q3, '큐삼']
 await hireAt(U.q2, S.A2, '큐이');
 await hireAt(U.q8, S.Own2, '큐팔');
 await hireAt(U.q8, S.N, '큐팔');
+// 11(삭제 대기 매장 X): r*는 A·X 재직(r4·r7은 N도). 12(멤버 행으로 떠남)·13(개인 숨김)·14(계정 삭제·파기·바로 삭제): A·N/P/H 재직.
+for (const [user, name, extra] of [[U.r1, '알일'], [U.r2, '알이'], [U.r3, '알삼'], [U.r4, '알사', S.N], [U.r5, '알오'], [U.r6, '알육'], [U.r7, '알칠', S.N]]) {
+  await hireAt(user, S.A, name);
+  await hireAt(user, S.X, name);
+  if (extra) await hireAt(user, extra, name);
+}
+for (const [user, name, other] of [[U.m1, '엠일', S.N], [U.m2, '엠이', S.N], [U.k1, '케일', S.N], [U.k2, '케이', S.N],
+  [U.z1, '지일', S.N], [U.z2, '지이', S.P], [U.z3, '지삼', S.H]]) {
+  await hireAt(user, S.A, name);
+  await hireAt(user, other, name);
+}
 const memberId = async (user, store) => (await db.query('SELECT id FROM public.store_members WHERE store_id = $1 AND user_id = $2', [store, user])).rows[0].id;
 await db.query('INSERT INTO private.store_managers VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)',
   [S.A, await memberId(U.mA, S.A), E[`${U.mA}@${S.A}`], U.mA, S.N, await memberId(U.mN, S.N), E[`${U.mN}@${S.N}`], U.mN]);
@@ -268,8 +320,15 @@ await employee(U.p7, S.N, '칠번');
 check(await noticeAt(d7, S.N), null, '5: pending member → no notice');
 await approveMember(U.p7, S.N);
 check(await noticeAt(d7, S.N), registered(U.p7, '칠번'), '5: notice at the moment of approval');
-await member(U.p7, S.D, 'approved');
-await employee(U.p7, S.D, '칠번');
+// 삭제 대기 매장에는 쓰기 감시로 멤버·직원 행을 넣을 수 없다. 감시를 통과하는 유일한 경로(파기 중 rattle.store_purge=on)로 넣어도
+// 합류 트리거는 활성 매장이 아니라 알림을 남기지 않는다.
+await rejects(member(U.p7, S.D, 'approved'), 'STORE_DELETED', '5: deleted store refuses member rows');
+E[`${U.p7}@${S.D}`] = id(n++);
+await db.transaction(async tx => {
+  await tx.exec("SET LOCAL rattle.store_purge = 'on'");
+  await tx.query(`INSERT INTO public.store_members(store_id, user_id, status) VALUES ($1, $2, 'approved')`, [S.D, U.p7]);
+  await tx.query('INSERT INTO public.employees(id, store_id, user_id, name) VALUES ($1, $2, $3, $4)', [E[`${U.p7}@${S.D}`], S.D, U.p7, '칠번']);
+});
 check(await noticeAt(d7, S.D), null, '5: deleted store gets no notice');
 
 // ── 6. 재입사: 닫힌 알림을 다시 연다. 다른 칸 수정은 다시 열지 않는다. 열린 알림은 읽음 유지 ──
@@ -283,9 +342,13 @@ await db.query(`UPDATE public.employees SET hourly_wage = 11000, name = '일번�
 await db.query('UPDATE public.employees SET is_active = true, user_id = $2 WHERE id = $1', [E[`${U.p1}@${S.N}`], U.p1]); // 같은 값을 다시 보냄
 check((await noticeAt(d1, S.N)).resolved, true, '6: wage/name edit or same-value update does not reopen');
 await db.query(`UPDATE public.notifications SET resolved_at = NULL, is_read = true WHERE dedupe_key = $1 AND store_id = $2`, [key(d1), S.N]);
-await sys(U.oN, `UPDATE public.store_members SET status = 'pending' WHERE store_id = $1 AND user_id = $2`, [S.N, U.p1]);
-await approveMember(U.p1, S.N); // 다시 승인돼 트리거가 돌아도
+await db.query('SELECT private.notify_attendance_device_on_join($1, $2)', [S.N, U.p1]); // 합류 처리가 다시 불려도
 check([(await noticeAt(d1, S.N)).resolved, (await noticeAt(d1, S.N)).is_read], [false, true], '6: open notice untouched (read state kept)');
+// 멤버 승인이 풀리면(직원 행은 활성) 그 매장 알림이 닫히고, 다시 승인되면 안 읽은 채로 다시 열린다.
+await sys(U.oN, `UPDATE public.store_members SET status = 'pending' WHERE store_id = $1 AND user_id = $2`, [S.N, U.p1]);
+check([(await noticeAt(d1, S.N)).resolved, await sees(U.mN, d1)], [true, false], '6: member approval revoked → that store notice closed');
+await approveMember(U.p1, S.N);
+check(await noticeAt(d1, S.N), registered(U.p1, '일번님'), '6: member re-approved → reopened unread');
 
 // ── 7. 승인은 재직 기간에 묶인다: 재직이 이어지는 동안은 유지, 퇴사 후 재입사하면 이 매장 승인 기록이 지워져 다시 승인해야 켜진다 ──
 const approvalStores = deviceId => db.query('SELECT store_id FROM private.attendance_device_store_approvals WHERE device_id = $1 ORDER BY store_id', [deviceId])
@@ -418,15 +481,124 @@ check((await register(U.q8, 'QA-큐팔 다시')).status, 'active', '10g: re-regi
 check((await db.query(`SELECT count(*)::int AS c FROM pg_trigger t WHERE t.tgname = 'track_attendance_device_leave'
   AND pg_get_triggerdef(t.oid) LIKE '%UPDATE OF user_id, is_active, store_id%'`)).rows[0].c, 1, '10h: employee leave trigger limited to user_id/is_active/store_id');
 
+// ── 11. 삭제 대기 매장이 있을 때(3차 교차검증 HIGH): 알림 쓰기 감시(STORE_DELETED)에 걸려 퇴사·승인·다시 등록·거절이 막히지 않는다 ──
+const pendingOf2 = async (user, label) => { await register(user, `${label} 첫 폰`); await ageRequests(user); return (await register(user, `${label} 새 폰`)).device_id; };
+const r1d = (await register(U.r1, 'QA-알일 폰')).device_id; // 처음 등록 → A·X에 '등록됐어요'
+const r2p = await pendingOf2(U.r2, 'QA-알이');
+const r3p = await pendingOf2(U.r3, 'QA-알삼');
+const r4p = await pendingOf2(U.r4, 'QA-알사');
+const r5p = await pendingOf2(U.r5, 'QA-알오');
+const r6p = await pendingOf2(U.r6, 'QA-알육');
+const r7p = await pendingOf2(U.r7, 'QA-알칠');
+await approve(U.oA, r7p); // 삭제 전 A 승인(남은 N을 기다림)
+check([(await noticeAt(r1d, S.X))?.resolved, (await noticeAt(r2p, S.X))?.resolved], [false, false], '11: X notices exist before deletion');
+await db.query(`UPDATE public.stores SET deleted_at = now() WHERE id = $1`, [S.X]); // X 삭제 대기
+await rejects(db.query(`UPDATE public.notifications SET is_read = true WHERE store_id = $1`, [S.X]), 'STORE_DELETED', '11: guard really blocks X notice writes');
+// (c) 다른 매장(X)이 삭제 대기인 동안 A에서 퇴사 처리 → 재직이 모두 끝나 기기 해제, A 알림만 닫힘.
+await sys(U.oA, 'UPDATE public.employees SET is_active = false WHERE id = $1', [E[`${U.r1}@${S.A}`]]);
+check([await statusOf(r1d), (await noticeAt(r1d, S.A)).resolved, (await noticeAt(r1d, S.X)).resolved], ['revoked', true, false],
+  '11c: resign at A works, device revoked, X notice left as is');
+check(await sees(U.oN, r1d), false, '11c: X notice hidden while X is pending deletion');
+// (a) A 승인 → X는 필요한 매장에서 빠져 바로 켜짐.
+await approve(U.oA, r2p);
+check([await statusOf(r2p), (await noticeAt(r2p, S.A)).resolved, (await noticeAt(r2p, S.X)).resolved], ['active', true, false], '11a: approve works, X notice left');
+// (b) 다시 등록(앞 요청 대체).
+await ageRequests(U.r3);
+const r3again = await register(U.r3, 'QA-알삼 다시');
+check([r3again.status, await statusOf(r3p), (await noticeAt(r3p, S.A)).resolved, (await noticeAt(r3again.device_id, S.A))?.resolved],
+  ['pending', 'revoked', true, false], '11b: re-register works');
+// 일부 승인(N) → 아직 대기, 전부 승인(A) → 켜짐.
+await approve(U.mN, r4p);
+check([await statusOf(r4p), (await noticeAt(r4p, S.N)).resolved, (await noticeAt(r4p, S.A)).resolved], ['pending', true, false], '11: partial approval works');
+await approve(U.mA, r4p);
+check([await statusOf(r4p), (await noticeAt(r4p, S.X)).resolved], ['active', false], '11: full approval works');
+// 거절.
+await revoke(U.oA, r5p);
+check([await statusOf(r5p), (await noticeAt(r5p, S.A)).resolved], ['revoked', true], '11: reject works');
+// 합류.
+await hireAt(U.r6, S.N, '알육');
+check(await noticeAt(r6p, S.N), { ...waiting(U.r6, '알육') }, '11: join works, new store gets the request');
+// 삭제 대기 매장의 멤버 행 삭제(쓰기 감시는 INSERT·UPDATE에만 걸려 DELETE는 지나간다, 서버 쪽 정리 경로): 그 매장 알림은 건드리지 않는다.
+await db.query('DELETE FROM public.store_members WHERE store_id = $1 AND user_id = $2', [S.X, U.r2]);
+check((await noticeAt(r2p, S.X)).resolved, false, '11: member row removed at pending-deletion X works, X notice left');
+// 재직 끝(멤버 행 삭제): N 알림 닫힘, 남은 A(이미 승인)가 다시 열림. X는 그대로.
+await sys(U.oN, 'DELETE FROM public.store_members WHERE store_id = $1 AND user_id = $2', [S.N, U.r7]);
+check([(await noticeAt(r7p, S.N)).resolved, (await noticeAt(r7p, S.A)).resolved, (await noticeAt(r7p, S.X)).resolved], [true, false, false],
+  '11: leave works, A reopened');
+await approve(U.oA, r7p);
+check(await statusOf(r7p), 'active', '11: A presses again → active');
+
+// ── 12. 멤버 행 쪽으로 매장을 떠나면 그 매장 알림을 닫는다(3차 교차검증 MEDIUM) ──
+const m1p = await pendingOf2(U.m1, 'QA-엠일');
+check(await sees(U.oN, m1p), true, '12: N owner sees the request');
+await sys(U.oN, 'DELETE FROM public.store_members WHERE store_id = $1 AND user_id = $2', [S.N, U.m1]); // 직원 행은 활성인 채
+check([(await noticeAt(m1p, S.N)).resolved, await sees(U.oN, m1p), (await noticeAt(m1p, S.A)).resolved], [true, false, false],
+  '12: member row deleted → N request closed, A untouched');
+await approve(U.oA, m1p);
+check(await statusOf(m1p), 'active', '12: A alone activates (N no longer required)');
+const m2d = (await register(U.m2, 'QA-엠이 폰')).device_id; // 처음 등록 → N에 '등록됐어요'
+check((await noticeAt(m2d, S.N)).resolved, false, '12: first registration notice open at N');
+await sys(U.oN, `UPDATE public.store_members SET status = 'rejected' WHERE store_id = $1 AND user_id = $2`, [S.N, U.m2]);
+check([(await noticeAt(m2d, S.N)).resolved, (await noticeAt(m2d, S.A)).resolved], [true, false], '12: member approval revoked → active phone notice closed at N only');
+await approveMember(U.m2, S.N);
+check(await noticeAt(m2d, S.N), registered(U.m2, '엠이'), '12: re-approved at N → reopened as registered');
+
+// ── 13. 다시 연 알림은 개인 숨김을 지워 다시 보이게 한다(3차 교차검증 LOW) ──
+const noticeId = (deviceId, store) => db.query('SELECT id FROM public.notifications WHERE dedupe_key = $1 AND store_id = $2', [key(deviceId), store]).then(r => r.rows[0].id);
+const dismiss = async (user, deviceId, store) => db.query('INSERT INTO public.notification_dismissals(user_id, notification_id, store_id) VALUES ($1, $2, $3)',
+  [user, await noticeId(deviceId, store), store]);
+const dismissed = (user, deviceId, store) => db.query(`SELECT count(*)::int AS c FROM public.notification_dismissals d JOIN public.notifications n ON n.id = d.notification_id
+  WHERE d.user_id = $1 AND n.dedupe_key = $2 AND n.store_id = $3`, [user, key(deviceId), store]).then(r => r.rows[0].c);
+const k1first = (await register(U.k1, 'QA-케일 첫 폰')).device_id;
+await ageRequests(U.k1);
+const k1p = (await register(U.k1, 'QA-케일 새 폰')).device_id;
+await approve(U.oA, k1p);
+await dismiss(U.oA, k1p, S.A);
+await dismiss(U.mA, k1first, S.A); // 다른 알림의 숨김
+await db.query('UPDATE public.employees SET is_active = false WHERE id = $1', [E[`${U.k1}@${S.N}`]]); // 재직 끝 → A 다시 열림
+check([(await noticeAt(k1p, S.A)).resolved, await dismissed(U.oA, k1p, S.A), await dismissed(U.mA, k1first, S.A)], [false, 0, 1],
+  '13: leave reopen clears the dismissal of that notice only');
+const k2d = (await register(U.k2, 'QA-케이 폰')).device_id;
+await dismiss(U.mN, k2d, S.N);
+await db.query('UPDATE public.employees SET is_active = false WHERE id = $1', [E[`${U.k2}@${S.N}`]]);
+await db.query('UPDATE public.employees SET is_active = true WHERE id = $1', [E[`${U.k2}@${S.N}`]]); // 재입사 → 다시 열림
+check([(await noticeAt(k2d, S.N)).resolved, await dismissed(U.mN, k2d, S.N)], [false, 0], '13: join reopen clears the dismissal');
+
+// ── 14. 계정 삭제·매장 파기·삭제 대기 아닌 매장 바로 삭제가 오류 없이 끝난다(실제 외래 키·게시판 제약·쓰기 감시) ──
+const z1p = await pendingOf2(U.z1, 'QA-지일');
+await approve(U.oA, z1p);
+const z1emps = [E[`${U.z1}@${S.A}`], E[`${U.z1}@${S.N}`]];
+await db.query('DELETE FROM auth.users WHERE id = $1', [U.z1]);
+check([(await db.query('SELECT count(*)::int AS c FROM public.attendance_devices WHERE user_id = $1', [U.z1])).rows[0].c,
+  (await db.query('SELECT count(*)::int AS c FROM public.notifications WHERE attendance_employee_id = ANY($1::uuid[]) AND resolved_at IS NULL', [z1emps])).rows[0].c,
+  (await db.query('SELECT count(*)::int AS c FROM public.employees WHERE id = ANY($1::uuid[]) AND user_id IS NULL', [z1emps])).rows[0].c],
+  [0, 0, 2], '14: account deletion ends cleanly (devices gone, employee rows unlinked, no open notices)');
+const z2p = await pendingOf2(U.z2, 'QA-지이');
+await approve(U.oA, z2p);
+await db.query(`UPDATE public.stores SET deleted_at = now() WHERE id = $1`, [S.P]);
+await db.transaction(async tx => {
+  await tx.exec("SET LOCAL rattle.store_purge = 'on'");
+  await tx.query('DELETE FROM public.stores WHERE id = $1', [S.P]);
+});
+check([(await noticeAt(z2p, S.A)).resolved, (await db.query('SELECT count(*)::int AS c FROM private.attendance_device_store_approvals WHERE store_id = $1', [S.P])).rows[0].c],
+  [false, 0], '14: purge ends cleanly, remaining store A request reopened');
+await approve(U.oA, z2p);
+check(await statusOf(z2p), 'active', '14: after purge A activates');
+const z3p = await pendingOf2(U.z3, 'QA-지삼');
+await approve(U.oA, z3p);
+await db.query('DELETE FROM public.stores WHERE id = $1', [S.H]); // 삭제 대기 없이 바로 삭제(빈 매장 즉시 삭제 경로)
+check([(await noticeAt(z3p, S.A)).resolved, (await db.query('SELECT count(*)::int AS c FROM public.notifications WHERE store_id = $1', [S.H])).rows[0].c],
+  [false, 0], '14: direct store delete ends cleanly, A request reopened');
+
 // ── 9. 권한·search_path·트리거·재실행 ──
 check((await db.query(`SELECT p.proname, has_function_privilege('anon', p.oid, 'EXECUTE') AS anon,
     has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth, has_function_privilege('service_role', p.oid, 'EXECUTE') AS service,
     p.prosecdef AS definer, coalesce((SELECT bool_or(c LIKE 'search_path=%') FROM unnest(p.proconfig) c), false) AS pinned
   FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace
   WHERE ns.nspname = 'private' AND p.proname IN ('notify_attendance_device_on_join', 'attendance_device_join_from_employee', 'attendance_device_join_from_member',
-    'reopen_attendance_device_request_on_leave', 'attendance_device_leave_trigger')
-  ORDER BY p.proname`)).rows, ['attendance_device_join_from_employee', 'attendance_device_join_from_member', 'attendance_device_leave_trigger',
-    'notify_attendance_device_on_join', 'reopen_attendance_device_request_on_leave']
+    'reopen_attendance_device_request_on_leave', 'attendance_device_leave_from_employee', 'attendance_device_leave_from_member')
+  ORDER BY p.proname`)).rows, ['attendance_device_join_from_employee', 'attendance_device_join_from_member', 'attendance_device_leave_from_employee',
+    'attendance_device_leave_from_member', 'notify_attendance_device_on_join', 'reopen_attendance_device_request_on_leave']
   .map(proname => ({ proname, anon: false, auth: false, service: false, definer: true, pinned: true })), '9: private functions: no client EXECUTE, DEFINER, search_path');
 await rejects(as(U.oN, 'SELECT private.notify_attendance_device_on_join($1, $2)', [S.N, U.p5]), 'permission denied', '9: client cannot call the helper');
 const triggerSnapshot = async () => (await db.query(`SELECT t.tgrelid::regclass::text AS tbl, t.tgname, md5(pg_get_triggerdef(t.oid)) AS def

@@ -22,7 +22,18 @@
 --     쓰던 기기가 풀릴 때(바꾸기 승인으로 켜짐·사장 본인의 바로 바꾸기) 옛 기기의 알림도 해결 처리한다(풀린 기기 알림이 남지 않게).
 --     다른 매장에서도 일하는 사장의 바꾸기가 승인으로 켜지면 본인이 사장인 재직 매장에 '바뀌었어요'를 남긴다(그 매장 점장이 본다).
 -- 바꾸는 것: register_attendance_device·approve_attendance_device(20261204173000 정의에 위 내용만 더함),
---   list_pending_attendance_devices(반환 칸이 늘어 DROP 후 다시 만든다). revoke·상태 조회·퇴사 자동 해제는 그대로다.
+--   list_pending_attendance_devices(반환 칸이 늘어 DROP 후 다시 만든다). revoke·상태 조회는 그대로다.
+--   삭제 대기 매장 보정(3차 교차검증 HIGH): 20261114120000의 guard_deleted_store_write가 실행 역할과 상관없이 삭제 대기
+--   (deleted_at 있음) 매장의 notifications 행 INSERT·UPDATE를 STORE_DELETED로 막는다(예외는 파기 중 rattle.store_purge=on).
+--   그래서 휴대폰 알림을 해결 처리하는 UPDATE가 삭제 대기 매장 알림에 닿으면 승인·다시 등록·거절·퇴사 처리가 통째로 실패했다
+--   (다른 매장이 삭제 대기인 동안 퇴사 처리 불가 등). 알림을 고치는 곳을 모두 활성 매장 행(public.is_store_active)으로 좁힌다:
+--     private.resolve_attendance_device_notice(20261204173000 정의 + 활성 매장 조건, register·approve·revoke_attendance_device가 부른다),
+--     public.revoke_attendance_devices_on_resign(20261204181000 정의 + 두 UPDATE에 활성 매장 조건, 그 밖의 동작·해제 사유 문자열·권한 그대로),
+--     private.resolve_attendance_device_store_notices(이 파일, 넘겨받는 매장은 이미 활성 매장뿐이지만 같은 조건을 둔다).
+--   알림을 넣는 INSERT(register·approve)는 원래 활성 매장 직원 행만 고른다(ON CONFLICT DO NOTHING이어도 BEFORE 트리거는 돈다).
+--   기기 표(attendance_devices)와 승인 기록 표(private)는 매장 칸이 없거나 public 밖이라 이 감시에 걸리지 않는다.
+--   삭제 대기 매장에 남은 열린 알림은 읽기 관문(can_read_attendance_notification의 is_store_active)이 가린다. 그 매장이 복구되면
+--   열린 채로 다시 보일 수 있다(이미 켜졌거나 풀린 기기라면 누르면 '대기 중이 아님'으로 끝난다). 이는 받아들인다.
 -- 정책 문서: docs/intent/점장-권한.md 「출퇴근·근무표」 '본인 출퇴근 기기 등록·변경'.
 -- 선행 파일(적용 순서): 20261116120000_qr_attendance.sql, 20261116130000_qr_attendance_fixes.sql(attendance_member_approved),
 --   20261119131000_attendance_unprocessed_notifications.sql, 20261203160000_manager_own_schedule_device_change.sql(알림 관문),
@@ -31,10 +42,13 @@
 -- 적용 순서: 이 파일 → 20261205211000 → 20261205212000(서로 의존 없음). 앱 순서: SQL을 먼저 적용해도 된다.
 --   예전 앱은 '다른 매장을 기다리는 줄'을 '내 요청이에요'로 잘못 보여 준다(승인 단추는 없다). 새 앱(OTA)이 고친다.
 -- 자료 변경 없음(새 표는 비어 있다). 지금 승인 대기 중인 기기는 새 규칙으로 승인된다.
+-- 남는 것: 요청 당시 직원이던 매장의 소유권을 넘겨받은 뒤 그 요청이 승인으로 켜지면, 그 매장에는 같은 dedupe_key의
+--   '승인을 기다려요' 알림이 이미 있어(해결 처리된 채) '바뀌었어요'가 남지 않는다(ON CONFLICT DO NOTHING).
 -- 잠금: 함수 교체와 빈 표 생성뿐이다. 새 표의 외래 키가 stores·attendance_devices에 짧은 잠금(SHARE ROW EXCLUSIVE)을 잡는다.
 --   5초 안에 못 잡으면 멈춘다(다시 실행하면 된다). 재실행: IF NOT EXISTS / DROP IF EXISTS / CREATE OR REPLACE라 여러 번 실행해도 같은 결과다.
 -- 되돌리기: 20261204173000의 세 함수 정의를 새 보정 파일로 다시 만든다(list_pending_attendance_devices는 반환 칸이 달라
---   DROP 후 CREATE). 새 표·내부 함수는 남겨도 쓰이지 않는다.
+--   DROP 후 CREATE). 새 표·내부 함수는 남겨도 쓰이지 않는다. resolve_attendance_device_notice·revoke_attendance_devices_on_resign은
+--   되돌리지 않는다(되돌리면 삭제 대기 매장이 있을 때 다시 STORE_DELETED로 실패한다).
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -76,13 +90,62 @@ $$;
 REVOKE ALL ON FUNCTION private.attendance_device_missing_stores(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 
 -- 내부용: 이 기기의 알림을 주어진 매장에서만 해결 처리한다(행은 지우지 않는다). (store_id, dedupe_key) 고유 색인을 탄다.
+-- 삭제 대기 매장 행은 건드리지 않는다(쓰기 감시 STORE_DELETED).
 CREATE OR REPLACE FUNCTION private.resolve_attendance_device_store_notices(p_device_id uuid, p_store_ids uuid[]) RETURNS void
 LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   UPDATE public.notifications n SET resolved_at = clock_timestamp(), is_read = true
   WHERE n.store_id = ANY (p_store_ids)
-    AND n.dedupe_key = 'attendance_device_changed:' || p_device_id::text AND n.resolved_at IS NULL;
+    AND n.dedupe_key = 'attendance_device_changed:' || p_device_id::text AND n.resolved_at IS NULL
+    AND public.is_store_active(n.store_id);
 $$;
 REVOKE ALL ON FUNCTION private.resolve_attendance_device_store_notices(uuid, uuid[]) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 20261204173000 정의 + 활성 매장 조건. 삭제 대기 매장의 알림은 그대로 두고(읽기 관문이 가린다) 나머지 매장만 해결 처리한다.
+-- 권한은 원래대로(PUBLIC·anon·authenticated 회수). CREATE OR REPLACE라 기존 권한도 유지된다.
+CREATE OR REPLACE FUNCTION private.resolve_attendance_device_notice(p_device_id uuid) RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+  -- 기기 주인의 직원 행으로 좁혀 부분 색인(notifications_attendance_employee)을 탄다(알림 표 전체를 읽지 않게).
+  UPDATE public.notifications n SET resolved_at = clock_timestamp(), is_read = true
+  WHERE n.attendance_employee_id IN (
+      SELECT e.id FROM public.attendance_devices d JOIN public.employees e ON e.user_id = d.user_id WHERE d.id = p_device_id)
+    AND n.dedupe_key = 'attendance_device_changed:' || p_device_id::text AND n.resolved_at IS NULL
+    AND public.is_store_active(n.store_id);
+$$;
+REVOKE ALL ON FUNCTION private.resolve_attendance_device_notice(uuid) FROM PUBLIC, anon, authenticated;
+
+-- 퇴사 자동 해제 트리거 함수: 20261204181000 정의 그대로이고 알림 UPDATE 두 곳에만 활성 매장 조건을 더한다.
+-- (다른 매장이 삭제 대기면 '재직이 모두 끝남' 분기가 그 매장 알림을 고치려다 STORE_DELETED로 퇴사 처리 자체가 실패했다.)
+CREATE OR REPLACE FUNCTION public.revoke_attendance_devices_on_resign() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = extensions, public, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'UPDATE' THEN
+    IF (OLD.is_active, OLD.user_id) IS NOT DISTINCT FROM (NEW.is_active, NEW.user_id) THEN RETURN NEW; END IF;
+  END IF;
+  IF OLD.user_id IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('attendance_device:' || OLD.user_id::text, 0));
+    IF NOT EXISTS (SELECT 1 FROM public.employees e
+                   WHERE e.user_id = OLD.user_id AND e.is_active AND public.is_store_active(e.store_id)) THEN
+      UPDATE public.attendance_devices
+      SET status = 'revoked', revoked_at = now(), revoked_reason = '재직 관계 종료로 자동 해제'
+      WHERE user_id = OLD.user_id AND status IN ('pending', 'active');
+      -- 재직이 모두 끝났으면 그 사람의 휴대폰 알림을 모든 활성 매장에서 해결 처리한다(목록에서 빠짐, 행은 남김).
+      UPDATE public.notifications n SET resolved_at = clock_timestamp(), is_read = true
+      WHERE n.attendance_employee_id IN (SELECT e.id FROM public.employees e WHERE e.user_id = OLD.user_id)
+        AND n.type = 'attendance_device_changed' AND n.resolved_at IS NULL
+        AND public.is_store_active(n.store_id);
+    END IF;
+  END IF;
+  -- 이 직원 행이 퇴사·연결 해제되면 그 매장에 남은 휴대폰 알림도 해결 처리한다(다른 매장 재직은 그대로).
+  -- 행 삭제는 notifications.attendance_employee_id의 ON DELETE CASCADE가 알림을 함께 지운다.
+  IF TG_OP = 'UPDATE' AND (NOT NEW.is_active OR NEW.user_id IS DISTINCT FROM OLD.user_id) THEN
+    UPDATE public.notifications n SET resolved_at = clock_timestamp(), is_read = true
+    WHERE n.attendance_employee_id = OLD.id AND n.type = 'attendance_device_changed' AND n.resolved_at IS NULL
+      AND public.is_store_active(n.store_id);
+  END IF;
+  IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION public.revoke_attendance_devices_on_resign() FROM PUBLIC, anon, authenticated;
 
 -- 1) 등록·바꾸기. 20261204173000 본문 그대로이고 알림만 바꾼다:
 --    처음 등록에도 알림(PN3), 승인 대기·처음 등록 알림은 본인이 사장이 아닌 매장에만.

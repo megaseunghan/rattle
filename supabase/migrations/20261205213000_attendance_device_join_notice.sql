@@ -14,6 +14,9 @@
 --      재직이 끝나는 경로(실제 정의 확인): employees의 is_active true→false(앱 deactivateEmployee·퇴사), user_id 연결 해제·변경
 --      (관리자 연결 변경, 계정 삭제 정리), 행 삭제 / store_members의 approved에서 벗어남(상태 변경)·행 삭제(앱 멤버 내보내기, 계정 삭제).
 --      store_members의 store_id·user_id는 guard_store_member_identity가 바꾸지 못하게 막으므로 status만 본다.
+--      멤버 행 쪽으로 떠나면(직원 행은 활성인 채 멤버 행 삭제·승인 풀림) 그 매장의 그 사람 휴대폰 알림을 닫는다(3차 교차검증 MEDIUM,
+--      활성 매장일 때만). 닫지 않으면 그 매장 관리자에게 '승인을 기다려요'가 남고 누르면 ATTENDANCE_ADMIN_REQUIRED였다.
+--      직원 행 쪽(퇴사·연결 해제)은 퇴사 트리거가 그 행 알림을 이미 닫는다. 같은 매장에 다시 합류하면 합류 트리거가 다시 연다.
 -- '그 매장에서 재직 시작' = 직원 행(user_id 연결 + is_active) + 멤버 승인(attendance_member_approved) + 매장 활성 + 본인이 사장이 아님
 --   (20261205210000의 '승인이 필요한 매장'과 같은 조건). 합류 경로가 여러 개라 함수 하나가 아니라 표 트리거로 마지막 조각이 채워질 때 잡는다.
 --   확인한 실제 경로(최신 정의):
@@ -44,9 +47,12 @@
 --   (register·approve·revoke·퇴사·합류)은 멤버 행을 잠그지 않으므로(읽기만) 순환이 없다. 알림을 넣을 때 다른 매장 직원 행에 KEY SHARE를 잡는다.
 --   같은 사람의 그 직원 행을 동시에 '삭제'하는 거래가 사용자 잠금을 기다리면 교착이 될 수 있는데, 이는 register가 알림을 넣을 때도 있던
 --   모양이다(드묾, 생기면 Postgres가 한쪽을 오류로 끝내고 다시 시도하면 된다).
+--   두 사람의 직원 행 연결 계정을 동시에 맞바꾸는 드문 경우(한 문장이 X의 행을 Y로, Y의 행을 X로 바꿈, 또는 두 거래가 서로 반대로)에는
+--   퇴사·합류·재직 끝 트리거가 행마다 OLD·NEW 두 사용자 잠금을 차례로 잡으므로, 두 거래가 반대 순서로 잡으면 교착이 될 수 있다
+--   (Postgres가 한쪽을 오류로 끝내고 다시 시도하면 된다. 한 문장 안에서는 같은 거래라 교착이 없다).
 --   적용 잠금: DROP TRIGGER(IF EXISTS 포함)는 표에 ACCESS EXCLUSIVE, CREATE TRIGGER는 SHARE ROW EXCLUSIVE 잠금을 잡는다(PostgreSQL 문서·
 --   trigger.c 기준). employees·store_members에 거래가 끝날 때까지 강한 잠금이 걸리므로 사용이 적은 때 적용하고, 5초 안에 못 잡으면 멈추니
---   다시 실행한다. 선행 확인: 20261205210000(매장별 승인 기록 표)이 없으면 맨 앞에서 멈춘다.
+--   다시 실행한다. 선행 확인: 20261205210000(매장별 승인 기록 표)·20261106092915(개인 숨김 표)가 없으면 맨 앞에서 멈춘다.
 -- 알림을 넣는 방식: ON CONFLICT (store_id, dedupe_key) DO UPDATE ... WHERE notifications.resolved_at IS NOT NULL.
 --   같은 매장에 다시 들어온 경우(재입사: 퇴사 트리거가 닫아 둔 알림)를 다시 열고, 아직 열린 알림은 건드리지 않는다(읽음 상태 유지).
 --   승인은 그 재직 기간에 묶인다(사용자 결정 2026-12-05): 대기 기기가 있으면 이 매장의 승인 기록
@@ -55,6 +61,13 @@
 --   재직이 이어지는 동안(전이 없음)에는 트리거가 돌지 않아 승인 기록이 유지된다. 한 거래에서 직원 행·멤버 행 트리거가 둘 다 불려도
 --   두 번째 호출은 지울 기록이 없고 알림은 이미 열려 있어 결과가 같다(멱등). 승인 기록 행 잠금(DELETE)도 사용자 잠금 안에서만 잡는다.
 --   등록한 본인은 기존 읽기 관문(can_read_attendance_notification)으로 보지 못한다. 본인이 사장인 매장에는 알림이 없다.
+--   다시 연 알림은 같은 행을 되살리므로, 그 알림을 개인적으로 숨긴 관리자(public.notification_dismissals, 20261106092915)에게는
+--   계속 안 보였다. 다시 여는 두 곳(합류, 재직 끝)에서 다시 연 알림의 숨김 행을 지워 다시 보이게 한다(3차 교차검증 LOW).
+--   숨김 표의 삭제 대기 매장 감시는 INSERT·UPDATE에만 걸리고(DELETE는 아님), 다시 여는 대상은 활성 매장뿐이다.
+-- 삭제 대기 매장(3차 교차검증 HIGH): 20261114120000의 guard_deleted_store_write가 삭제 대기 매장 행의 INSERT·UPDATE를 막는다.
+--   이 파일이 알림을 넣거나 고치는 곳은 모두 활성 매장만 대상으로 한다(합류: is_store_active 확인, 재직 끝: 필요한 매장 = 활성 매장,
+--   멤버 행 쪽 닫기: OLD.store_id가 활성일 때만). 직원·멤버 행 자체도 같은 감시가 걸려 삭제 대기 매장에서는 이 트리거들이 돌 일이 없다
+--   (예외: 파기 중 rattle.store_purge=on, 매장 행이 이미 삭제 대기라 활성 조건에서 빠진다).
 -- 자료 변경 없음(이미 합류해 있는 사람에게 소급 알림을 만들지 않는다).
 -- 남는 것(트리거가 잡지 못하는 경로):
 --   - 소유권 이전으로 사장이 바뀐 매장: 직원으로 남은 옛 사장이 그 매장의 승인이 필요한 직원이 돼도 '등록돼 있어요'·'승인을 기다려요'
@@ -73,12 +86,16 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
--- 선행 확인: 매장별 승인 기록 표(20261205210000)가 있어야 한다.
+-- 선행 확인: 매장별 승인 기록 표(20261205210000)와 개인 숨김 표(20261106092915)가 있어야 한다.
 DO $$
 BEGIN
   IF to_regclass('private.attendance_device_store_approvals') IS NULL
      OR to_regprocedure('private.attendance_device_missing_stores(uuid,uuid)') IS NULL THEN
     RAISE EXCEPTION '20261205210000_attendance_device_all_stores_approval.sql을 먼저 적용해 주세요';
+  END IF;
+  -- 다시 연 알림의 개인 숨김을 지우는 데 쓴다(없으면 트리거가 실행 중에 실패해 합류·퇴사가 막힌다).
+  IF to_regclass('public.notification_dismissals') IS NULL THEN
+    RAISE EXCEPTION '20261106092915_notification_personal_dismissals.sql을 먼저 적용해 주세요';
   END IF;
 END $$;
 
@@ -110,16 +127,21 @@ BEGIN
     DELETE FROM private.attendance_device_store_approvals a WHERE a.device_id = pending_id AND a.store_id = p_store_id;
   END IF;
 
-  INSERT INTO public.notifications(store_id, category, type, title, message, dedupe_key, attendance_employee_id)
-  SELECT p_store_id, 'attendance', 'attendance_device_changed', x.title,
-    coalesce(nullif(btrim(emp.name), ''), '직원') || x.body, 'attendance_device_changed:' || x.device_id::text, emp.id
-  FROM (VALUES (active_id, '출퇴근 휴대폰이 등록돼 있어요', '님의 출퇴근 휴대폰이 등록돼 있어요'),
-               (pending_id, '출퇴근 휴대폰 승인을 기다려요', '님이 새 휴대폰으로 출퇴근하려고 해요. 승인해 주세요')) AS x(device_id, title, body)
-  WHERE x.device_id IS NOT NULL
-  ON CONFLICT (store_id, dedupe_key) DO UPDATE
-    SET resolved_at = NULL, is_read = false, title = excluded.title, message = excluded.message,
-        attendance_employee_id = excluded.attendance_employee_id
-    WHERE notifications.resolved_at IS NOT NULL;
+  -- 넣거나 다시 연 알림의 개인 숨김은 지운다(새로 넣은 알림은 숨김이 없어 지울 것이 없다).
+  WITH touched AS (
+    INSERT INTO public.notifications(store_id, category, type, title, message, dedupe_key, attendance_employee_id)
+    SELECT p_store_id, 'attendance', 'attendance_device_changed', x.title,
+      coalesce(nullif(btrim(emp.name), ''), '직원') || x.body, 'attendance_device_changed:' || x.device_id::text, emp.id
+    FROM (VALUES (active_id, '출퇴근 휴대폰이 등록돼 있어요', '님의 출퇴근 휴대폰이 등록돼 있어요'),
+                 (pending_id, '출퇴근 휴대폰 승인을 기다려요', '님이 새 휴대폰으로 출퇴근하려고 해요. 승인해 주세요')) AS x(device_id, title, body)
+    WHERE x.device_id IS NOT NULL
+    ON CONFLICT (store_id, dedupe_key) DO UPDATE
+      SET resolved_at = NULL, is_read = false, title = excluded.title, message = excluded.message,
+          attendance_employee_id = excluded.attendance_employee_id
+      WHERE notifications.resolved_at IS NOT NULL
+    RETURNING id
+  )
+  DELETE FROM public.notification_dismissals d USING touched t WHERE d.notification_id = t.id;
 END $$;
 REVOKE ALL ON FUNCTION private.notify_attendance_device_on_join(uuid, uuid) FROM PUBLIC, anon, authenticated, service_role;
 COMMENT ON FUNCTION private.notify_attendance_device_on_join(uuid, uuid) IS
@@ -179,31 +201,54 @@ BEGIN
   IF cardinality(required) = 0 THEN RETURN; END IF; -- 본인이 사장인 매장만 남음: 다시 등록하면 바로 켜진다.
   IF cardinality(private.attendance_device_missing_stores(pending_id, p_user_id)) > 0 THEN RETURN; END IF; -- 아직 승인할 매장이 남음.
 
-  INSERT INTO public.notifications(store_id, category, type, title, message, dedupe_key, attendance_employee_id)
-  SELECT r.store_id, 'attendance', 'attendance_device_changed', '출퇴근 휴대폰 승인을 기다려요',
-    coalesce(nullif(btrim(emp.name), ''), '직원') || '님이 새 휴대폰으로 출퇴근하려고 해요. 승인해 주세요',
-    'attendance_device_changed:' || pending_id::text, emp.id
-  FROM unnest(required) AS r(store_id)
-  CROSS JOIN LATERAL (
-    SELECT e.id, e.name FROM public.employees e
-    WHERE e.store_id = r.store_id AND e.user_id = p_user_id AND e.is_active ORDER BY e.id LIMIT 1
-  ) emp
-  ON CONFLICT (store_id, dedupe_key) DO UPDATE
-    SET resolved_at = NULL, is_read = false, title = excluded.title, message = excluded.message,
-        attendance_employee_id = excluded.attendance_employee_id
-    WHERE notifications.resolved_at IS NOT NULL;
+  -- 필요한 매장은 활성 매장뿐이다(attendance_device_required_stores). 다시 연 알림의 개인 숨김은 지운다.
+  WITH touched AS (
+    INSERT INTO public.notifications(store_id, category, type, title, message, dedupe_key, attendance_employee_id)
+    SELECT r.store_id, 'attendance', 'attendance_device_changed', '출퇴근 휴대폰 승인을 기다려요',
+      coalesce(nullif(btrim(emp.name), ''), '직원') || '님이 새 휴대폰으로 출퇴근하려고 해요. 승인해 주세요',
+      'attendance_device_changed:' || pending_id::text, emp.id
+    FROM unnest(required) AS r(store_id)
+    CROSS JOIN LATERAL (
+      SELECT e.id, e.name FROM public.employees e
+      WHERE e.store_id = r.store_id AND e.user_id = p_user_id AND e.is_active ORDER BY e.id LIMIT 1
+    ) emp
+    ON CONFLICT (store_id, dedupe_key) DO UPDATE
+      SET resolved_at = NULL, is_read = false, title = excluded.title, message = excluded.message,
+          attendance_employee_id = excluded.attendance_employee_id
+      WHERE notifications.resolved_at IS NOT NULL
+    RETURNING id
+  )
+  DELETE FROM public.notification_dismissals d USING touched t WHERE d.notification_id = t.id;
 END $$;
 REVOKE ALL ON FUNCTION private.reopen_attendance_device_request_on_leave(uuid) FROM PUBLIC, anon, authenticated, service_role;
 COMMENT ON FUNCTION private.reopen_attendance_device_request_on_leave(uuid) IS
   '재직이 끝나 필요한 매장이 줄고 남은 매장이 모두 승인했으면 그 매장들의 승인 요청 알림을 다시 연다(20261205213000)';
 
-CREATE OR REPLACE FUNCTION private.attendance_device_leave_trigger() RETURNS trigger
+-- 직원 행 쪽: 그 행 알림은 퇴사 트리거(revoke_attendance_devices_on_resign)가 이미 닫았다. 남은 매장만 다시 본다.
+CREATE OR REPLACE FUNCTION private.attendance_device_leave_from_employee() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 BEGIN
   PERFORM private.reopen_attendance_device_request_on_leave(OLD.user_id);
   RETURN NULL;
 END $$;
-REVOKE ALL ON FUNCTION private.attendance_device_leave_trigger() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION private.attendance_device_leave_from_employee() FROM PUBLIC, anon, authenticated, service_role;
+
+-- 멤버 행 쪽: 직원 행은 활성인 채 멤버 승인이 풀리거나 멤버 행이 지워졌다. 그 매장(OLD.store_id)의 그 사람 휴대폰 알림을 닫고
+-- (활성 매장일 때만, 삭제 대기 매장은 쓰기 감시가 막고 읽기 관문이 가린다), 남은 매장을 다시 본다.
+CREATE OR REPLACE FUNCTION private.attendance_device_leave_from_member() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
+BEGIN
+  IF OLD.user_id IS NOT NULL AND OLD.store_id IS NOT NULL AND public.is_store_active(OLD.store_id) THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('attendance_device:' || OLD.user_id::text, 0));
+    UPDATE public.notifications n SET resolved_at = clock_timestamp(), is_read = true
+    WHERE n.store_id = OLD.store_id
+      AND n.attendance_employee_id IN (SELECT e.id FROM public.employees e WHERE e.store_id = OLD.store_id AND e.user_id = OLD.user_id)
+      AND n.type = 'attendance_device_changed' AND n.resolved_at IS NULL;
+  END IF;
+  PERFORM private.reopen_attendance_device_request_on_leave(OLD.user_id);
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION private.attendance_device_leave_from_member() FROM PUBLIC, anon, authenticated, service_role;
 
 -- 직원 행: 재직 중이던 행의 퇴사·연결 해제/변경·삭제. 이름은 퇴사 트리거(revoke_attendance_devices_on_resign) 뒤에 돌도록 정했다.
 DROP TRIGGER IF EXISTS track_attendance_device_leave ON public.employees;
@@ -211,19 +256,19 @@ DROP TRIGGER IF EXISTS track_attendance_device_leave_delete ON public.employees;
 CREATE TRIGGER track_attendance_device_leave AFTER UPDATE OF user_id, is_active, store_id ON public.employees
   FOR EACH ROW WHEN (OLD.user_id IS NOT NULL AND OLD.is_active
     AND (NOT NEW.is_active OR NEW.user_id IS DISTINCT FROM OLD.user_id OR NEW.store_id IS DISTINCT FROM OLD.store_id))
-  EXECUTE FUNCTION private.attendance_device_leave_trigger();
+  EXECUTE FUNCTION private.attendance_device_leave_from_employee();
 CREATE TRIGGER track_attendance_device_leave_delete AFTER DELETE ON public.employees
   FOR EACH ROW WHEN (OLD.user_id IS NOT NULL AND OLD.is_active)
-  EXECUTE FUNCTION private.attendance_device_leave_trigger();
+  EXECUTE FUNCTION private.attendance_device_leave_from_employee();
 
 -- 멤버 행: 승인 상태에서 벗어남·삭제.
 DROP TRIGGER IF EXISTS track_attendance_device_leave ON public.store_members;
 DROP TRIGGER IF EXISTS track_attendance_device_leave_delete ON public.store_members;
 CREATE TRIGGER track_attendance_device_leave AFTER UPDATE OF status ON public.store_members
   FOR EACH ROW WHEN (OLD.status = 'approved' AND NEW.status IS DISTINCT FROM 'approved')
-  EXECUTE FUNCTION private.attendance_device_leave_trigger();
+  EXECUTE FUNCTION private.attendance_device_leave_from_member();
 CREATE TRIGGER track_attendance_device_leave_delete AFTER DELETE ON public.store_members
   FOR EACH ROW WHEN (OLD.status = 'approved')
-  EXECUTE FUNCTION private.attendance_device_leave_trigger();
+  EXECUTE FUNCTION private.attendance_device_leave_from_member();
 
 COMMIT;

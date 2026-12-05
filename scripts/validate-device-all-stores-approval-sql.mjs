@@ -6,6 +6,8 @@
 // 권한 함수(is_store_owner·is_store_manager·is_store_admin·is_store_active·attendance_member_approved·attendance_can_manage_user)·
 //   알림 관문·서버 전용 쓰기 감시·퇴사 자동 해제 트리거·직전 기기 RPC(20261204173000·20261204181000)는 실제 마이그레이션 정의를 쓴다.
 //   표는 축약 스키마다. 단일 연결이라 동시 트랜잭션(승인과 거절이 겹침)은 보증하지 않는다.
+// 3차 교차검증: 실제 외래 키(계정 삭제·매장 삭제 CASCADE/SET NULL), 게시판 알림 제약·감시(20261205150000), 삭제 대기 매장
+//   쓰기 감시(20261114120000의 guard_deleted_store_write와 표마다 다는 실제 DO 블록)를 붙여 STORE_DELETED 회귀를 본다.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 const { PGlite } = await import(process.env.RATTLE_PGLITE_MODULE ?? '@electric-sql/pglite');
@@ -19,8 +21,9 @@ const MIGRATION = '20261205210000_attendance_device_all_stores_approval.sql';
 const U = {
   oA: id(1), mA: id(2), fr: id(3), boss: id(4), mB: id(5), outsider: id(6), staffA: id(7),
   multi: id(11), single: id(12), twin: id(13), mover: id(14), joiner: id(15), newbie: id(16), newbie2: id(17), swapper: id(18),
+  y1: id(31), y2: id(32), y3: id(33), y4: id(34), y5: id(35), w1: id(36), w2: id(37), w3: id(38),
 };
-const S = { A: id(21), A2: id(22), F: id(23), B: id(24), O: id(25), D: id(26) };
+const S = { A: id(21), A2: id(22), F: id(23), B: id(24), O: id(25), D: id(26), Y: id(27), P: id(28), H: id(29) };
 let n = 100;
 const E = {}; // 직원 행 ID: E[`${user}@${store}`]
 let checks = 0;
@@ -65,6 +68,38 @@ await db.exec(`CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE ROLE anon; CREATE
     attendance_employee_id uuid, attendance_punch_id uuid, attendance_work_date date, resolved_at timestamptz, UNIQUE(store_id, dedupe_key));
   GRANT SELECT, INSERT, UPDATE, DELETE ON public.notifications TO authenticated;`);
 
+// ── 실제 외래 키·게시판 알림 제약·삭제 대기 매장 쓰기 감시(3차 교차검증) ──
+// 외래 키는 실제 마이그레이션 순서대로 만든다(계정 삭제 때 auth.users의 RI 트리거가 만든 순서로 돈다:
+//   멤버 → 직원 → 개인 숨김 → 기기 → 게시판 받는 사람). 매장 삭제는 멤버·직원·알림·숨김이 함께 지워진다.
+await db.exec(`
+  ALTER TABLE public.store_members ADD FOREIGN KEY (store_id) REFERENCES public.stores(id) ON DELETE CASCADE,
+    ADD FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+  ALTER TABLE public.employees ADD FOREIGN KEY (store_id) REFERENCES public.stores(id) ON DELETE CASCADE,
+    ADD FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
+  ALTER TABLE public.notifications ADD FOREIGN KEY (store_id) REFERENCES public.stores(id) ON DELETE CASCADE,
+    ADD FOREIGN KEY (attendance_employee_id) REFERENCES public.employees(id) ON DELETE CASCADE;
+  CREATE TABLE public.notification_dismissals(user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    notification_id uuid NOT NULL REFERENCES public.notifications(id) ON DELETE CASCADE,
+    store_id uuid NOT NULL REFERENCES public.stores(id) ON DELETE CASCADE, created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id, notification_id));
+  ALTER TABLE public.attendance_devices ADD FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+  ALTER TABLE public.notifications ADD COLUMN recipient_user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,
+    ADD COLUMN board_post_id uuid, ADD COLUMN board_comment_id uuid, ADD COLUMN push_claimed_at timestamptz;`);
+const boardSql = await migration('20261205150000_store_board.sql');
+await db.exec(extract(boardSql, /ALTER TABLE public\.notifications ADD CONSTRAINT notifications_board_shape CHECK \([\s\S]*?\)\);/, 'notifications_board_shape'));
+await db.exec(extract(boardSql, /CREATE OR REPLACE FUNCTION public\.guard_board_notification_write\(\)[\s\S]*?\nEND \$\$;/, 'guard_board_notification_write'));
+await db.exec(extract(boardSql, /CREATE TRIGGER guard_board_notification_write[\s\S]*?;/, 'guard_board_notification_write trigger'));
+// 삭제 대기 매장 감시(20261114120000): 매장을 참조하는 public 표마다 RESTRICTIVE 읽기 정책과 BEFORE INSERT OR UPDATE 쓰기 감시 트리거를
+// 다는 실제 DO 블록을 그대로 돌린다(알림·직원·멤버·개인 숨김에 붙는다). 파기 중(rattle.store_purge=on)만 통과한다.
+const softDelete = await migration('20261114120000_store_soft_delete.sql');
+await db.exec(extract(softDelete, /CREATE OR REPLACE FUNCTION public\.deleted_store_ids\(\)[\s\S]*?\n\$\$;/, 'deleted_store_ids'));
+await db.exec(extract(softDelete, /CREATE OR REPLACE FUNCTION public\.guard_deleted_store_write\(\)[\s\S]*?\n\$\$;/, 'guard_deleted_store_write'));
+await db.exec(`REVOKE ALL ON FUNCTION public.deleted_store_ids() FROM PUBLIC, anon; GRANT EXECUTE ON FUNCTION public.deleted_store_ids() TO authenticated;
+  REVOKE ALL ON FUNCTION public.guard_deleted_store_write() FROM PUBLIC, anon, authenticated;`);
+await db.exec(extract(softDelete, /DO \$\$\nDECLARE r record; policy_name text; trigger_name text;[\s\S]*?\nEND \$\$;/, 'deleted store guard loop'));
+check((await db.query(`SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid WHERE t.tgname = 'guard_deleted_store_store_id' ORDER BY 1`)).rows
+  .map(r => r.relname), ['employees', 'notification_dismissals', 'notifications', 'store_members'], 'schema: deleted-store write guard on store tables');
+
 // ── 실제 권한 함수·관문·트리거 정의 ──
 const core = await migration('20261117150000_role_model_core.sql');
 for (const name of ['is_store_owner', 'is_store_manager', 'is_store_admin']) {
@@ -104,7 +139,8 @@ await db.exec(await migration('20261204181000_attendance_device_notice_followups
 
 // ── 가상 자료 ──
 const stores = [[S.A, U.oA, 'QA-A 본점', null], [S.A2, U.oA, 'QA-A 2호점', null], [S.F, U.fr, 'QA-친구 매장', null],
-  [S.B, U.boss, 'QA-보스 매장', null], [S.O, U.outsider, 'QA-옆 매장', null], [S.D, U.oA, 'QA-지운 매장', '2026-12-01']];
+  [S.B, U.boss, 'QA-보스 매장', null], [S.O, U.outsider, 'QA-옆 매장', null], [S.D, U.oA, 'QA-지운 매장', null], [S.Y, U.fr, 'QA-지울 매장', null], [S.P, U.fr, 'QA-파기할 매장', null],
+  [S.H, U.fr, 'QA-바로 지울 매장', null]];
 await db.exec(`INSERT INTO auth.users VALUES ${Object.values(U).map(u => `('${u}')`).join(', ')};`);
 for (const [sid, owner, name, deleted] of stores) {
   await db.query('INSERT INTO public.stores VALUES ($1, $2, $3, $4)', [sid, owner, name, deleted]);
@@ -136,6 +172,14 @@ await hire(U.newbie2, S.F, '새직원둘', { member: 'pending' }); // 승인 안
 await hire(U.swapper, S.A, '순서');
 await hire(U.swapper, S.F, '순서');
 await hire(U.oA, S.A, '에이사장'); // 사장 본인 직원 행(사장 본인 첫 등록 확인용)
+// 13(삭제 대기 매장 Y·계정 삭제·파기·바로 삭제): A와 다른 매장 재직.
+for (const [user, name, others] of [[U.y1, '와이일', [S.Y]], [U.y2, '와이이', [S.Y]], [U.y3, '와이삼', [S.Y]], [U.y4, '와이사', [S.F, S.Y]],
+  [U.y5, '와이오', [S.Y]], [U.w1, '더블일', [S.F]], [U.w2, '더블이', [S.P]], [U.w3, '더블삼', [S.H]]]) {
+  await hire(user, S.A, name);
+  for (const other of others) await hire(user, other, name);
+}
+// D는 직원을 넣은 뒤 삭제 대기로 둔다(삭제 대기 매장에는 쓰기 감시로 직원·멤버를 넣을 수 없다).
+await db.query(`UPDATE public.stores SET deleted_at = '2026-12-01' WHERE id = $1`, [S.D]);
 const memberId = async (user, store) => (await db.query('SELECT id FROM public.store_members WHERE store_id = $1 AND user_id = $2', [store, user])).rows[0].id;
 await db.query('INSERT INTO private.store_managers VALUES ($1, $2, $3, $4), ($5, $6, $7, $8)',
   [S.A, await memberId(U.mA, S.A), E[`${U.mA}@${S.A}`], U.mA, S.B, await memberId(U.mB, S.B), E[`${U.mB}@${S.B}`], U.mB]);
@@ -380,6 +424,52 @@ check(await notices(ownerChange2.device_id), [{ store_id: S.A, title: '출퇴근
 check(await visibleKeys(U.mA).then(k => [k.includes(key(ownerChange.device_id)), k.includes(key(ownerChange2.device_id))]), [false, true],
   'manager sees only the new phone notice');
 
+// ── 13. 삭제 대기 매장이 있을 때(3차 교차검증 HIGH): 알림 쓰기 감시(STORE_DELETED)에 걸려 퇴사·승인·다시 등록·거절이 막히지 않는다 ──
+const y1d = (await register(U.y1, 'QA-와이일 폰')).device_id; // 처음 등록 → A·Y에 '등록됐어요'
+await register(U.y2, 'QA-와이이 첫 폰'); const y2p = await changeOf(U.y2, 'QA-와이이 바꾸기');
+await register(U.y3, 'QA-와이삼 첫 폰'); const y3p = await changeOf(U.y3, 'QA-와이삼 바꾸기');
+await register(U.y4, 'QA-와이사 첫 폰'); const y4p = await changeOf(U.y4, 'QA-와이사 바꾸기');
+await register(U.y5, 'QA-와이오 첫 폰'); const y5p = await changeOf(U.y5, 'QA-와이오 바꾸기');
+check((await resolvedBy(y2p))[S.Y], false, '13: Y request notice exists before deletion');
+await db.query('UPDATE public.stores SET deleted_at = now() WHERE id = $1', [S.Y]);
+await rejects(db.query('UPDATE public.notifications SET is_read = true WHERE store_id = $1', [S.Y]), 'STORE_DELETED', '13: guard really blocks Y notice writes');
+// (c) A에서 퇴사 처리(남은 재직은 삭제 대기 Y뿐 → 재직이 모두 끝남).
+await db.query('UPDATE public.employees SET is_active = false WHERE id = $1', [E[`${U.y1}@${S.A}`]]);
+check([await statusOf(y1d), await resolvedBy(y1d)], ['revoked', { [S.A]: true, [S.Y]: false }], '13c: resign at A works, Y notice left as is');
+// (a) A 승인 → Y는 필요한 매장에서 빠져 켜짐.
+await approve(U.oA, y2p);
+check([await statusOf(y2p), await resolvedBy(y2p)], ['active', { [S.A]: true, [S.Y]: false }], '13a: approve works');
+check((await visibleKeys(U.fr)).includes(key(y2p)), false, '13a: Y notice hidden while Y is pending deletion');
+// (b) 다시 등록.
+const y3again = await changeOf(U.y3, 'QA-와이삼 다시');
+check([await statusOf(y3p), (await resolvedBy(y3p))[S.A], (await resolvedBy(y3again))[S.A]], ['revoked', true, false], '13b: re-register works');
+// 일부(F) → 대기, 전부(A) → 켜짐.
+await approve(U.fr, y4p);
+check(await statusOf(y4p), 'pending', '13: partial approval works');
+await approve(U.mA, y4p);
+check(await statusOf(y4p), 'active', '13: full approval works');
+// 거절.
+await revoke(U.oA, y5p);
+check([await statusOf(y5p), await resolvedBy(y5p)], ['revoked', { [S.A]: true, [S.Y]: false }], '13: reject works');
+// 계정 삭제·파기·삭제 대기 아닌 매장 바로 삭제(실제 외래 키·게시판 제약·쓰기 감시).
+await register(U.w1, 'QA-더블일 첫 폰'); const w1p = await changeOf(U.w1, 'QA-더블일 바꾸기');
+await approve(U.oA, w1p);
+await db.query('DELETE FROM auth.users WHERE id = $1', [U.w1]);
+check([(await notices(w1p)).length, (await db.query('SELECT count(*)::int AS c FROM public.employees WHERE user_id = $1', [U.w1])).rows[0].c,
+  (await db.query(`SELECT count(*)::int AS c FROM public.notifications WHERE attendance_employee_id = ANY($1::uuid[]) AND resolved_at IS NULL`,
+    [[E[`${U.w1}@${S.A}`], E[`${U.w1}@${S.F}`]]])).rows[0].c], [2, 0, 0], '13: account deletion ends cleanly');
+await register(U.w2, 'QA-더블이 첫 폰'); const w2p = await changeOf(U.w2, 'QA-더블이 바꾸기');
+await approve(U.oA, w2p);
+await db.query('UPDATE public.stores SET deleted_at = now() WHERE id = $1', [S.P]);
+await db.transaction(async tx => { await tx.exec("SET LOCAL rattle.store_purge = 'on'"); await tx.query('DELETE FROM public.stores WHERE id = $1', [S.P]); });
+check([(await notices(w2p)).map(x => x.store_id), await approvals(w2p)], [[S.A], [{ store_id: S.A, approved_by: U.oA }]], '13: purge ends cleanly');
+await approve(U.oA, w2p);
+check(await statusOf(w2p), 'active', '13: after purge A presses again → active');
+await register(U.w3, 'QA-더블삼 첫 폰'); const w3p = await changeOf(U.w3, 'QA-더블삼 바꾸기');
+await approve(U.oA, w3p);
+await db.query('DELETE FROM public.stores WHERE id = $1', [S.H]);
+check((await notices(w3p)).map(x => x.store_id), [S.A], '13: direct store delete ends cleanly');
+
 // ── 12. 권한·재실행 ──
 await rejects(as(U.oA, 'SELECT * FROM private.attendance_device_store_approvals'), 'permission denied', '12: approvals table not readable');
 await rejects(as(U.oA, 'SELECT private.attendance_device_required_stores($1)', [U.multi]), 'permission denied', '12: helper not callable');
@@ -404,6 +494,15 @@ check(rows(await db.query(`SELECT p.proname, p.prosecdef AS definer, coalesce((S
   FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace WHERE ns.nspname = 'private' AND (p.proname LIKE 'attendance_device_%' OR p.proname = 'resolve_attendance_device_store_notices')
   ORDER BY p.proname`)), ['attendance_device_missing_stores', 'attendance_device_required_stores', 'resolve_attendance_device_store_notices']
     .map(proname => ({ proname, definer: true, pinned: true })), '12: private helpers pinned');
+// 다시 정의한 기존 함수(삭제 대기 매장 보정): 권한·DEFINER·search_path가 원래대로다.
+check(rows(await db.query(`SELECT p.oid::regprocedure::text AS f, p.prosecdef AS definer,
+    coalesce((SELECT bool_or(c LIKE 'search_path=%') FROM unnest(p.proconfig) c), false) AS pinned,
+    has_function_privilege('anon', p.oid, 'EXECUTE') AS anon, has_function_privilege('authenticated', p.oid, 'EXECUTE') AS auth,
+    position('is_store_active(n.store_id)' in p.prosrc) > 0 AS active_only
+  FROM pg_proc p WHERE p.oid IN ('private.resolve_attendance_device_notice(uuid)'::regprocedure, 'public.revoke_attendance_devices_on_resign()'::regprocedure,
+    'private.resolve_attendance_device_store_notices(uuid,uuid[])'::regprocedure) ORDER BY 1`)),
+  ['private.resolve_attendance_device_notice(uuid)', 'private.resolve_attendance_device_store_notices(uuid,uuid[])', 'revoke_attendance_devices_on_resign()']
+    .map(f => ({ f, definer: true, pinned: true, anon: false, auth: false, active_only: true })), '12: notice writers limited to active stores, grants kept');
 check(rows(await db.query(`SELECT pg_get_function_result('public.approve_attendance_device(uuid)'::regprocedure) AS r`)), [{ r: 'void' }], '12: approve still returns void');
 check(rows(await db.query(`SELECT pg_get_function_result('public.list_pending_attendance_devices(uuid)'::regprocedure) AS r`)),
   [{ r: 'TABLE(device_id uuid, employee_id uuid, employee_name text, label text, requested_at timestamp with time zone, can_approve boolean, waiting_other_stores boolean)' }],
@@ -412,7 +511,9 @@ check(rows(await db.query(`SELECT pg_get_function_result('public.list_pending_at
 const snapshot = async () => rows(await db.query(`SELECT p.proname, md5(pg_get_functiondef(p.oid)) AS def, p.proacl::text AS acl
   FROM pg_proc p JOIN pg_namespace ns ON ns.oid = p.pronamespace
   WHERE (ns.nspname = 'public' AND p.proname IN ('register_attendance_device', 'approve_attendance_device', 'list_pending_attendance_devices'))
-     OR (ns.nspname = 'private' AND p.proname IN ('attendance_device_required_stores', 'attendance_device_missing_stores', 'resolve_attendance_device_store_notices'))
+     OR (ns.nspname = 'private' AND p.proname IN ('attendance_device_required_stores', 'attendance_device_missing_stores', 'resolve_attendance_device_store_notices',
+       'resolve_attendance_device_notice'))
+     OR (ns.nspname = 'public' AND p.proname = 'revoke_attendance_devices_on_resign')
   ORDER BY p.proname`));
 const before = { fns: await snapshot(), approvals: rows(await db.query('SELECT count(*)::int n FROM private.attendance_device_store_approvals')) };
 await db.exec(await migration(MIGRATION));
