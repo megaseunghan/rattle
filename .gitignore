@@ -21,6 +21,8 @@ expo-env.d.ts
 *.p12
 *.key
 *.mobileprovision
+# Android FCM 설정 파일(app.config.js가 GOOGLE_SERVICES_JSON 환경변수로 경로를 받는다)
+google-services.json
 
 # Metro
 .metro-health-check*

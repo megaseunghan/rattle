@@ -5,9 +5,11 @@ import * as WebBrowser from 'expo-web-browser';
 import { supabase } from '../../lib/supabase';
 import { completeAuthCallback } from '../../lib/services/authCallback';
 import { signInWithSocialProvider } from '../../lib/services/socialAuth';
+import { signInWithKakaoNative } from '../../lib/services/kakaoAuth';
 
 jest.mock('../../lib/supabase', () => ({ supabase: { auth: { signInWithOAuth: jest.fn(), signInWithIdToken: jest.fn(), updateUser: jest.fn() } } }));
 jest.mock('../../lib/services/authCallback', () => ({ completeAuthCallback: jest.fn() }));
+jest.mock('../../lib/services/kakaoAuth', () => ({ signInWithKakaoNative: jest.fn() }));
 jest.mock('expo-linking', () => ({ createURL: () => 'rattle:///' }));
 jest.mock('expo-web-browser', () => ({ openAuthSessionAsync: jest.fn() }));
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(), digestStringAsync: jest.fn(), CryptoDigestAlgorithm: { SHA256: 'SHA-256' } }));
@@ -27,10 +29,30 @@ beforeEach(() => {
   (completeAuthCallback as jest.Mock).mockResolvedValue(true);
 });
 afterAll(() => Object.defineProperty(Platform, 'OS', { value: originalOS, configurable: true }));
-it.each(['google', 'kakao'] as const)('%s도 기존 검증된 콜백으로 세션을 생성한다', async provider => {
-  expect(await signInWithSocialProvider(provider)).toBe(true);
-  expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith(expect.objectContaining({ provider, options: expect.objectContaining({ redirectTo: 'rattle:///', skipBrowserRedirect: true }) }));
+it('Google은 기존 웹 로그인과 검증된 콜백으로 세션을 생성한다', async () => {
+  expect(await signInWithSocialProvider('google')).toBe(true);
+  expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith(expect.objectContaining({ provider: 'google', options: expect.objectContaining({ redirectTo: 'rattle:///', skipBrowserRedirect: true }) }));
   expect(completeAuthCallback).toHaveBeenCalledWith('rattle:///?code=one', 'rattle:///');
+  expect(signInWithKakaoNative).not.toHaveBeenCalled();
+});
+it.each(['ios', 'android'] as const)('%s의 카카오는 웹 로그인 대신 네이티브 로그인 결과를 그대로 돌려준다', async platform => {
+  Object.defineProperty(Platform, 'OS', { value: platform, configurable: true });
+  (signInWithKakaoNative as jest.Mock).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  expect(await signInWithSocialProvider('kakao')).toBe(true);
+  expect(await signInWithSocialProvider('kakao')).toBe(false);
+  expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+  expect(WebBrowser.openAuthSessionAsync).not.toHaveBeenCalled();
+});
+it('카카오 네이티브 로그인 실패는 그대로 오류로 올린다', async () => {
+  (signInWithKakaoNative as jest.Mock).mockRejectedValue(new Error('failed'));
+  await expect(signInWithSocialProvider('kakao')).rejects.toThrow('failed');
+  expect(supabase.auth.signInWithOAuth).not.toHaveBeenCalled();
+});
+it('웹에서는 카카오도 기존 웹 로그인을 쓴다', async () => {
+  Object.defineProperty(Platform, 'OS', { value: 'web', configurable: true });
+  expect(await signInWithSocialProvider('kakao')).toBe(true);
+  expect(supabase.auth.signInWithOAuth).toHaveBeenCalledWith(expect.objectContaining({ provider: 'kakao' }));
+  expect(signInWithKakaoNative).not.toHaveBeenCalled();
 });
 it('브라우저 취소는 로그인 오류로 처리하지 않는다', async () => {
   (WebBrowser.openAuthSessionAsync as jest.Mock).mockResolvedValue({ type: 'cancel' });

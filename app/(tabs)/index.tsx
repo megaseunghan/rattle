@@ -29,9 +29,12 @@ import { scheduleRequestCards } from '../../lib/components/home/alerts/scheduleR
 import { usePendingScheduleRequestCount } from '../../lib/hooks/usePendingScheduleRequestCount';
 import { useRefreshOnReturn } from '../../lib/query/useRefreshOnReturn';
 import { useCorrectionInbox } from '../../lib/components/work/store/CorrectionInbox';
+import { useBoardSummary } from '../../lib/hooks/useBoard';
+import { boardNoticeCards } from '../../lib/components/home/alerts/boardNoticeCard';
+import { HomePushPrompt } from '../../lib/components/home/HomePushPrompt';
 
 /** 홈이 보여주는 자료. 스택 화면에서 돌아오면 이 중 오래된 활성 쿼리만 다시 받는다. */
-const HOME_SCREEN_DOMAINS = ['home-workflow', 'cleaning', 'attendance-punches', 'attendance-corrections', 'schedule', 'home-alerts', 'financial', 'employees'] as const;
+const HOME_SCREEN_DOMAINS = ['board', 'home-workflow', 'cleaning', 'attendance-punches', 'attendance-corrections', 'schedule', 'home-alerts', 'financial', 'employees'] as const;
 /** 펼친 알림 아래로 이만큼 내려가면 자동으로 접는다(확정 시안과 같은 기준). */
 const FOLD_OFFSET = 60;
 
@@ -72,6 +75,8 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
   const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
   const scheduleRequests = usePendingScheduleRequestCount(active);
   const corrections = useCorrectionInbox(active && managing);
+  // 꼭 확인할 공지가 있을 때만 알림 카드 맨 위에 한 장(게시판 A안, 2026-12-05).
+  const board = useBoardSummary(active);
 
   const today = new Date();
   const { todaySales, loadTodaySales, autoSyncOnForeground } = useTossSync();
@@ -91,6 +96,7 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
       ...(force ? [refetchNotifications()] : []),
       ...(force && canManageStore ? [scheduleRequests.refetch().catch(() => undefined)] : []),
       ...(force && managing ? [corrections.refetch().catch(() => undefined)] : []),
+      ...(force ? [board.refetch().catch(() => undefined)] : []),
       ...(canManageStore ? [loadTodaySales(force)] : []),
     ]);
   }
@@ -131,7 +137,8 @@ export function HomeScreen({ active = true }: { active?: boolean }) {
         {/* 매장 근무가 없으면(연결된 직원 기록 없음) 출퇴근 칸 대신 알림 위 인사말(S04 확정 시안). */}
         {!myEmployeeId && <HomeGreeting />}
         <HomeAlertStack active={active} refreshKey={refreshKey} todaySales={todaySales} financial={canManageStore}
-          expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={[...scheduleRequestCards(scheduleRequests.count), ...(managing ? corrections.cards : []), ...fillAlertCards(fillPrompt)]} onLayout={fold.onAlertLayout} />
+          expanded={fold.expanded} onExpandedChange={fold.setExpanded} leadingCards={[...boardNoticeCards(board.summary), ...scheduleRequestCards(scheduleRequests.count), ...(managing ? corrections.cards : []), ...fillAlertCards(fillPrompt)]} onLayout={fold.onAlertLayout} />
+        <HomePushPrompt />
         {!!myEmployeeId && <HomeAttendanceCard employeeId={myEmployeeId} employee={myEmployee} active={active} refreshKey={refreshKey} />}
         <HomeWeekSchedule active={active} refreshKey={refreshKey} />
         <DailyOperationsHome active={active} refreshKey={refreshKey} isAdmin={canManageStore}

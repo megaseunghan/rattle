@@ -8,6 +8,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AppIcon } from '../../lib/icons/AppIcon';
 import { router } from 'expo-router';
+import { goToTabsHome } from '../../lib/navigation/tabsHome';
 import { Colors } from '../../constants/colors';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { Button } from '../../lib/components/ui';
@@ -27,7 +28,8 @@ export default function PosSyncScreen() {
   // POS 연결 번호는 사장님만 정한다(권한 표 2026-12-03). 점장은 연결 상태만 본다.
   const isOwner = !!user && store?.owner_id === user.id;
   const { setup } = useLocalSearchParams<{ setup?: string }>();
-  const leave = () => setup === '1' ? router.replace('/(tabs)') : router.back();
+  // 새 매장 만들기 뒤 POS 연결(setup=1)에서 나갈 때는 아래 탭 셸로 돌아간다(셸이 두 겹 쌓이지 않게).
+  const leave = () => setup === '1' ? goToTabsHome(router) : router.back();
 
   const [status, setStatus] = useState<SyncStatus>('waiting');
   const [loadError, setLoadError] = useState(false);

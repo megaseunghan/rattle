@@ -571,7 +571,7 @@ export interface ManualSale {
 }
 
 // 알림 센터 (화면 38/52)
-export type NotificationCategory = 'attendance' | 'stock' | 'sales' | 'members';
+export type NotificationCategory = 'attendance' | 'stock' | 'sales' | 'members' | 'board';
 
 export interface HomeAlert {
   key: string;
@@ -592,6 +592,9 @@ export interface AppNotification {
   attendance_employee_id?: string | null;
   attendance_punch_id?: string | null;
   attendance_work_date?: string | null;
+  /** 게시판 알림(category 'board')이 가리키는 글·댓글. 받는 사람마다 한 줄씩 온다. */
+  board_post_id?: string | null;
+  board_comment_id?: string | null;
   resolved_at?: string | null;
   is_read: boolean;
   created_at: string;

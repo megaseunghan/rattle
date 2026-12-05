@@ -100,7 +100,7 @@ export default function VisibilitySettingsScreen() {
         <Text style={s.description}>{row.what}{row.extra ? `\n${row.extra}` : ''}</Text>
         <ChoiceList options={SCOPE_OPTIONS} selected={pick} onSelect={setPick} disabled={saving} />
         {row.shareNotice && pick && pick !== 'none' ? <View testID="visibility-share-notice" style={s.notice} accessibilityLiveRegion="polite">
-          <AppIcon name="warning-outline" size={18} color={Colors.warningStroke} accessible={false} />
+          <AppIcon name="information-circle-outline" size={18} color={Colors.gray500} accessible={false} />
           <Text style={s.noticeText}>{row.shareNotice}</Text>
         </View> : null}
         {state.outcome === 'failed' && savedKey.current === row.key ? <Text style={s.error} accessibilityRole="alert">저장하지 못했어요. 다시 시도해 주세요.</Text> : null}
@@ -118,7 +118,7 @@ const s = StyleSheet.create({
   skeletonCard: { backgroundColor: Colors.white, borderRadius: 20, paddingVertical: 4 },
   skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 16 },
   description: { fontFamily: Fonts.wantedRegular, fontSize: 14, lineHeight: 21, color: Colors.gray600 },
-  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: Colors.warningBg },
-  noticeText: { flex: 1, fontFamily: Fonts.wantedMedium, fontSize: 14, lineHeight: 21, color: Colors.gray800 },
+  notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginTop: 12, padding: 12, borderRadius: 12, backgroundColor: Colors.contextBg },
+  noticeText: { flex: 1, fontFamily: Fonts.wantedMedium, fontSize: 14, lineHeight: 21, color: Colors.gray700 },
   error: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 19, color: Colors.negative, marginTop: 8 },
 });

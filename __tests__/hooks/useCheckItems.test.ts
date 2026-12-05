@@ -4,6 +4,9 @@ import { useCheckItems } from '../../lib/components/notifications/useCheckItems'
 const mockPush = jest.fn(), mockLoad = jest.fn(), mockHomeAlerts = jest.fn();
 let mockToss: { todaySales: number; error: string | null };
 let mockManage = true, mockScheduleCount: number | null = 0;
+let mockBoardSummary: { unread_count: number; must_confirm: { id: string; title: string; created_at: string }[] } | null = null;
+const mockBoardRefetch = jest.fn().mockResolvedValue(undefined);
+jest.mock('../../lib/hooks/useBoard', () => ({ useBoardSummary: () => ({ summary: mockBoardSummary, refetch: mockBoardRefetch }) }));
 jest.mock('expo-router', () => ({ router: { push: (...args: unknown[]) => mockPush(...args) } }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 's1' }, canManageStore: mockManage, canReadFinancials: true }) }));
 jest.mock('../../lib/hooks/useTossSync', () => ({ useTossSync: () => ({ ...mockToss, loadTodaySales: mockLoad }) }));
@@ -14,7 +17,7 @@ jest.mock('../../lib/components/home/alerts/HomeAlertStack', () => ({ TITLES: { 
 
 const stockAlert = { key: 'stock-1', kind: 'stock', message: '우유 · 2팩 남았어요', actionLabel: '재고 확인', route: '/stock', hidden: true };
 beforeEach(() => {
-  jest.clearAllMocks(); mockManage = true; mockScheduleCount = 0; mockToss = { todaySales: 120000, error: null };
+  jest.clearAllMocks(); mockManage = true; mockScheduleCount = 0; mockBoardSummary = null; mockBoardRefetch.mockResolvedValue(undefined); mockToss = { todaySales: 120000, error: null };
   mockLoad.mockResolvedValue(undefined);
   mockHomeAlerts.mockReturnValue({ allAlerts: [stockAlert], initialLoading: false, error: null, refetch: jest.fn() });
 });
@@ -47,6 +50,16 @@ it('사장·점장은 스케줄 변경 신청 카드를 맨 앞에 받는다', a
   const { result } = renderHook(() => useCheckItems(true));
   await waitFor(() => expect(mockLoad).toHaveBeenCalled());
   expect(result.current.items[0]).toEqual(expect.objectContaining({ key: 'schedule-requests', hidden: false }));
+});
+it('꼭 확인할 공지는 직원에게도 맨 앞 카드로 오고, 다시 읽을 때 함께 받는다', async () => {
+  mockManage = false; mockScheduleCount = 2;
+  mockBoardSummary = { unread_count: 1, must_confirm: [{ id: 'p1', title: '영업시간 변경', created_at: '2026-12-05T01:00:00Z' }] };
+  const { result } = renderHook(() => useCheckItems(true));
+  expect(result.current.items[0]).toEqual(expect.objectContaining({ key: 'board-must-p1', title: '꼭 확인할 공지가 있어요', hidden: false }));
+  result.current.items[0].onPress();
+  expect(mockPush).toHaveBeenCalledWith({ pathname: '/board/[id]', params: { id: 'p1' } });
+  await act(async () => { await result.current.refetch(); });
+  expect(mockBoardRefetch).toHaveBeenCalledTimes(1);
 });
 it('화면이 비활성이면 오늘 매출을 읽지 않는다', () => {
   renderHook(() => useCheckItems(false));
