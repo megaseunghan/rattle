@@ -77,13 +77,12 @@ export default function PayrollCloseScreen() {
 
   const canChange = useCallback((employee: Employee) => isOwner || (employee.user_id !== user?.id && employee.id !== access?.employee_id),
     [isOwner, user?.id, access?.employee_id]);
-  const { gap: gapFlow, rest: restFlow, record } = useCloseFlows({ yearMonth, scope, active: data.isAdmin, rows, slipGaps: gaps, employees: emp.employees,
-    payrolls: pay.payrolls, canChange, guardWrite: () => guardWrite(), refetchPayrolls: pay.refetch,
-    recalcRegular: employee => (pay.payrolls.some(p => p.employee_id === employee.id && p.year_month === yearMonth) ? pay.calculate(employee) : null) });
+  const { gap: gapFlow, gapBusy, rest: restFlow, record } = useCloseFlows({ yearMonth, scope, active: data.isAdmin, rows, slipGaps: gaps, employees: emp.employees,
+    payrolls: pay.payrolls, canChange, guardWrite: () => guardWrite(), refetchPayrolls: pay.refetch, recalculate: pay.recalculate, openWork: setWorkEmployee });
   const { notices } = usePayrollCloseNotices(yearMonth, data.isAdmin);
   const fiveOrMore = useStoreFill(store?.id ?? null, data.isAdmin).query.data?.headcount_class === 'five_or_more';
 
-  const { step, gapUnchecked } = closeStepOf(gapFlow.blocking, gapFlow.state, rows, chosen);
+  const { step, gapUnchecked } = closeStepOf(gapFlow.blocking, gapFlow.state, rows, chosen, gaps.length);
   const failed = requested ? failedToSettle(requested, rows) : [];
   const expectedOf = useCallback((row: CloseRow) => {
     const state = expected.stateOf(row.employee, row.payroll);
@@ -269,7 +268,7 @@ export default function PayrollCloseScreen() {
       {step === 'done' && <DoneCard month={month} total={data.total} count={rows.length} settledOn={settledOn} />}
       {gapUnchecked ? <GrayNote text="빠진 것을 확인하지 못했어요" action="다시 불러오기" onAction={() => { void gapFlow.refetch(); }} />
       : <GapStep state={gapFlow.state} sections={gapFlow.sections} unknownCount={gapFlow.unknownCount} remaining={gapFlow.remaining} ownerOnly={gapFlow.ownerOnly}
-        reviewing={gapFlow.reviewing} hasAnswered={gapFlow.hasAnswered} fiveOrMore={fiveOrMore} busy={gapFlow.busy} notices={gapFlow.notices}
+        reviewing={gapFlow.reviewing} hasAnswered={gapFlow.hasAnswered} fiveOrMore={fiveOrMore} busy={gapBusy} notices={gapFlow.notices}
         slipBusyId={calcId} canChange={canChange} onFill={fill} onAnswer={gapFlow.answerGap} onStoreClosed={gapFlow.answerStoreClosed}
         onSplit={gapFlow.split} onChangeAnswer={gapFlow.openChange} onRetry={() => { void gapFlow.refetch(); void emp.refetch(true); }}
         onToggleReview={gapFlow.toggleReview} onRecord={record.open} onReapply={gapFlow.fixReapply} />}
@@ -307,7 +306,7 @@ export default function PayrollCloseScreen() {
         onClose={() => setConfirming(false)} onConfirm={() => void settle()} />
       {workEmployee && store && <WorkMinutesForm key={`${store.id}:${workEmployee.id}:${yearMonth}`} storeId={store.id} employee={workEmployee} yearMonth={yearMonth}
         payroll={pay.payrolls.find(p => p.employee_id === workEmployee.id && p.year_month === yearMonth)} onDailyApplied={pay.refetch}
-        onClose={() => setWorkEmployee(null)} onSave={(input, previous) => pay.saveWork(workEmployee, input, previous)} />}
+        onClose={() => { setWorkEmployee(null); void gapFlow.refetch(); }} onSave={(input, previous) => pay.saveWork(workEmployee, input, previous)} />}
       {infoEmployee && <EmployeeInfoContainer key={infoEmployee.id} employee={infoEmployee} store={store} canDeactivate={false}
         update={emp.update} deactivate={emp.deactivate} refresh={() => emp.refetch(true)} onClose={() => setInfoEmployee(null)} />}
     </Shell>

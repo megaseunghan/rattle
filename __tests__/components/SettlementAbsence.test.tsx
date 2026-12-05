@@ -16,7 +16,7 @@ let mockGaps: PayrollCloseGapsV2 | null = null;
 let mockGapsError: Error | null = null;
 let mockEstimates: WeeklyRestEstimateV2[] | null = [];
 let mockNotices: PayrollCloseNotices | null = null;
-const mockSettle = jest.fn(), mockCalc = jest.fn(), mockRecalc = jest.fn(), mockRefetch = jest.fn();
+const mockSettle = jest.fn(), mockCalc = jest.fn(), mockRecalc = jest.fn(), mockRecalculate = jest.fn(), mockRefetch = jest.fn();
 const mockAnswer = jest.fn(), mockAnswerClosed = jest.fn(), mockGapsRefetch = jest.fn();
 const mockConfirm = jest.fn(), mockConfirmAll = jest.fn(), mockRestRefetch = jest.fn();
 const mockPush = jest.fn();
@@ -28,7 +28,7 @@ jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: (...a: unknow
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: mockStore, user: { id: mockIsOwner ? 'owner' : 'mgr-user' }, devPreviewMode: 'self',
   currentRole: 'admin', access: { is_owner: mockIsOwner, employee_id: mockIsOwner ? null : 'mgr' } }) }));
 jest.mock('../../lib/hooks/usePayroll', () => ({ usePayroll: () => ({ payrolls: mockPayrolls, loading: false, error: null, refetch: mockRefetch,
-  calculate: (...a: unknown[]) => mockRecalc(...a), saveWork: jest.fn(), saveDeductions: jest.fn(), savingDeductions: null }) }));
+  calculate: (...a: unknown[]) => mockRecalc(...a), recalculate: (...a: unknown[]) => mockRecalculate(...a), saveWork: jest.fn(), saveDeductions: jest.fn(), savingDeductions: null }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: mockEmployees, loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() }) }));
 jest.mock('../../lib/hooks/useDailyLaborers', () => ({ useDailyLaborers: () => ({ entries: [], loading: false, error: null }) }));
 jest.mock('../../lib/components/store-fill/useStoreFill', () => ({ useStoreFill: () => ({ query: { data: {
@@ -77,6 +77,7 @@ beforeEach(() => {
   mockAnswer.mockResolvedValue(ok(null));
   mockAnswerClosed.mockResolvedValue(ok(2));
   mockRecalc.mockResolvedValue(undefined);
+  mockRecalculate.mockImplementation((_e: unknown, p: Payroll) => Promise.resolve({ ...p, revision: (p.revision ?? 0) + 1 }));
   mockGetDailyWork.mockResolvedValue([{ id: 'dw1', work_date: '2027-01-02', status: 'approved' }]);
   mockGetMyPayroll.mockImplementation((employeeId: string) => Promise.resolve(payroll(employeeId, { revision: 2, daily_work_snapshot: [] })));
   mockApply.mockImplementation((e: Employee) => Promise.resolve(payroll(e.id, { revision: 5, daily_work_snapshot: [] })));
@@ -156,6 +157,7 @@ describe('O2 답한 줄과 정규직 하루치 공제', () => {
     await act(async () => { fireEvent.press(screen.getByLabelText('빼지 않기')); });
     expect(mockAnswer).toHaveBeenCalledWith({ employeeId: 'reg', workDate: '2027-01-20', kind: 'absence_unexcused', isPaid: null, deduct: false });
     expect(mockRecalc).not.toHaveBeenCalled();
+    expect(mockRecalculate).not.toHaveBeenCalled();
   });
 
   it('하루치를 빼면 그 정규직 명세를 다시 계산한다', async () => {
@@ -165,7 +167,9 @@ describe('O2 답한 줄과 정규직 하루치 공제', () => {
     fireEvent.press(screen.getByLabelText('가상정규 1월 20일(수) 무단결근'));
     await act(async () => { fireEvent.press(screen.getByLabelText('83,871원 빼기')); });
     expect(mockAnswer).toHaveBeenCalledWith({ employeeId: 'reg', workDate: '2027-01-20', kind: 'absence_unexcused', isPaid: null, deduct: true });
-    await waitFor(() => expect(mockRecalc).toHaveBeenCalledWith(expect.objectContaining({ id: 'reg' })));
+    // 이미 있는 명세는 새로 만들지 않고(insert는 중복으로 실패) 그 명세를 revision 조건으로 다시 계산한다.
+    await waitFor(() => expect(mockRecalculate).toHaveBeenCalledWith(expect.objectContaining({ id: 'reg' }), expect.objectContaining({ id: 'p-reg' })));
+    expect(mockRecalc).not.toHaveBeenCalled();
   });
 
   it('답한 줄은 칩과 바꾸기, 유급으로 바꾸기·답 지우기를 고를 수 있다', async () => {

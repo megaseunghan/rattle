@@ -24,7 +24,8 @@ export function dailyWorkTotals(rows: DailyWorkSnapshot[]) {
 function fail(error: { message?: string }) {
   const code = error.message ?? '';
   const message = code.includes('TOTAL_MISMATCH') ? '쉰 날이나 주휴 내역이 바뀌었어요. 다시 불러온 뒤 반영해 주세요.'
-    : code.includes('PAYROLL_SETTLED_REDUCTION') ? '정산을 마친 달이라 급여가 줄어드는 변경은 직원 확인이 필요해요.'
+    // 서버는 이 코드를 정산한 달에 주휴만 뺀 세전을 보냈을 때 준다.
+    : code.includes('PAYROLL_SETTLED_REDUCTION') ? '정산을 마친 달이라 주휴수당을 뺄 수 없어요. 다시 불러온 뒤 넣어 주세요.'
     : code.includes('CHANGED') ? '다른 곳에서 내역이 변경됐어요. 다시 불러온 뒤 확인해 주세요.'
     : code.includes('RATE_REQUIRED') ? '해당 날짜에 적용할 시급이 없어요. 관리자에게 시급 등록을 요청해 주세요.'
     : code.includes('REVIEW_REQUIRED') ? '모든 날짜의 근무시간을 확인한 뒤 월 급여에 반영해 주세요.'

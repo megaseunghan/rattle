@@ -27,8 +27,13 @@ interface Options {
 /** 다시 넣지 못한 사람과 보여 줄 이유(첫 실패). */
 export interface ReapplyOutcome { failed: Employee[]; reason: string | null }
 
-/** force: 서버가 '다시 넣어야 함'(needs_reapply)으로 알린 명세. 화면 목록·정산 완료 여부로 건너뛰지 않는다. */
-export interface ReapplyOptions { force?: boolean }
+/**
+ * 서버가 '다시 넣어야 함'(needs_reapply)으로 알린 한 명세의 결과.
+ * stale: 지금 명세가 그 줄의 명세가 아니거나 이미 정산됐다(오래된 줄로 방금 정산한 것을 풀지 않는다).
+ */
+export type ForcedOutcome = { kind: 'done' } | { kind: 'stale' } | { kind: 'failed'; reason: string | null };
+
+const NOT_DAILY = '일별 근무로 만든 명세가 아니에요. 근무시간을 확인해 주세요.';
 
 /**
  * 한 사람을 다시 넣는다. 그새 명세가 없어졌으면 null. 다시 넣으면 서버가 정산 완료를 푼다.
@@ -39,9 +44,26 @@ export interface ReapplyOptions { force?: boolean }
 async function reapplyEmployee(employee: Employee, yearMonth: string, skipSettled: boolean): Promise<{ payroll: Payroll; released: boolean } | null> {
   const current = await getMyPayroll(employee.id, yearMonth);
   if (!current?.daily_work_snapshot || (skipSettled && current.is_settled)) return null;
+  return applyCurrent(employee, yearMonth, current);
+}
+
+async function applyCurrent(employee: Employee, yearMonth: string, current: Payroll): Promise<{ payroll: Payroll; released: boolean }> {
   const rows = await getDailyWork(employee.store_id, employee.id, yearMonth);
   const saved = await applyDailyPayroll(employee, yearMonth, rows, current);
   return { payroll: saved, released: !!saved.weeklyRestReleased };
+}
+
+/** 서버가 알린 명세(payrollId)만 다시 넣는다. 일별 근무 명세가 아니면 실패(근무시간을 확인하게 한다). */
+async function reapplyForced(employee: Employee, yearMonth: string, payrollId: string): Promise<ForcedOutcome & { released?: boolean }> {
+  try {
+    const current = await getMyPayroll(employee.id, yearMonth);
+    if (!current || current.id !== payrollId || current.is_settled) return { kind: 'stale' };
+    if (!current.daily_work_snapshot) return { kind: 'failed', reason: NOT_DAILY };
+    const { released } = await applyCurrent(employee, yearMonth, current);
+    return { kind: 'done', released };
+  } catch (error) {
+    return { kind: 'failed', reason: friendlyReason(error) };
+  }
 }
 
 export function useDailyReapply(options: Options) {
@@ -55,14 +77,14 @@ export function useDailyReapply(options: Options) {
     return e.employment_type === 'part_time' && canChange(e) && hasDailySlip(payrolls, e, yearMonth);
   }, []);
 
-  const many = useCallback(async (employees: readonly Employee[], { force = false }: ReapplyOptions = {}): Promise<ReapplyOutcome> => {
-    const { yearMonth, canChange } = ref.current;
-    const targets = employees.filter(e => (force ? e.employment_type === 'part_time' && canChange(e) : wants(e)));
+  const many = useCallback(async (employees: readonly Employee[]): Promise<ReapplyOutcome> => {
+    const { yearMonth } = ref.current;
+    const targets = employees.filter(wants);
     const failed: Employee[] = [];
     let reason: string | null = null;
     let released = false;
     for (const employee of targets) {
-      try { released = (await reapplyEmployee(employee, yearMonth, !force))?.released || released; }
+      try { released = (await reapplyEmployee(employee, yearMonth, true))?.released || released; }
       catch (error) { failed.push(employee); reason = reason ?? friendlyReason(error); }
     }
     if (targets.length > failed.length) {
@@ -84,5 +106,14 @@ export function useDailyReapply(options: Options) {
     return result.payroll;
   }, []);
 
-  return { many, one, wants };
+  const forced = useCallback(async (employee: Employee, payrollId: string): Promise<ForcedOutcome> => {
+    const result = await reapplyForced(employee, ref.current.yearMonth, payrollId);
+    if (result.kind === 'done') {
+      try { await ref.current.onApplied(); } catch { /* 목록 실패는 화면 오류로 보인다 */ }
+      if (result.released) ref.current.onRestReleased();
+    }
+    return result;
+  }, []);
+
+  return { many, one, wants, forced };
 }

@@ -36,6 +36,11 @@ export async function validateRegularSnapshotV2(ctx) {
   // 마지막 근무일(resigned_on) 뒤 날짜는 1판·2판 모두 고정 코드로 거절한다(31일짜리 1판 = 예전 설치본).
   await rejects('v2 day after resigned_on', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH', () => insert(R3, 1341935, v2(julyDays(16).map(d => day(d)))));
   await rejects('v1 full month for a resigned employee', 'REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH', () => insert(R3, 2600000, v1(julyDays().map(d => day(d)))));
+  // 재직 중(is_active)이면 resigned_on이 남아 있어도 없는 것으로 본다(앱과 같은 규칙): 31일짜리 1판이 통과한다.
+  const R6 = id(9705);
+  await employee(R6, S, 'QA-rs-active-with-date', 'regular', { active: true, resigned: '2026-07-15' });
+  await insert(R6, 2600000, v1(julyDays().map(d => day(d))));
+  check('active employee with a leftover resigned_on: full month accepted', Number((await q("SELECT gross FROM payroll WHERE employee_id=$1", [R6]))[0].gross), 2600000);
   await rejects('v2 day after employment_end', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1173871, v2(julyDays(15).map(d => day(d)), '2026-07-14')));
   await rejects('v2 employment_end in another month', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1258065, v2(julyDays(15).map(d => day(d)), '2026-08-15')));
   await rejects('v2 without employment_start', 'INVALID_REGULAR_SNAPSHOT', () => insert(R3, 1258065, { version: 2, year_month: '2026-07', days: julyDays(15).map(d => day(d)) }));

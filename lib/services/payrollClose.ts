@@ -33,12 +33,14 @@ export const PAYROLL_CLOSE_ERROR_MESSAGES: ErrorTable = {
   WEEKLY_REST_CHANGED: '다시 불러온 뒤 다시 확인해 주세요. 근무가 바뀌었으면 급여에 다시 넣어야 해요.',
   WEEKLY_REST_INVALID: '주휴수당 금액을 다시 확인해 주세요.',
   PAYROLL_OWNER_REQUIRED: '점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.',
+  // get_paid_absence_total이 점장 본인 줄을 막을 때 쓰는 코드(뜻은 PAYROLL_OWNER_REQUIRED와 같다).
+  DAILY_WORK_FORBIDDEN: '점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.',
   PAYROLL_SETTLE_OPEN_PUNCH: '퇴근 기록이 없는 날이 있어요. 퇴근 시각을 먼저 넣어 주세요.',
   PAYROLL_SETTLE_REST_DAY_PENDING: '쉰 날을 먼저 확인해 주세요.',
 };
 
 /** 정산을 마친 달의 주휴수당을 줄이거나 풀 때 서버가 PAYROLL_SETTLED_REDUCTION으로 거절하면 보여 줄 문구. */
-export const WEEKLY_REST_REDUCTION_MESSAGE = '정산을 마친 달이라 주휴수당을 줄이려면 직원 확인이 필요해요.';
+export const WEEKLY_REST_REDUCTION_MESSAGE = '정산을 마친 달이라 주휴수당을 줄일 수 없어요.';
 const WEEKLY_REST_CONFIRM_MESSAGES: ErrorTable = { ...PAYROLL_CLOSE_ERROR_MESSAGES, PAYROLL_SETTLED_REDUCTION: WEEKLY_REST_REDUCTION_MESSAGE };
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;

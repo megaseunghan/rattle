@@ -16,7 +16,7 @@ jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: jest.fn(), re
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: mockStore, user: { id: 'owner' }, devPreviewMode: mockMode, currentRole: mockRole,
   access: { is_owner: mockIsOwner, employee_id: mockIsOwner ? null : 'mgr' } }) }));
 jest.mock('../../lib/hooks/usePayroll', () => ({ usePayroll: () => ({ payrolls: mockPayrolls, loading: false, error: null, refetch: mockRefetch,
-  calculate: jest.fn(), saveWork: jest.fn(), saveDeductions: (...a: unknown[]) => mockSaveDeductions(...a), savingDeductions: null }) }));
+  calculate: jest.fn(), recalculate: jest.fn(), saveWork: jest.fn(), saveDeductions: (...a: unknown[]) => mockSaveDeductions(...a), savingDeductions: null }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: mockEmployees, loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() }) }));
 jest.mock('../../lib/hooks/useDailyLaborers', () => ({ useDailyLaborers: () => ({ entries: [], loading: false, error: null }) }));
 jest.mock('../../lib/components/store-fill/useStoreFill', () => ({ useStoreFill: () => ({ query: { data: { payroll_close_day: 0, payday_month_offset: 1, payday_day: 10, payday_holiday_rule: 'before' } } }) }));

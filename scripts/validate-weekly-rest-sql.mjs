@@ -167,6 +167,8 @@ export async function validateWeeklyRest(ctx) {
   await rejects('settled month: lowering the current weekly rest', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, ps.revision, 100000, true, 865050));
   await rejects('settled month: removing the current weekly rest', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, ps.revision, null, false, 765050));
   await rejects('settled month: re-apply dropping the current weekly rest', 'PAYROLL_SETTLED_REDUCTION', () => applyMonth(ctx, users.owner, A, '2026-07', 765050, ps.revision));
+  // 주휴만 정확히 뺀 세전이 아닌 불일치(예: 유급 결근을 엇갈려 64,200을 더 넣음)는 지금처럼 합계 불일치다(다시 불러오면 풀림).
+  await rejects('settled month: other gross mismatch stays a total mismatch', 'DAILY_PAYROLL_TOTAL_MISMATCH', () => applyMonth(ctx, users.owner, A, '2026-07', 765050 + 64200, ps.revision));
   check('rejected reductions keep the settlement and weekly rest', (await q("SELECT is_settled, weekly_rest_pay::int w, revision FROM payroll WHERE id=$1", [pA.id]))[0],
     { is_settled: true, w: 141240, revision: ps.revision });
   await db.query("UPDATE payroll_daily_work SET applied_hourly_wage=11000, gross=round(330*11000/60.0) WHERE employee_id=$1 AND work_date='2026-07-18'", [A]);
@@ -181,6 +183,23 @@ export async function validateWeeklyRest(ctx) {
   check('re-apply without weekly rest clears the stale confirmation', [re.weekly_rest_pay, re.weekly_rest_snapshot, Number(re.gross)], [null, null, 766700]);
   const c5 = await confirm(users.owner, pA.id, re.revision, 142230, false, 766700 + 142230);
   check('confirm again with the new total (35,310 × 3 + 36,300 = 142,230)', Number(c5.weekly_rest_pay), 142230);
+  // 정산한 적 있는 달에서 계산이 바뀐(stale) 뒤의 확인: 7/20부터 근무표를 11~18시로 늘려 계산을 올린다(일별 근무는 그대로).
+  await kit.schedule(A, S, { 2: ['11:00', '18:00'], 4: ['11:00', '18:00'], 6: ['11:00', '18:00'] }, '2026-07-20');
+  const upEst = await est(A);
+  const up = upEst.total;
+  check('schedule change raises the estimate and marks it stale', [up > 142230, upEst.stale], [true, true]);
+  await rejects('stale settled month: editing down to 0 is refused', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, c5.revision, 0, true, 766700));
+  await rejects('stale settled month: below the old amount is refused', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, c5.revision, 142229, true, 766700 + 142229));
+  await rejects('stale settled month: removing while the calculation is above 0', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, c5.revision, null, false, 766700));
+  const c6 = await confirm(users.owner, pA.id, c5.revision, up, false, 766700 + up);
+  check('stale settled month: the new calculated amount is accepted', [Number(c6.weekly_rest_pay), c6.weekly_rest_edited], [up, false]);
+  const c7 = await confirm(users.owner, pA.id, c6.revision, up + 1000, true, 766700 + up + 1000);
+  check('increase is always accepted', Number(c7.weekly_rest_pay), up + 1000);
+  // 근무표를 되돌리면 계산이 142,230으로 낮아진다: 다시 계산한 낮은 금액 그대로는 받고, 그보다 낮게 고치는 것은 거절.
+  await db.query("DELETE FROM employee_schedule_history WHERE employee_id=$1 AND valid_from='2026-07-20'", [A]);
+  await rejects('recomputed lower: editing below it is refused', 'PAYROLL_SETTLED_REDUCTION', () => confirm(users.owner, pA.id, c7.revision, 142229, true, 766700 + 142229));
+  const c8 = await confirm(users.owner, pA.id, c7.revision, 142230, false, 766700 + 142230);
+  check('recomputed lower amount is accepted as calculated', [Number(c8.weekly_rest_pay), (await est(A)).stale], [142230, false]);
   // 쉰 날 답(무단결근)이 바뀌어도 주휴가 걸린 달 정산이 풀린다: B 7월 명세 없이 A로 확인 — 예외 줄 추가.
   await settle(ctx, users.owner, A, '2026-07');
   await exception(A, '2026-07-01', 'absence_approved', { paid: false });

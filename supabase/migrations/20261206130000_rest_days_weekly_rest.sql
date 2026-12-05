@@ -41,7 +41,7 @@
 --   REST_DAY_INVALID·WEEKLY_REST_INVALID·INVALID_YEAR_MONTH(22023), REST_DAY_NOT_CANDIDATE(P0002),
 --   PAYROLL_SETTLED_REDUCTION·WEEKLY_REST_CHANGED(55000),
 --   REGULAR_SNAPSHOT_DEDUCTION_MISMATCH·REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH(23514) + 기존 코드(DAILY_WORK_* 등).
---   PAYROLL_SETTLED_REDUCTION은 한 번이라도 정산된 달에서 지금 계산과 같은 주휴를 줄이거나 빼는 confirm_weekly_rest·apply_daily_payroll에도 난다.
+--   PAYROLL_SETTLED_REDUCTION은 한 번이라도 정산된 달에서 주휴를 줄이거나 빼는 confirm_weekly_rest·apply_daily_payroll에도 난다.
 -- 잠금: employees·payroll에 칸·검사 추가(짧은 ACCESS EXCLUSIVE). 백필은 payroll 트리거를 이 트랜잭션 안에서만 끈다. 5초 안에 못 잡으면 멈춘다.
 -- 재실행: 칸 IF NOT EXISTS, 검사 이름 확인 뒤 추가, 함수 CREATE OR REPLACE, 트리거 DROP IF EXISTS 뒤 생성, 백필은 비어 있는 줄만.
 -- 원격 적용은 별도 승인 필요. 적용 순서: 100000 → 110000 → 120000 → 이 파일 → 140000 → 150000 → 160000.
@@ -115,6 +115,12 @@ CREATE OR REPLACE FUNCTION private.month_bounds(p_year_month text, OUT month_fro
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
   SELECT (p_year_month || '-01')::date, ((p_year_month || '-01')::date + interval '1 month - 1 day')::date
   WHERE p_year_month ~ '^\d{4}-(0[1-9]|1[0-2])$';
+$$;
+
+-- 마지막 근무일: 재직 중(is_active)이면 resigned_on이 있어도 없는 것으로 본다(앱과 같은 규칙). 퇴사일을 보는 곳은 모두 이 함수를 쓴다.
+CREATE OR REPLACE FUNCTION private.last_work_day(p_employee public.employees) RETURNS date
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp AS $$
+  SELECT CASE WHEN p_employee.is_active THEN NULL ELSE p_employee.resigned_on END;
 $$;
 
 -- 그 날짜가 수습 기간 안인지(수습 트리거 private.apply_part_time_probation과 같은 판정).
@@ -242,7 +248,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
   WHERE e.id = p_employee_id AND p_date IS NOT NULL AND p_today IS NOT NULL
     AND p_date >= private.absence_rules_start() AND p_date < p_today
     AND (e.is_active OR e.resigned_on IS NOT NULL)
-    AND p_date >= coalesce(e.joined_at, p_date) AND (e.resigned_on IS NULL OR p_date <= e.resigned_on)
+    AND p_date >= coalesce(e.joined_at, p_date) AND (private.last_work_day(e) IS NULL OR p_date <= private.last_work_day(e))
     AND s.is_working AND s.start_time IS NOT NULL AND s.end_time IS NOT NULL AND s.start_time <> s.end_time
     AND NOT EXISTS (SELECT 1 FROM public.public_holidays h WHERE h.holiday_date = p_date)
     AND NOT EXISTS (SELECT 1 FROM public.attendance_effective_punches p WHERE p.employee_id = e.id AND p.work_date = p_date)
@@ -283,23 +289,24 @@ CREATE OR REPLACE FUNCTION private.weekly_rest_for_period(p_employee_id uuid, p_
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE emp public.employees; v_start date := private.absence_rules_start(); v_join date; ws date; we date; d date;
   promised integer; basis text; known boolean; s record; actual integer; work_days integer; prev_sum integer; prev_n integer;
-  k integer; eligible boolean; wage numeric; reason text; amount numeric; result jsonb := '[]'::jsonb;
+  k integer; eligible boolean; wage numeric; reason text; amount numeric; result jsonb := '[]'::jsonb; v_end date;
 BEGIN
   SELECT * INTO emp FROM public.employees WHERE id = p_employee_id;
+  v_end := private.last_work_day(emp);
   IF emp.id IS NULL OR emp.employment_type <> 'part_time' OR p_period_start IS NULL OR p_period_end IS NULL OR p_today IS NULL
      OR p_period_end < p_period_start THEN RETURN '[]'::jsonb; END IF;
   v_join := coalesce(emp.joined_at, (emp.created_at AT TIME ZONE 'Asia/Seoul')::date);
   ws := private.week_monday(p_period_start);
   WHILE ws + 6 <= p_period_end LOOP
     we := ws + 6;
-    IF we < v_start OR we >= p_today OR we < v_join OR (emp.resigned_on IS NOT NULL AND emp.resigned_on < ws) THEN
+    IF we < v_start OR we >= p_today OR we < v_join OR (v_end IS NOT NULL AND v_end < ws) THEN
       ws := ws + 7; CONTINUE;
     END IF;
     SELECT coalesce(sum(w.worked_minutes), 0)::integer, count(*) FILTER (WHERE w.worked_minutes > 0)::integer INTO actual, work_days
       FROM public.payroll_daily_work w WHERE w.employee_id = emp.id AND w.status = 'approved' AND w.work_date BETWEEN ws AND we;
     promised := 0; known := true;
     FOR d IN SELECT g::date FROM generate_series(ws, we, interval '1 day') g LOOP
-      IF d < v_join OR (emp.resigned_on IS NOT NULL AND d > emp.resigned_on) THEN CONTINUE; END IF;
+      IF d < v_join OR (v_end IS NOT NULL AND d > v_end) THEN CONTINUE; END IF;
       SELECT * INTO s FROM private.schedule_on(emp.id, d);
       IF NOT FOUND THEN known := false; EXIT; END IF;
       IF s.is_working THEN promised := promised + private.scheduled_paid_minutes(emp.store_id, d, s.start_time, s.end_time); END IF;
@@ -325,7 +332,7 @@ BEGIN
     IF NOT FOUND THEN wage := NULL; END IF;
     reason := CASE
       WHEN emp.weekly_rest_included IS TRUE THEN 'included_in_wage'
-      WHEN emp.resigned_on IS NOT NULL AND emp.resigned_on < we THEN 'left_before_week_end'
+      WHEN v_end IS NOT NULL AND v_end < we THEN 'left_before_week_end'
       WHEN EXISTS (SELECT 1 FROM public.schedule_day_exceptions x WHERE x.employee_id = emp.id AND x.revoked_at IS NULL
         AND x.kind = 'absence_unexcused' AND x.work_date BETWEEN greatest(ws, v_start) AND we) THEN 'unexcused_absence'
       WHEN work_days = 0 THEN 'no_work'
@@ -398,7 +405,7 @@ REVOKE ALL ON FUNCTION public.validate_daily_payroll_snapshot() FROM PUBLIC,anon
 -- 일별 근무 합계를 월 명세에 반영(20261027011000 유일 정의 바탕). 바뀐 점: 유급 승인 결근 금액·예외 복사를 함께 저장하고
 -- 세전 검증을 '일별 합계 + 유급 결근(+ 유지하는 주휴)'로 한다. 더한 주휴는 지금 계산과 같고 앱이 그 금액을 포함한 세전을 보낼 때만
 -- 유지하고, 아니면 확인을 푼다(주휴는 confirm_weekly_rest로 다시 더한다). 단 주휴가 지금 계산과 같은데(바뀌지 않음) 빼려는 세전이고
--- 그 달이 한 번이라도 정산됐으면 PAYROLL_SETTLED_REDUCTION으로 막는다.
+-- 세전이 정확히 '일별 합계 + 유급 결근'이고 그 달이 한 번이라도 정산됐으면 PAYROLL_SETTLED_REDUCTION으로 막는다.
 CREATE OR REPLACE FUNCTION public.apply_daily_payroll(p_employee_id uuid,p_year_month text,p_snapshot jsonb,p_calculated jsonb,p_revision integer DEFAULT NULL)
 RETURNS public.payroll LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$
 DECLARE e public.employees; prior public.payroll; saved public.payroll; calc public.payroll; expected jsonb; minutes integer; amount numeric; deductions numeric;
@@ -418,8 +425,10 @@ BEGIN
  calc:=jsonb_populate_record(NULL::public.payroll,p_calculated);
  IF prior.weekly_rest_pay IS NOT NULL AND private.weekly_rest_is_current(prior,private.kst_today(now())) THEN
   IF calc.gross IS NOT DISTINCT FROM amount+paid+prior.weekly_rest_pay THEN keep_rest:=true;
-  -- 지금 계산과 같은 주휴를 빼는 세전은, 한 번이라도 정산된 달이면 급여를 줄이는 것이라 막는다(주휴가 바뀐 뒤면 풀린다).
-  ELSIF prior.weekly_rest_pay>0 AND private.payroll_settled_once(e.id,p_year_month) THEN RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE='55000';
+  -- 지금 계산과 같은 주휴만 정확히 뺀 세전(일별 합계 + 유급 결근)은, 한 번이라도 정산된 달이면 급여를 줄이는 것이라 막는다
+  -- (주휴가 바뀐 뒤면 풀린다). 그 밖의 불일치(유급 결근이 그사이 바뀜 등)는 아래에서 DAILY_PAYROLL_TOTAL_MISMATCH.
+  ELSIF prior.weekly_rest_pay>0 AND calc.gross IS NOT DISTINCT FROM amount+paid AND private.payroll_settled_once(e.id,p_year_month) THEN
+   RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE='55000';
   END IF;
  END IF;
  total:=amount+paid+CASE WHEN keep_rest THEN prior.weekly_rest_pay ELSE 0 END;
@@ -455,14 +464,14 @@ REVOKE ALL ON FUNCTION public.regular_snapshot_gross(jsonb,date) FROM PUBLIC,ano
 GRANT EXECUTE ON FUNCTION public.regular_snapshot_gross(jsonb,date) TO authenticated;
 
 -- 정규직 스냅샷이 지금 직원·예외와 어긋나는지(빠진 것 목록의 needs_reapply와 검증 트리거가 같이 쓴다).
---   'employment_end': 마지막 근무일(employees.resigned_on) 뒤 날짜가 days에 있음(1판·2판 모두).
+--   'employment_end': 마지막 근무일(private.last_work_day — 재직 중이면 없음) 뒤 날짜가 days에 있음(1판·2판 모두).
 --   'deduction': deducted 날짜 ≠ 그 직원 그 달의 살아 있는 공제 예외(deduct_pay) 날짜. 맞으면 NULL.
 CREATE OR REPLACE FUNCTION private.regular_snapshot_mismatch(p_employee_id uuid, p_year_month text, p_snapshot jsonb) RETURNS text
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
   WITH days AS (SELECT x FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p_snapshot->'days') = 'array' THEN p_snapshot->'days' ELSE '[]'::jsonb END) x)
   SELECT CASE
     WHEN EXISTS (SELECT 1 FROM days JOIN public.employees e ON e.id = p_employee_id
-      WHERE e.resigned_on IS NOT NULL AND (days.x->>'date')::date > e.resigned_on) THEN 'employment_end'
+      WHERE private.last_work_day(e) IS NOT NULL AND (days.x->>'date')::date > private.last_work_day(e)) THEN 'employment_end'
     WHEN (SELECT coalesce(array_agg((x->>'date')::date ORDER BY (x->>'date')::date), '{}') FROM days WHERE x->>'deducted' = 'true')
       IS DISTINCT FROM (SELECT coalesce(array_agg(w.work_date ORDER BY w.work_date), '{}') FROM public.schedule_day_exceptions w
         WHERE w.employee_id = p_employee_id AND w.revoked_at IS NULL AND w.deduct_pay AND to_char(w.work_date, 'YYYY-MM') = btrim(p_year_month))
@@ -660,12 +669,13 @@ BEGIN
       FROM public.schedule_day_exceptions x JOIN public.employees e ON e.id = x.employee_id AND e.store_id = p_store_id
       WHERE x.revoked_at IS NULL AND x.kind IN ('absence_approved', 'absence_unexcused', 'store_closed')
         AND x.work_date BETWEEN b.month_from AND b.month_to),
-    -- 정산 전 명세 중 지금 정산하면 막히는 것(검증 트리거와 같은 함수). daily = 파트타이머 '월 급여에 다시 반영',
+    -- 정산 전 명세 중 지금 정산하면 막히는 것(검증 트리거와 같은 함수·같은 조건, 고용 형태를 따로 보지 않음).
+    -- daily = '월 급여에 다시 반영'(일별 스냅샷 없는 예전 월 합계 명세도 그 달 일별 근무가 있으면 여기에 나온다),
     -- regular = 정규직 명세 다시 저장(공제 날짜·마지막 근무일이 지금과 다름). 주휴만 바뀐 것은 넣지 않는다.
     'needs_reapply', (SELECT coalesce(jsonb_agg(jsonb_build_object('employee_id', n.employee_id, 'payroll_id', n.id, 'kind', n.kind)
         ORDER BY n.employee_id, n.id), '[]'::jsonb)
       FROM (SELECT p.employee_id, p.id, CASE
-          WHEN e.employment_type = 'part_time' AND private.daily_payroll_needs_reapply(p) THEN 'daily'
+          WHEN private.daily_payroll_needs_reapply(p) THEN 'daily'
           WHEN p.regular_wage_snapshot IS NOT NULL AND private.regular_snapshot_mismatch(p.employee_id, p.year_month, p.regular_wage_snapshot) IS NOT NULL THEN 'regular'
         END AS kind
         FROM public.payroll p JOIN public.employees e ON e.id = p.employee_id
@@ -685,7 +695,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
   -- 대상: 근무 중인 직원, 또는 퇴사 처리했지만 마지막 근무일(resigned_on)이 있고 그날 이하인 출근(관리자가 퇴근을 넣을 수 있는 범위).
   -- resigned_on 없는 비활성 직원(예전에 뺀 사람)·마지막 근무일 뒤 출근은 고칠 길이 없으므로 묻지도 막지도 않는다.
   JOIN public.employees e ON e.id = p.employee_id AND e.employment_type = 'part_time'
-    AND (e.is_active OR (e.resigned_on IS NOT NULL AND p.work_date <= e.resigned_on))
+    AND (e.is_active OR (private.last_work_day(e) IS NOT NULL AND p.work_date <= private.last_work_day(e)))
   CROSS JOIN LATERAL public.attendance_shift_partner(p.id) pr
   WHERE (p_store_id IS NULL OR p.store_id = p_store_id) AND (p_employee_id IS NULL OR p.employee_id = p_employee_id)
     AND p.kind = 'clock_in' AND p.work_date BETWEEN greatest(p_from, private.absence_rules_start()) AND least(p_to, p_today - 1)
@@ -856,7 +866,8 @@ END $$;
 -- 주휴 확인(더하기·고치기·풀기). 앱이 새 세전으로 공제를 다시 계산해 p_calculated로 보낸다(apply_daily_payroll과 같은 모양).
 -- 명세 바탕(일별 근무·예외 복사·세전 식)이 지금과 같아야 한다(아니면 WEEKLY_REST_CHANGED → 다시 반영·다시 불러오기).
 -- p_edited=false면 금액이 서버 계산 합계와 같아야 하고, true면 0 이상 아무 금액. p_amount NULL이면 확인을 푼다.
--- 한 번이라도 정산된 달에서 지금 계산과 같은 주휴를 줄이거나 풀면 PAYROLL_SETTLED_REDUCTION(바뀐 뒤 다시 확인은 허용).
+-- 한 번이라도 정산된 달에서 더해 둔 주휴(0 초과)를 least(더해 둔 금액, 지금 계산)보다 낮추거나, 지금 계산이 0보다 큰데 풀면
+-- PAYROLL_SETTLED_REDUCTION.
 CREATE OR REPLACE FUNCTION private.confirm_weekly_rest_on(p_payroll_id uuid, p_revision integer, p_amount numeric, p_edited boolean,
   p_calculated jsonb, p_today date) RETURNS public.payroll
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
@@ -892,10 +903,11 @@ BEGIN
      OR (NOT p_edited AND p_amount <> server_total)) THEN
     RAISE EXCEPTION 'WEEKLY_REST_INVALID' USING ERRCODE = '22023';
   END IF;
-  -- 한 번이라도 정산된 달에서, 지금 계산과 같은(다시 확인할 필요 없는) 주휴를 줄이거나 푸는 것은 막는다.
-  -- 근무·답이 바뀌어 주휴가 달라진 뒤(stale)의 다시 확인은 그대로 허용한다.
-  IF pr.weekly_rest_pay IS NOT NULL AND coalesce(p_amount, 0) < pr.weekly_rest_pay AND pr.weekly_rest_snapshot IS NOT DISTINCT FROM weeks
-     AND private.payroll_settled_once(e.id, pr.year_month) THEN
+  -- 한 번이라도 정산된 달이고 더해 둔 주휴가 0보다 크면 줄이기를 막는다(늘리기는 항상 허용):
+  --   · 금액: least(더해 둔 금액, 지금 서버 계산 합계)보다 낮으면 거절(다시 계산해 낮아진 금액 그대로는 허용, 그보다 낮게 고치기는 거절).
+  --   · 풀기(NULL): 지금 서버 계산 합계가 0보다 크면 거절, 0이면 허용.
+  IF coalesce(pr.weekly_rest_pay, 0) > 0 AND private.payroll_settled_once(e.id, pr.year_month)
+     AND ((p_amount IS NULL AND server_total > 0) OR p_amount < least(pr.weekly_rest_pay, server_total)) THEN
     RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE = '55000';
   END IF;
   new_gross := daily_total + pr.paid_absence_pay + coalesce(p_amount, 0);
@@ -1006,7 +1018,7 @@ REVOKE ALL ON FUNCTION private.week_monday(date), private.month_bounds(text), pr
   private.payroll_absence_snapshot(uuid, text), private.paid_absence_total(jsonb), private.payroll_settled_once(uuid, text),
   private.rest_day_slot(uuid, date, date), private.rest_day_candidates(uuid, date, date, date),
   private.weekly_rest_for_period(uuid, date, date, date), private.weekly_rest_is_current(public.payroll, date),
-  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb),
+  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb), private.last_work_day(public.employees),
   private.guard_payroll_server_columns(), private.fill_payroll_server_columns(), private.absence_change_unsettle(),
   private.get_payroll_close_gaps_on(uuid, text, date), private.open_clock_ins(uuid, uuid, date, date, date),
   private.answer_rest_day_on(uuid, date, text, boolean, boolean, date), private.answer_store_closed_day_on(uuid, date, date),

@@ -6,11 +6,13 @@ import { queryClient as mockSharedQueryClient } from '../../lib/query/client';
 import type { Employee } from '../../types';
 
 notifyManager.setScheduler(callback => callback());
-const mockCalculate = jest.fn(), mockUpsert = jest.fn(), mockHistory = jest.fn(), mockDeducted = jest.fn();
+const mockCalculate = jest.fn(), mockUpsert = jest.fn(), mockHistory = jest.fn(), mockDeducted = jest.fn(), mockReplace = jest.fn();
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: { id: 's' }, canManageStore: true, permissionRevision: '1', access: { is_owner: true }, user: { id: 'u' } }) }));
 jest.mock('../../lib/services/payroll', () => ({
   getPayrollByMonth: jest.fn().mockResolvedValue([]), deletePayroll: jest.fn(), updatePayrollDeductions: jest.fn(), saveWorkedMinutes: jest.fn(),
   calculatePayroll: (...args: unknown[]) => mockCalculate(...args), upsertPayroll: (...args: unknown[]) => mockUpsert(...args),
+  replaceRegularPayroll: (...args: unknown[]) => mockReplace(...args),
+  REGULAR_PAYROLL_SAVE_MESSAGES: { REGULAR_SNAPSHOT_DEDUCTION_MISMATCH: '쉰 날 답이 바뀌었어요. 명세를 다시 만들어 주세요.', REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH: '마지막 근무일이 바뀌었어요. 명세를 다시 만들어 주세요.' },
   probationDayFactor: () => 1,
 }));
 jest.mock('../../lib/services/wageHistory', () => ({ getWageHistory: (...args: unknown[]) => mockHistory(...args) }));
@@ -63,5 +65,29 @@ it('정규직 명세에 마지막 근무일 뒤 날짜가 있다고 서버가 �
   const { result } = renderHook(() => usePayroll('2027-01'));
   await act(async () => {
     await expect(result.current.calculate(employee)).rejects.toThrow('마지막 근무일이 바뀌었어요');
+  });
+});
+
+describe('명세 다시 만들기(recalculate)', () => {
+  const previous = { id: 'pay', store_id: 's', employee_id: 'e', year_month: '2027-01', revision: 7, gross: 3_100_000 } as never;
+
+  it('이미 있는 명세는 새로 넣지 않고 그 명세를 바꾼다(공제 날짜 반영)', async () => {
+    mockDeducted.mockResolvedValue(['2027-01-05']);
+    mockReplace.mockImplementation(async (prev: { id: string }, value: object) => ({ ...prev, employee_id: 'e', year_month: '2027-01', ...value }));
+    const { result } = renderHook(() => usePayroll('2027-01'));
+    await act(async () => { await result.current.recalculate(employee, previous); });
+    expect(mockUpsert).not.toHaveBeenCalled();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(mockReplace.mock.calls[0][0]).toBe(previous);
+    expect(mockReplace.mock.calls[0][1].regular_wage_snapshot.version).toBe(2);
+    expect(mockCalculate.mock.calls[0][3]).toBe(3_000_000);
+  });
+
+  it('다른 직원·달의 명세면 저장하지 않는다', async () => {
+    const { result } = renderHook(() => usePayroll('2027-01'));
+    await act(async () => {
+      await expect(result.current.recalculate(employee, { ...(previous as object), year_month: '2026-12' } as never)).rejects.toThrow();
+    });
+    expect(mockReplace).not.toHaveBeenCalled();
   });
 });

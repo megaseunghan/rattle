@@ -18,11 +18,11 @@ let mockGapsError: Error | null = null;
 let mockEstimates: WeeklyRestEstimateV2[] | null = [];
 let mockRestError: Error | null = null;
 let mockNotices: PayrollCloseNotices | null = null;
-const mockSettle = jest.fn(), mockCalc = jest.fn(), mockRecalc = jest.fn(), mockRefetch = jest.fn();
+const mockSettle = jest.fn(), mockCalc = jest.fn(), mockRecalc = jest.fn(), mockRecalculate = jest.fn(), mockRefetch = jest.fn();
 const mockAnswer = jest.fn(), mockAnswerClosed = jest.fn(), mockGapsRefetch = jest.fn();
 const mockConfirm = jest.fn(), mockConfirmAll = jest.fn(), mockRestRefetch = jest.fn();
 const mockPush = jest.fn();
-const mockGetMyPayroll = jest.fn(), mockGetDailyWork = jest.fn(), mockApply = jest.fn(), mockSheet = jest.fn();
+const mockGetMyPayroll = jest.fn(), mockGetDailyWork = jest.fn(), mockApply = jest.fn(), mockSheet = jest.fn(), mockWorkForm = jest.fn();
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: (...a: unknown[]) => mockPush(...a), replace: jest.fn(), canGoBack: () => true },
@@ -30,7 +30,7 @@ jest.mock('expo-router', () => ({ router: { back: jest.fn(), push: (...a: unknow
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: mockStore, user: { id: mockIsOwner ? 'owner' : 'mgr-user' }, devPreviewMode: 'self',
   currentRole: 'admin', access: { is_owner: mockIsOwner, employee_id: mockIsOwner ? null : 'mgr' } }) }));
 jest.mock('../../lib/hooks/usePayroll', () => ({ usePayroll: () => ({ payrolls: mockPayrolls, loading: false, error: null, refetch: mockRefetch,
-  calculate: (...a: unknown[]) => mockRecalc(...a), saveWork: jest.fn(), saveDeductions: jest.fn(), savingDeductions: null }) }));
+  calculate: (...a: unknown[]) => mockRecalc(...a), recalculate: (...a: unknown[]) => mockRecalculate(...a), saveWork: jest.fn(), saveDeductions: jest.fn(), savingDeductions: null }) }));
 jest.mock('../../lib/hooks/useEmployees', () => ({ useEmployees: () => ({ employees: mockEmployees, loading: false, error: null, refetch: jest.fn(), update: jest.fn(), deactivate: jest.fn() }) }));
 jest.mock('../../lib/hooks/useDailyLaborers', () => ({ useDailyLaborers: () => ({ entries: [], loading: false, error: null }) }));
 jest.mock('../../lib/components/store-fill/useStoreFill', () => ({ useStoreFill: () => ({ query: { data: {
@@ -55,6 +55,8 @@ jest.mock('../../lib/services/dailyWork', () => ({ getDailyWork: (...a: unknown[
 jest.mock('../../lib/components/work/manual-attendance/ManualAttendanceSheet', () => ({
   ManualAttendanceSheet: (props: unknown) => { mockSheet(props); return null; } }));
 jest.mock('../../lib/services/payrollExport', () => ({ sharePayrollCsv: jest.fn() }));
+// 인건비 근무시간 패널(일별 근무·급여에 넣기)은 받은 props만 본다.
+jest.mock('../../lib/components/WorkMinutesForm', () => ({ WorkMinutesForm: (props: unknown) => { mockWorkForm(props); return null; } }));
 jest.mock('../../lib/services/accountNumbers', () => ({ maskedAccount: () => null, revealAccountNumber: jest.fn() }));
 
 const DED = { national_pension: 45_000, health_insurance: 35_000, long_term_care: 4_000, employment_insurance: 9_000, income_tax: 10_000, local_income_tax: 1_000, withholding_tax: 0 };
@@ -79,6 +81,7 @@ beforeEach(() => {
   mockAnswer.mockResolvedValue(ok(null));
   mockAnswerClosed.mockResolvedValue(ok(2));
   mockRecalc.mockResolvedValue(undefined);
+  mockRecalculate.mockImplementation((_e: unknown, p: Payroll) => Promise.resolve({ ...p, revision: (p.revision ?? 0) + 1 }));
   mockGetDailyWork.mockResolvedValue([{ id: 'dw1', work_date: '2027-01-02', status: 'approved' }]);
   mockGetMyPayroll.mockImplementation((employeeId: string) => Promise.resolve(payroll(employeeId, { revision: 2, daily_work_snapshot: [] })));
   mockApply.mockImplementation((e: Employee) => Promise.resolve(payroll(e.id, { revision: 5, daily_work_snapshot: [] })));
@@ -432,9 +435,9 @@ describe('D 퇴근 시각 넣기·기록 넣기', () => {
 });
 
 describe('교차검증 1 · 근무가 바뀐 명세(needs_reapply)', () => {
-  it('파트타이머 daily 줄은 남은 건수·막힘에 들어가고, 누르면 정산 완료 명세여도 급여에 다시 넣고 목록을 새로 받는다', async () => {
-    mockPayrolls = [payroll('reg'), dailySlip('pt', { is_settled: true })];
-    mockGetMyPayroll.mockResolvedValueOnce(dailySlip('pt', { revision: 2, is_settled: true }));
+  it('파트타이머 daily 줄은 남은 건수·막힘에 들어가고, 누르면 그 명세를 급여에 다시 넣고 목록을 새로 받는다', async () => {
+    mockPayrolls = [payroll('reg'), dailySlip('pt')];
+    mockGetMyPayroll.mockResolvedValueOnce(dailySlip('pt', { revision: 2 }));
     mockGaps = { ...EMPTY, needs_reapply: [{ employee_id: 'pt', payroll_id: 'p-pt', kind: 'daily' }] };
     render(<Settlement />);
     await waitFor(() => expect(screen.getByLabelText('가상파트 급여에 다시 넣기')).toBeTruthy());
@@ -454,7 +457,8 @@ describe('교차검증 1 · 근무가 바뀐 명세(needs_reapply)', () => {
     expect(screen.getByText('쉰 날이나 마지막 근무일이 바뀌었어요')).toBeTruthy();
     mockGapsRefetch.mockClear();
     await act(async () => { fireEvent.press(screen.getByLabelText('가상정규 명세 다시 만들기')); });
-    expect(mockRecalc).toHaveBeenCalledWith(expect.objectContaining({ id: 'reg' }));
+    expect(mockRecalculate).toHaveBeenCalledWith(expect.objectContaining({ id: 'reg' }), expect.objectContaining({ id: 'p-reg' }));
+    expect(mockRecalc).not.toHaveBeenCalled();
     expect(mockApply).not.toHaveBeenCalled();
     expect(mockGapsRefetch).toHaveBeenCalled();
   });
@@ -517,7 +521,7 @@ describe('교차검증 2·6 · 점장 본인 줄', () => {
 
 describe('교차검증 3·4 · 완료한 달·주휴 조회 실패', () => {
   it('모두 정산한 달에서 빠진 것 조회가 실패하면 완료를 보이고 다시 불러오기 한 줄을 붙인다', async () => {
-    mockPayrolls = [payroll('reg', { is_settled: true, settled_at: '2027-02-01T01:00:00Z' }), payroll('pt', { is_settled: true, settled_at: '2027-02-01T01:00:00Z' })];
+    mockPayrolls = [payroll('reg', { is_settled: true, settled_at: '2027-02-01T01:00:00Z' }), payroll('pt', { is_settled: true, settled_at: '2027-02-01T01:00:00Z', worked_minutes: 3960 })];
     mockGaps = null; mockGapsError = new Error('network');
     render(<Settlement />);
     await waitFor(() => expect(screen.getByText('빠진 것을 확인하지 못했어요')).toBeTruthy());
@@ -599,5 +603,101 @@ describe('교차검증 7·8 · 주휴 시트 거절 문구·예상 표시', () =
     fireEvent.press(screen.getByLabelText('가상파트 명세 펼치기'));
     expect(screen.getByText('예상')).toBeTruthy();
     expect(screen.getByLabelText(/^주휴수당 예상 34,690원/)).toBeTruthy();
+  });
+});
+
+describe('재검증 · 다시 넣기·다시 만들기 막다른 길', () => {
+  const dailyRow = { employee_id: 'pt', payroll_id: 'p-pt', kind: 'daily' as const };
+  const regularRow = { employee_id: 'reg', payroll_id: 'p-reg', kind: 'regular' as const };
+
+  it('정규직 다시 만들기가 revision 충돌이면 목록을 다시 받고 다시 누르라고 안내한다', async () => {
+    const { PayrollRevisionConflictError } = jest.requireActual('../../lib/services/payroll');
+    mockRecalculate.mockRejectedValueOnce(new PayrollRevisionConflictError('다른 곳에서 바뀌었어요'));
+    mockGaps = { ...EMPTY, needs_reapply: [regularRow] };
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상정규 명세 다시 만들기')).toBeTruthy());
+    mockRefetch.mockClear();
+    await act(async () => { fireEvent.press(screen.getByLabelText('가상정규 명세 다시 만들기')); });
+    expect(mockRefetch).toHaveBeenCalled();
+    expect(screen.getByText('다른 곳에서 급여가 바뀌었어요. 다시 눌러 주세요.')).toBeTruthy();
+  });
+
+  it('정규직 줄의 명세가 이미 정산됐거나 다른 명세면 다시 만들지 않고 다시 불러온다', async () => {
+    mockPayrolls = [payroll('reg', { id: 'p-reg-new' }), payroll('pt', { worked_minutes: 3960 })];
+    mockGaps = { ...EMPTY, needs_reapply: [regularRow] };
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상정규 명세 다시 만들기')).toBeTruthy());
+    mockGapsRefetch.mockClear();
+    await act(async () => { fireEvent.press(screen.getByLabelText('가상정규 명세 다시 만들기')); });
+    expect(mockRecalculate).not.toHaveBeenCalled();
+    expect(mockRecalc).not.toHaveBeenCalled();
+    expect(mockGapsRefetch).toHaveBeenCalled();
+    expect(screen.getByText('이미 처리된 명세예요. 다시 불러왔어요.')).toBeTruthy();
+  });
+
+  it.each([
+    ['정산된', { is_settled: true }],
+    ['다른', { id: 'p-pt-new' }],
+  ])('파트타이머 줄의 지금 명세가 %s 명세면 다시 넣지 않고 다시 불러온다', async (_label, extra) => {
+    mockPayrolls = [payroll('reg'), dailySlip('pt')];
+    mockGetMyPayroll.mockResolvedValueOnce(dailySlip('pt', { revision: 2, ...extra }));
+    mockGaps = { ...EMPTY, needs_reapply: [dailyRow] };
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상파트 급여에 다시 넣기')).toBeTruthy());
+    mockGapsRefetch.mockClear();
+    await act(async () => { fireEvent.press(screen.getByLabelText('가상파트 급여에 다시 넣기')); });
+    expect(mockApply).not.toHaveBeenCalled();
+    expect(mockGapsRefetch).toHaveBeenCalled();
+    expect(screen.getByText('이미 처리된 명세예요. 다시 불러왔어요.')).toBeTruthy();
+  });
+
+  it('일별 근무로 만든 명세가 아니면 실패로 알리고 [근무시간 보기]를 준다', async () => {
+    mockGetMyPayroll.mockResolvedValueOnce(payroll('pt', { revision: 2, worked_minutes: 3960 }));
+    mockGaps = { ...EMPTY, needs_reapply: [dailyRow] };
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상파트 급여에 다시 넣기')).toBeTruthy());
+    await act(async () => { fireEvent.press(screen.getByLabelText('가상파트 급여에 다시 넣기')); });
+    expect(mockApply).not.toHaveBeenCalled();
+    expect(screen.getByText(/^급여에 다시 넣지 못했어요\./)).toBeTruthy();
+    expect(screen.getByLabelText('근무시간 보기')).toBeTruthy();
+  });
+
+  it('근무시간 확인이 필요해 실패하면 [근무시간 보기]로 근무시간 패널을 열고, 닫으면 빠진 것을 새로 받는다', async () => {
+    mockPayrolls = [payroll('reg'), dailySlip('pt')];
+    mockApply.mockRejectedValueOnce(new UserFacingError('모든 날짜의 근무시간을 확인한 뒤 월 급여에 반영해 주세요.'));
+    mockGaps = { ...EMPTY, needs_reapply: [dailyRow] };
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상파트 급여에 다시 넣기')).toBeTruthy());
+    await act(async () => { fireEvent.press(screen.getByLabelText('가상파트 급여에 다시 넣기')); });
+    expect(mockWorkForm).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByLabelText('근무시간 보기'));
+    const form = mockWorkForm.mock.calls.at(-1)?.[0] as { employee: Employee; onClose: () => void };
+    expect(form.employee.id).toBe('pt');
+    mockGapsRefetch.mockClear();
+    act(() => { form.onClose(); });
+    expect(mockGapsRefetch).toHaveBeenCalled();
+  });
+
+  it('모두 정산한 달에서 조회가 실패해도 명세 없는 직원이 있으면 1단계에 그 줄과 확인 못 함을 함께 보인다', async () => {
+    mockEmployees = [...mockEmployees, employee('new', '가상신규')];
+    mockPayrolls = [payroll('reg', { is_settled: true }), payroll('pt', { is_settled: true, worked_minutes: 3960 })];
+    mockGaps = null; mockGapsError = new Error('network');
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상신규 명세 작성하기')).toBeTruthy());
+    expect(screen.getByText('빠진 것을 확인하지 못했어요')).toBeTruthy();
+    expect(screen.queryByText(/정산을 마쳤어요/)).toBeNull();
+  });
+
+  it('주휴 저장 중에는 1단계 버튼을 비활성으로 보인다', async () => {
+    mockPayrolls = [payroll('reg'), dailySlip('pt')];
+    mockEstimates = [estimate('pt', 34_690)];
+    mockGaps = { ...EMPTY, answered: [answered('reg', '2027-01-09')] };
+    mockConfirm.mockImplementation(() => new Promise(() => {}));
+    render(<Settlement />);
+    await waitFor(() => expect(screen.getByLabelText('가상파트 명세 펼치기')).toBeTruthy());
+    fireEvent.press(screen.getByLabelText('가상파트 명세 펼치기'));
+    act(() => { fireEvent.press(screen.getByLabelText('주휴수당 34,690원 더하기')); });
+    fireEvent.press(screen.getByText('다시 보기'));
+    expect(screen.getByLabelText('가상정규 1월 9일(토) 답 바꾸기').props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   });
 });

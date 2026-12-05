@@ -248,9 +248,11 @@ export function ownerOnlyClosedDates(rows: readonly CloseGapRow[], canChange: (e
  * 지금 단계. 1단계가 막혀 있으면 1단계지만, 모두 정산한 달을 다시 열었을 때 빠진 것 조회가 실패한 것은 막힘으로 보지 않는다
  * (완료를 보이고 gapUnchecked로 '확인하지 못했어요 · 다시 불러오기'를 붙인다). 새 후보가 실제로 있으면 1단계.
  */
-export function closeStepOf(blocking: boolean, gapState: 'loading' | 'error' | 'ready', rows: CloseRow[], chosen: 2 | 3 | null): { step: CloseStep; gapUnchecked: boolean } {
+export function closeStepOf(blocking: boolean, gapState: 'loading' | 'error' | 'ready', rows: CloseRow[], chosen: 2 | 3 | null,
+  slipGapCount = 0): { step: CloseStep; gapUnchecked: boolean } {
   const allSettled = rows.length > 0 && rows.every(r => r.payroll.is_settled);
-  const gapUnchecked = allSettled && gapState === 'error';
+  // 명세 없는 직원(서버 조회와 무관하게 화면이 아는 줄)이 있으면 완료로 보내지 않고 1단계에 그 줄과 '확인하지 못했어요'를 보인다.
+  const gapUnchecked = allSettled && gapState === 'error' && slipGapCount === 0;
   return { step: blocking && !gapUnchecked ? 1 : currentStep(rows, [], chosen), gapUnchecked };
 }
 

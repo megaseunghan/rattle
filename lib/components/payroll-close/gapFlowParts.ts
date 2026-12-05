@@ -4,19 +4,23 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Alert } from 'react-native';
-import type { Employee } from '../../../types';
+import type { Employee, Payroll } from '../../../types';
 import { restDayDefaultPaid, type GapRow, type RestDayGapRow, type StoreClosedGapRow } from '../../payroll/close';
+import { PayrollRevisionConflictError } from '../../services/payroll';
 import type { RestDayAnswerInput } from '../../services/payrollClose';
 import type { AbsenceSaveResult } from '../../types/payrollAbsence';
 import { getErrorMessage } from '../../utils/error';
 import { needsDeductAsk, reapplyFailedText, reapplyKey, restDayKey, type AnsweredPerson, type ReapplyRow } from './closeGapModel';
 import type { RowNotice } from './GapRows';
 import type { RestSheetTarget } from './RestDaySheet';
-import type { ReapplyOptions, ReapplyOutcome } from './useDailyReapply';
+import type { ForcedOutcome, ReapplyOutcome } from './useDailyReapply';
 
 const SAVE_FAILED = '저장하지 못했어요. 다시 시도해 주세요.';
 const RECALC_FAILED = '답은 저장했어요. 명세를 다시 계산하지 못했어요. 인건비에서 다시 계산해 주세요.';
 const BUSY_ELSEWHERE = '다른 저장이 끝난 뒤 다시 넣어 주세요.';
+const RECALC_CONFLICT = '답은 저장했어요. 다른 곳에서 급여가 바뀌어 명세를 다시 계산하지 못했어요.';
+const FIX_CONFLICT = '다른 곳에서 급여가 바뀌었어요. 다시 눌러 주세요.';
+const STALE: RowNotice = { text: '이미 처리된 명세예요. 다시 불러왔어요.', tone: 'info' };
 
 export interface GapFlowOptions {
   yearMonth: string;
@@ -27,10 +31,17 @@ export interface GapFlowOptions {
   employees: readonly Employee[];
   canChange: (employee: Employee) => boolean;
   guardWrite: () => boolean;
-  /** 정규직 명세가 있으면 다시 계산하는 약속, 없으면 null */
+  /** 정규직 명세가 있으면 그 명세를 다시 계산하는 약속(recalculate), 없으면 null */
   recalcRegular: (employee: Employee) => Promise<unknown> | null;
-  /** 파트타이머 명세를 일별 근무로 다시 넣는다(기본: 명세가 있는 사람만, force: 서버가 알린 명세) */
-  reapplyPart: (employees: readonly Employee[], options?: ReapplyOptions) => Promise<ReapplyOutcome>;
+  /** 화면이 가진 그 사람의 그 달 명세 */
+  slipOf: (employee: Employee) => Payroll | null;
+  refetchPayrolls: () => Promise<unknown>;
+  /** 명세가 있는 파트타이머를 일별 근무로 다시 넣는다(쉰 날 답·기록 뒤) */
+  reapplyPart: (employees: readonly Employee[]) => Promise<ReapplyOutcome>;
+  /** 서버가 알린 명세(payrollId)만 다시 넣는다 */
+  reapplyForced: (employee: Employee, payrollId: string) => Promise<ForcedOutcome>;
+  /** 근무시간 패널 열기(다시 넣기가 근무시간 확인 때문에 실패했을 때) */
+  openWork: (employee: Employee) => void;
   /** 답·기록 뒤 다시 넣을 사람인지(명세가 있는 파트타이머) */
   reapplyWanted: (employee: Employee) => boolean;
 }
@@ -68,23 +79,41 @@ function refreshNotice(reload: () => void): RowNotice {
   return { text: '저장됐어요. 새로고침이 필요해요', tone: 'info', action: { label: '다시 불러오기', onPress: reload } };
 }
 
-/** 정규직: 하루치 공제가 바뀌었고 명세가 있으면 다시 계산한다. 실패하면 문구, 아니면 null. */
+async function reloadPayrolls(o: GapFlowOptions): Promise<void> {
+  try { await o.refetchPayrolls(); } catch { /* 목록 실패는 화면 오류로 보인다 */ }
+}
+
+/** 정규직: 하루치 공제가 바뀌었고 명세가 있으면 다시 계산한다. 실패하면 문구, 아니면 null. revision 충돌이면 목록을 다시 받는다. */
 async function recalcNotice(o: GapFlowOptions, t: SaveTarget, input: RestDayAnswerInput): Promise<RowNotice | null> {
   if ((input.deduct ?? false) === t.previousDeduct) return null;
   const recalc = o.recalcRegular(t.employee);
   if (!recalc) return null;
-  try { await recalc; return null; } catch { return { text: RECALC_FAILED, tone: 'error' }; }
+  try { await recalc; return null; } catch (error) {
+    if (!(error instanceof PayrollRevisionConflictError)) return { text: RECALC_FAILED, tone: 'error' };
+    await reloadPayrolls(o);
+    return { text: RECALC_CONFLICT, tone: 'error' };
+  }
 }
 
-/** 서버가 알린 명세: 파트타이머는 급여에 다시 넣기, 정규직은 명세 다시 만들기. 실패 문구, 아니면 null. */
-async function fixFailure(o: GapFlowOptions, row: ReapplyRow): Promise<string | null> {
-  if (row.kind === 'daily') {
-    const { failed, reason } = await o.reapplyPart([row.employee], { force: true });
-    return failed.length ? `급여에 다시 넣지 못했어요. ${reason ?? '다시 시도해 주세요.'}` : null;
+/** 파트타이머 줄: 그 명세만 다시 넣는다. 실패하면 [근무시간 보기]로 근무시간 패널을 열 수 있게 한다. */
+async function fixDaily(o: GapFlowOptions, row: ReapplyRow): Promise<RowNotice | null> {
+  const result = await o.reapplyForced(row.employee, row.payrollId);
+  if (result.kind === 'done') return null;
+  if (result.kind === 'stale') return STALE;
+  return { text: `급여에 다시 넣지 못했어요. ${result.reason ?? '다시 시도해 주세요.'}`, tone: 'error',
+    action: { label: '근무시간 보기', onPress: () => o.openWork(row.employee) } };
+}
+
+/** 정규직 줄: 화면이 가진 명세가 그 줄의 명세이고 정산 전일 때만 다시 계산한다(오래된 줄로 정산을 풀지 않는다). */
+async function fixRegular(o: GapFlowOptions, row: ReapplyRow): Promise<RowNotice | null> {
+  const slip = o.slipOf(row.employee);
+  const recalc = slip && slip.id === row.payrollId && !slip.is_settled ? o.recalcRegular(row.employee) : null;
+  if (!recalc) { await reloadPayrolls(o); return STALE; }
+  try { await recalc; return null; } catch (error) {
+    if (!(error instanceof PayrollRevisionConflictError)) return { text: `명세를 다시 만들지 못했어요. ${getErrorMessage(error, '다시 시도해 주세요.')}`, tone: 'error' };
+    await reloadPayrolls(o);
+    return { text: FIX_CONFLICT, tone: 'error' };
   }
-  const recalc = o.recalcRegular(row.employee);
-  if (!recalc) return '명세를 다시 만들지 못했어요. 새로고침한 뒤 다시 시도해 주세요.';
-  try { await recalc; return null; } catch (error) { return `명세를 다시 만들지 못했어요. ${getErrorMessage(error, '다시 시도해 주세요.')}`; }
 }
 
 /** 급여에 다시 넣기: 답·기록 뒤(명세가 있는 사람), 서버가 알린 '다시 넣을 명세' 줄(끝나면 빠진 것을 새로 받아 줄이 사라진다). */
@@ -122,8 +151,7 @@ export function gapReapplyActions({ o, q, g, locked }: GapCtx) {
     const key = reapplyKey(row.employee.id);
     void locked(`${key}:0`, async () => {
       g.setNotice(key, null);
-      const failure = await fixFailure(o, row);
-      if (failure) g.setNotice(key, { text: failure, tone: 'error' });
+      g.setNotice(key, await (row.kind === 'daily' ? fixDaily(o, row) : fixRegular(o, row)));
       await q.refetch();
     });
   }

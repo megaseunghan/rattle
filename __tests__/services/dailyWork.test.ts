@@ -150,6 +150,6 @@ describe('검증 뒤 보완 2: 주휴 유지 판단', () => {
 
   test('정산을 마친 달이라 줄어드는 반영이면 직원 확인 문구', async () => {
     mockRpc.mockResolvedValueOnce({ data: null, error: { message: 'PAYROLL_SETTLED_REDUCTION' } });
-    await expect(applyDailyPayroll(employee, '2027-01', rows, previous)).rejects.toThrow('직원 확인이 필요해요');
+    await expect(applyDailyPayroll(employee, '2027-01', rows, previous)).rejects.toThrow('정산을 마친 달이라 주휴수당을 뺄 수 없어요. 다시 불러온 뒤 넣어 주세요.');
   });
 });

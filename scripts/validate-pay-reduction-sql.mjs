@@ -157,6 +157,16 @@ export async function validatePayReduction(ctx) {
   check('cancelled: daily work unchanged, request closed', [await daily(PR2, '2026-10-05'),
     (await q('SELECT status FROM pay_reduction_confirmations WHERE id=$1', [sent5.confirmation_id]))[0].status], [{ m: 240, g: 42800 }, 'cancelled']);
 
+  // ── 그 밖의 22023(내장 함수 오류 등)은 취소로 삼키지 않고 올린다: 적용 함수를 잠시 22023을 내는 것으로 바꿔 본다 ──
+  const sent6 = await review(users.owner, await correction(PR1, '2026-10-06', '05:00', users.owner), true, true);
+  check('PR1 10/6 reduction request', sent6.status, 'confirm_sent');
+  const [{ def }] = await q("SELECT pg_get_functiondef('private.apply_attendance_change(jsonb)'::regprocedure) def");
+  await db.exec("CREATE OR REPLACE FUNCTION private.apply_attendance_change(p_change jsonb) RETURNS uuid LANGUAGE plpgsql AS $f$ BEGIN RAISE EXCEPTION 'QA_PR_OTHER_22023' USING ERRCODE = '22023'; END $f$");
+  try {
+    await rejects('other 22023 is raised, not cancelled', 'QA_PR_OTHER_22023', () => kit.as(users.owner, "SELECT record_pay_reduction_consent($1,'전화로 동의')", [sent6.confirmation_id]));
+  } finally { await db.exec(def); }
+  check('request stays pending after the raised error', (await q('SELECT status FROM pay_reduction_confirmations WHERE id=$1', [sent6.confirmation_id]))[0].status, 'pending');
+
   // ── 권한: 관리자가 아니면 v2 함수도 예전과 같은 오류 ──
   await rejects('staff cannot record manual attendance', 'ATTENDANCE_ADMIN_REQUIRED', () => manual(users.part, PR1, 'clock_in', at('2026-10-09', '01:00')));
   console.log(`PASS pay reduction: ${kit.checks} checks (QA-20261206-ABSENCE-RULES, local PGlite, no remote).`);

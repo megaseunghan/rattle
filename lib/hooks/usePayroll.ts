@@ -7,6 +7,8 @@ import { STALE_TIME } from '../query/staleTimes';
 import {
   getPayrollByMonth,
   upsertPayroll,
+  replaceRegularPayroll,
+  REGULAR_PAYROLL_SAVE_MESSAGES,
   deletePayroll,
   calculatePayroll,
   updatePayrollDeductions,
@@ -35,21 +37,31 @@ function buildSnapshotWithDeductions(employee: Employee, history: Parameters<typ
   }
 }
 
-/** 서버가 정규직 명세 저장을 거절한 고정 코드(20261206130000). 원문 대신 다음 행동을 안내한다. */
-const REGULAR_SAVE_MESSAGES: Record<string, string> = {
-  REGULAR_SNAPSHOT_DEDUCTION_MISMATCH: '쉰 날 답이 바뀌었어요. 명세를 다시 만들어 주세요.',
-  REGULAR_SNAPSHOT_EMPLOYMENT_END_MISMATCH: '마지막 근무일이 바뀌었어요. 명세를 다시 만들어 주세요.',
-  PAYROLL_SERVER_OWNED: '주휴·유급 결근 금액은 급여 마감에서만 바꿀 수 있어요. 급여 마감에서 다시 확인해 주세요.',
-};
-
 async function insertRegularPayroll(...args: Parameters<typeof upsertPayroll>) {
   try {
     return await upsertPayroll(...args);
   } catch (error) {
-    const code = error instanceof Error ? Object.keys(REGULAR_SAVE_MESSAGES).find(key => error.message.includes(key)) : undefined;
-    if (code) throw new UserFacingError(REGULAR_SAVE_MESSAGES[code]);
+    const code = error instanceof Error ? Object.keys(REGULAR_PAYROLL_SAVE_MESSAGES).find(key => error.message.includes(key)) : undefined;
+    if (code) throw new UserFacingError(REGULAR_PAYROLL_SAVE_MESSAGES[code]);
     throw error;
   }
+}
+
+const SCOPE_CHANGED = '선택한 매장과 권한을 다시 확인해주세요.';
+
+/**
+ * 정규직 명세 계산(명세 만들기·다시 만들기 공통). 저장할 계산 결과와 스냅샷을 돌려준다. 매장·권한 범위가 바뀌면 멈춘다.
+ * 쉰 날 답에서 '하루치 빼기'를 고른 날(deduct_pay)은 그 날짜를 스냅샷에서 공제한다(docs/intent/결원-대타-주휴-인건비.md).
+ * 직전 달 고용보험 가입 여부(calculatePayroll의 coveredLastMonth)는 2027 규칙 값이 아직 비어 있어 연결하지 않는다.
+ */
+async function regularPayrollResult(employee: Employee, yearMonth: string, isCurrent: () => boolean) {
+  // Recalculation is explicit; the stored timeline never follows later employee edits.
+  const [history, deductedDates] = await Promise.all([getWageHistory(employee.id), getDeductedDates(employee.id, yearMonth)]);
+  if (!isCurrent()) throw new UserFacingError(SCOPE_CHANGED);
+  const snapshot = buildSnapshotWithDeductions(employee, history, yearMonth, deductedDates);
+  const calculated = await calculatePayroll({ ...employee, non_taxable: regularSnapshotNonTaxable(snapshot) }, undefined, yearMonth, regularSnapshotGross(snapshot));
+  if (!isCurrent()) throw new UserFacingError(SCOPE_CHANGED);
+  return { ...calculated, regular_wage_snapshot: snapshot };
 }
 
 type PayrollKey = readonly unknown[];
@@ -94,16 +106,29 @@ export function usePayroll(yearMonth: string, active = false) {
     if (!store || !canManageStore || currentKey.current !== key) throw new UserFacingError('사장님이나 점장님에게 요청해주세요.');
     setCalculating(employee.id);
     try {
-      // Recalculation is explicit; the stored timeline never follows later employee edits.
-      // 쉰 날 답에서 '하루치 빼기'를 고른 날(deduct_pay)은 그 날짜를 스냅샷에서 공제한다(docs/intent/결원-대타-주휴-인건비.md).
-      // 직전 달 고용보험 가입 여부(calculatePayroll의 coveredLastMonth)는 2027 규칙 값이 아직 비어 있어 연결하지 않는다.
-      const [history, deductedDates] = await Promise.all([getWageHistory(employee.id), getDeductedDates(employee.id, yearMonth)]);
-      if (currentKey.current !== key) throw new UserFacingError('선택한 매장과 권한을 다시 확인해주세요.');
-      const snapshot = buildSnapshotWithDeductions(employee, history, yearMonth, deductedDates);
-      const result = { ...await calculatePayroll({ ...employee, non_taxable: regularSnapshotNonTaxable(snapshot) }, undefined, yearMonth, regularSnapshotGross(snapshot)), regular_wage_snapshot: snapshot };
-      if (currentKey.current !== key) throw new UserFacingError('선택한 매장과 권한을 다시 확인해주세요.');
+      const result = await regularPayrollResult(employee, yearMonth, () => currentKey.current === key);
       const saved = await insertRegularPayroll(store.id, employee.id, yearMonth, result);
       await applySaved(key, rows => [...rows.filter(p => p.employee_id !== employee.id), saved]);
+      return saved;
+    } finally {
+      if (currentKey.current === key) setCalculating(null);
+    }
+  }, [store, yearMonth, key, canManageStore, applySaved]);
+
+  /**
+   * 이미 있는 정규직 명세 다시 만들기(쉰 날 답 뒤 다시 계산 등). calculate와 같은 계산으로 그 명세를 바꾼다(revision 조건).
+   * 손으로 고친 공제도 다시 계산한 값으로 바뀐다(파트타이머 '급여에 다시 넣기'와 같은 동작).
+   */
+  const recalculate = useCallback(async (employee: Employee, previous: Payroll) => {
+    if (!store || !canManageStore || currentKey.current !== key) throw new UserFacingError('사장님이나 점장님에게 요청해주세요.');
+    if (previous.employee_id !== employee.id || previous.store_id !== store.id || previous.year_month !== yearMonth) {
+      throw new UserFacingError('선택한 매장과 월의 급여를 다시 확인해주세요.');
+    }
+    setCalculating(employee.id);
+    try {
+      const result = await regularPayrollResult(employee, yearMonth, () => currentKey.current === key);
+      const saved = await replaceRegularPayroll(previous, result);
+      await applySaved(key, rows => rows.map(row => (row.id === saved.id ? saved : row)));
       return saved;
     } finally {
       if (currentKey.current === key) setCalculating(null);
@@ -155,7 +180,7 @@ export function usePayroll(yearMonth: string, active = false) {
   return {
     payrolls: visiblePayrolls, loading: !!storeId && query.isFetching && query.data === undefined, calculating, savingDeductions,
     error: storeId && query.isError ? getErrorMessage(query.error) : null,
-    refetch, calculate, saveWork, saveDeductions, remove,
+    refetch, calculate, recalculate, saveWork, saveDeductions, remove,
     totalLaborCost: sum(p => p.gross),
     totalNetPay: sum(p => p.net_pay),
     totalInsurance: sum(p => p.national_pension + p.health_insurance + p.long_term_care + p.employment_insurance),

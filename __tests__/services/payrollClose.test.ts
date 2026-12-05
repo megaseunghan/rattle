@@ -261,7 +261,7 @@ describe('검증 뒤 보완 2', () => {
   test('주휴 확인이 정산 마친 달 감액으로 거절되면 주휴수당 문구', async () => {
     mockRpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'PAYROLL_SETTLED_REDUCTION' } });
     await expect(confirmWeeklyRest({ employee, payroll: payroll(), amount: null, edited: false })).rejects.toThrow(WEEKLY_REST_REDUCTION_MESSAGE);
-    expect(WEEKLY_REST_REDUCTION_MESSAGE).toContain('주휴수당');
+    expect(WEEKLY_REST_REDUCTION_MESSAGE).toBe('정산을 마친 달이라 주휴수당을 줄일 수 없어요.');
   });
 
   test('settleBlockCode: 정산 거절 고정 코드를 구분해 돌려준다', () => {
@@ -273,4 +273,9 @@ describe('검증 뒤 보완 2', () => {
     expect(settleBlockCode(new Error('boom'))).toBeNull();
     expect(settleBlockCode(null)).toBeNull();
   });
+});
+
+test('유급 결근 합계: 점장 본인 줄(DAILY_WORK_FORBIDDEN)은 사장님에게 요청하라고 안내한다', async () => {
+  mockRpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'DAILY_WORK_FORBIDDEN' } });
+  await expect(getPaidAbsenceTotal('s', 'e', '2027-01')).rejects.toThrow('점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.');
 });

@@ -111,6 +111,7 @@ test('지금 단계: 모두 정산한 달의 조회 실패는 완료 + 확인 �
   const settled = [{ employee: emp('a', 'regular'), payroll: { is_settled: true } as Payroll }];
   expect(closeStepOf(true, 'error', settled, null)).toEqual({ step: 'done', gapUnchecked: true });
   expect(closeStepOf(true, 'ready', settled, null)).toEqual({ step: 1, gapUnchecked: false });
+  expect(closeStepOf(true, 'error', settled, null, 1)).toEqual({ step: 1, gapUnchecked: false });
   expect(closeStepOf(true, 'error', [{ ...settled[0], payroll: { is_settled: false } as Payroll }], null)).toEqual({ step: 1, gapUnchecked: false });
 });
 

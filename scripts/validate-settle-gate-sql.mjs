@@ -220,6 +220,37 @@ export async function validateSettleGate(ctx) {
   await settle(ctx, users.owner, RF, '2026-08');
   check('settles at 1,677,419', (await q('SELECT is_settled, gross::int g FROM payroll WHERE id=$1', [rfId]))[0], { is_settled: true, g: 1677419 });
   check('settled rows are not listed', await reapply(), []);
+  // 일별 스냅샷 없는 예전 월 합계 명세(파트타이머)도 그 달 일별 근무가 있으면 정산이 막히므로 daily로 나온다(검증 트리거와 같은 조건).
+  //   apply_daily_payroll로 다시 반영하면 스냅샷이 생겨 빠진다.
+  const LG = id(9905);
+  await employee(LG, F, 'QA-sg-legacy-total', 'part_time');
+  await work(LG, F, '2026-08-04', 360, 10700);
+  const [{ id: lgId }] = (await kit.as(users.owner, "INSERT INTO payroll(store_id,employee_id,year_month,gross,worked_minutes) VALUES($1,$2,'2026-08',64200,360) RETURNING id", [F, LG])).rows;
+  check('legacy monthly total with daily rows → needs_reapply daily', await reapply(), [{ employee_id: LG, payroll_id: lgId, kind: 'daily' }]);
+  await rejects('legacy monthly total cannot be settled', 'DAILY_WORK_REVIEW_REQUIRED', () => settle(ctx, users.owner, LG, '2026-08'));
+  await applyMonth(ctx, users.owner, LG, '2026-08', 64200, (await q('SELECT revision FROM payroll WHERE id=$1', [lgId]))[0].revision);
+  check('legacy row re-applied with apply_daily_payroll → removed', await reapply(), []);
+
+  // ── 정규직 명세 '다시 만들기' = 기존 줄 UPDATE(로그인 사용자, revision 조건, 금액·스냅샷 2판 교체, is_settled=false) ──
+  const rfRow = async () => (await q('SELECT revision, is_settled, first_settled_at IS NOT NULL f, gross::int g, absence_snapshot a FROM payroll WHERE id=$1', [rfId]))[0];
+  const remake = (rev, gross, days) => kit.as(users.owner, `UPDATE payroll SET gross=$3, net_pay=$3, regular_wage_snapshot=$4::jsonb, is_settled=false
+    WHERE id=$1 AND revision=$2 RETURNING revision, is_settled`, [rfId, rev, gross, JSON.stringify({ version: 2, year_month: '2026-08', employment_start: '2026-01-01', employment_end: '2026-08-20', days })]);
+  const rf0 = await rfRow();
+  const nonTax = augDays(20).map(d => ({ ...d, non_taxable: 100000 }));
+  const remade = (await remake(rf0.revision, 1677419, nonTax)).rows;
+  check('remake of a settled regular row passes and unsettles, revision +1, first_settled_at kept',
+    [remade.length, remade[0].revision, remade[0].is_settled, (await rfRow()).f], [1, rf0.revision + 1, false, true]);
+  check('stale revision updates nothing', (await remake(rf0.revision, 1677419, augDays(20))).rows.length, 0);
+  // 8/12 하루치 공제(정규직 무단결근, 2,600,000 ÷ 31 = 83,871): 공제 날짜가 없는 스냅샷은 거절, 맞는 스냅샷은 19일분 1,593,548원.
+  await db.query(`INSERT INTO schedule_day_exceptions(store_id,employee_id,work_date,kind,is_paid,deduct_pay,deduct_amount)
+    VALUES($1,$2,'2026-08-12','absence_unexcused',false,true,83871)`, [F, RF]);
+  const rf1 = await rfRow();
+  await rejects('remake without the deducted day', 'REGULAR_SNAPSHOT_DEDUCTION_MISMATCH', () => remake(rf1.revision, 1677419, augDays(20)));
+  const withDeduct = augDays(20).map(d => d.date === '2026-08-12' ? { ...d, deducted: true } : d);
+  await remake(rf1.revision, 1593548, withDeduct);
+  const rf2 = await rfRow();
+  check('remake with the deducted day: gross 1,593,548, exception copied', [rf2.g, rf2.revision, rf2.a.map(x => [x.work_date, x.deduct_pay])], [1593548, rf1.revision + 1, [['2026-08-12', true]]]);
+  check('remade row is listed only while it mismatches', await reapply(), []);
 
   // ── first_settled_at 백필: 정산됐다가 풀린 달은 급여 변경 이력의 첫 정산으로 채운다(130000 다시 실행) ──
   //    G3 8월(정산됨)을 '마이그레이션 전 정산 해제된 줄'로 되돌리고 이력에 9/2 정산 기록을 둔다.
