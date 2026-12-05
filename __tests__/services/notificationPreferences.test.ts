@@ -30,7 +30,7 @@ it('알림 종류마다 따르는 설정을 정한다(매출은 설정 없음)',
 
 it('내 설정만 읽고, 저장한 적 없는 항목은 켜짐으로 본다', async () => {
   responses.notification_user_settings = [{ data: [{ setting_key: 'attendance', enabled: false }, { setting_key: 'old_key', enabled: false }], error: null }];
-  expect(await getNotificationPreferences('s', 'u')).toEqual({ stock_low: true, attendance: false, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true });
+  expect(await getNotificationPreferences('s', 'u')).toEqual({ stock_low: true, attendance: false, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true, shift_cover: true });
   expect(chains[0].eq).toHaveBeenCalledWith('store_id', 's');
   expect(chains[0].eq).toHaveBeenCalledWith('user_id', 'u');
 });
@@ -43,7 +43,7 @@ it('저장은 내 행 하나를 같은 키로 덮어쓴다', async () => {
 
 it('설정 표가 아직 없는 서버면 모두 켜짐으로 보고, 그 밖의 오류는 그대로 실패한다', async () => {
   responses.notification_user_settings = [{ data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.notification_user_settings'" } }];
-  expect(await getNotificationPreferences('s', 'u').catch(preferencesOrDefault)).toEqual({ stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true });
+  expect(await getNotificationPreferences('s', 'u').catch(preferencesOrDefault)).toEqual({ stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true, shift_cover: true });
   responses.notification_user_settings = [{ data: null, error: { code: '42P01', message: 'relation "notification_user_settings" does not exist' } }];
   await expect(getNotificationPreferences('s', 'u')).rejects.toThrow(PREFERENCES_UPDATE_MESSAGE);
   responses.notification_user_settings = [{ data: null, error: { code: '42501', message: 'permission denied for table notification_user_settings' } }];
@@ -54,4 +54,12 @@ it('품절 임박 알림은 매장 설정을 읽지 않고 바로 만든다(받�
   await notifyIfEnabled({ storeId: 's', settingKey: 'stock_low', category: 'stock', type: 'low_stock', title: '품절 임박', message: 'm', dedupeKey: 'k' });
   expect((supabase.from as jest.Mock).mock.calls.map(([table]) => table)).toEqual(['notifications']);
   expect(chains[0].upsert).toHaveBeenCalledWith(expect.objectContaining({ store_id: 's', dedupe_key: 'k' }), { onConflict: 'store_id,dedupe_key', ignoreDuplicates: true });
+});
+
+it('대타 휴대폰 알림 끄기 항목이 근무 묶음에 있고, 직원도 고를 수 있어요', () => {
+  const { NOTIFICATION_PREFERENCE_DEFS, preferenceKeyOf } = jest.requireActual('../../lib/services/notifications') as typeof import('../../lib/services/notifications');
+  const def = NOTIFICATION_PREFERENCE_DEFS.find(item => item.key === 'shift_cover');
+  expect(def).toMatchObject({ group: '근무', label: '대타', managersOnly: false });
+  // 앱 안 근무 알림은 이 설정으로 숨기지 않는다(서버가 휴대폰 알림에만 쓴다).
+  expect(preferenceKeyOf({ category: 'schedule', type: 'cover_requested' } as never)).toBeNull();
 });

@@ -21,7 +21,7 @@ jest.mock('../../lib/services/notifications', () => ({
   markNotificationRead: (...args: unknown[]) => mockRead(...args),
   markAllNotificationsRead: (...args: unknown[]) => mockAll(...args),
 }));
-const prefs = { stock_low: true, attendance: false, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
+const prefs = { stock_low: true, attendance: false, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true, shift_cover: true };
 const notifications = [{ id: 'n1', category: 'stock', is_read: false }, { id: 'n2', category: 'members', is_read: false }];
 const page = (items = notifications, hasMore = false, nextOffset = items.length) => ({ items, hasMore, nextOffset });
 beforeAll(() => { notifyManager.setNotifyFunction(callback => { act(() => callback()); }); });

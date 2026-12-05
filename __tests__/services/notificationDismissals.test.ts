@@ -4,7 +4,7 @@ import { countUnreadNotifications, dismissNotification, getNotificationPage, NOT
 const responses: any[] = [];
 const chains: any[] = [];
 const notice = { id: 'n1', store_id: 's', category: 'stock', type: 'low_stock', is_read: false, message: '재고 확인' };
-const allOn = { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
+const allOn = { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true, shift_cover: true };
 const owner = { allowFinancial: true, canManageStore: true, preferences: allOn };
 beforeEach(() => {
  jest.clearAllMocks(); responses.length = 0; chains.length = 0;
