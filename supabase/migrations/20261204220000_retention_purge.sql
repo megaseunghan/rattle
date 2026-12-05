@@ -3,10 +3,12 @@
 -- 정책 문서: 개인정보처리방침 초안(PR #207, docs/privacy-policy.html 4절), 메인 세션 보유 기간 결정(12-04·12-05):
 --   ① 근무표·출퇴근·급여 기록은 매장이 있는 동안 자동으로 지우지 않는다(사용자 결정 12-05, 노무사 답: 3년 보존 대상이고
 --      실무에서는 폐업 전까지 보존). 급여 명세·명세 이력·근무 제출·일별 근무와 그 이력·출퇴근 줄·인건비 반영 기록·정정 요청·
---      예전 출퇴근·정정 기록·근무표·근무표 변경 신청·급여 조건 이력·일용 근무/지급이 모두 여기에 든다. 매장 삭제·계정 탈퇴는 기존 규칙대로다.
+--      예전 출퇴근·정정 기록·근무 묶음·근무표·근무표 변경 신청·급여 조건 이력·일용 근무/지급이 모두 여기에 든다. 매장 삭제·계정 탈퇴는 기존 규칙대로다.
+--      단, 이 기록이 하나도 없는 퇴사 직원의 급여 조건 이력과 기본급·비과세·시급은 ②-2에서 5년 뒤 지운다(처리방침 4절에 같은 예외).
 --      예외: 처리 안 된 인건비 반영 실패 기록(attendance_work_sync state='failed')은 근무일이 속한 달이 끝난 날부터 6년
 --      (예전 보관 기간 5년 + 1년, 사용자 결정 12-05) 뒤 처리 여부와 관계없이 지우고, 그 '인건비를 확인해주세요' 알림을 해결한다.
 --      실패 기록이 지워져도 그날 출퇴근 줄·일별 근무는 남는다. 오래된 실패 기록은 운영 점검(health.sql)에 드러난다.
+--      실패 기록을 이번 실행에서 못 지운 날(잠금·한도·오류)의 알림은 해결하지 않고 다음 실행에 넘긴다.
 --   ② 퇴사 직원 연락처·계좌 3년 — 퇴사한 날(employees.resigned_at, 이 파일에서 추가)부터. 일용근로자는 마지막 근무일부터
 --      직원 행이 지워져 매장 멤버로만 남은 사람의 연락처는 매장에서 빠진 날(store_members.left_at, 이 파일에서 추가)부터 3년.
 --      처리 안 된 합류 대기 신청은 신청한(다시 낸) 날(store_members.requested_at, 이 파일에서 추가)부터 3년 뒤 신청서 행 전체를 지운다
@@ -344,7 +346,8 @@ DECLARE
     || ' AND NOT EXISTS (SELECT 1 FROM public.attendance r9 WHERE r9.employee_id = %1$s)'
     || ' AND NOT EXISTS (SELECT 1 FROM public.attendance_corrections r10 WHERE r10.employee_id = %1$s)'
     || ' AND NOT EXISTS (SELECT 1 FROM public.employee_schedules r11 WHERE r11.employee_id = %1$s)'
-    || ' AND NOT EXISTS (SELECT 1 FROM public.schedule_requests r12 WHERE r12.employee_id = %1$s))';
+    || ' AND NOT EXISTS (SELECT 1 FROM public.schedule_requests r12 WHERE r12.employee_id = %1$s)'
+    || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_shifts r13 WHERE r13.employee_id = %1$s))';
   emp_gone text; result jsonb;
   ready text;
   -- 출퇴근 알림의 가린 문구(20261119131000 refresh_attendance_notifications와 같은 모양, 이름만 '(퇴사 직원)').
@@ -373,7 +376,11 @@ BEGIN
       NULL, v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'sync_failures', 'notifications_failed_expired', 'public.notifications',
       'SELECT t.ctid AS row_ref FROM public.notifications t WHERE t.type = ''attendance_labor_failed'' AND t.resolved_at IS NULL'
-      || ' AND t.attendance_work_date < $2' || live, 'resolved_at = clock_timestamp(), is_read = true', v_dry, v_lim, ct, cd);
+      || ' AND t.attendance_work_date < $2'
+      -- 실패 기록이 아직 남은 날(잠금·한도·오류로 이번에 못 지움)의 알림은 열어 둔다. 다음 실행에서 기록이 지워진 뒤 해결한다.
+      || ' AND NOT EXISTS (SELECT 1 FROM private.attendance_work_sync s WHERE s.employee_id = t.attendance_employee_id'
+      || ' AND s.work_date = t.attendance_work_date AND s.state = ''failed'')' || live,
+      'resolved_at = clock_timestamp(), is_read = true', v_dry, v_lim, ct, cd);
   END IF;
 
   -- ② 퇴사 직원·일용근로자의 연락처·계좌(비우기). 이름·급여 기록과의 연결은 남긴다.

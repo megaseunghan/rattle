@@ -682,6 +682,8 @@ check([await syncAt(emp.active, `${FC} - 1`), await syncAt(id(49), `${FC} - 1`),
   [1, 1, 'P0001'], 'sync deletion blocked: expired failed syncs remain this run');
 check([await keptAround(), (await one('SELECT name FROM public.employees WHERE id = $1', [id(49)])).name], [ALL_KEPT, '가상실패만료'],
   'blocked: records around the failed date kept; resigned staff with a sync row not masked');
+check((await one('SELECT resolved_at IS NULL AS open FROM public.notifications WHERE id = $1', [id(532)])).open, true,
+  'blocked: notice stays open while its failed sync could not be deleted');
 await db.exec('DROP TRIGGER qa_block_sync ON private.attendance_work_sync');
 await one('SELECT private.run_retention_purge()');
 check([await syncAt(emp.active, FC), await syncAt(emp.active, `${FC} - 1`), await syncAt(id(49), `${FC} - 1`), await syncAt(id(51), FC)], [1, 0, 0, 1],
@@ -691,6 +693,56 @@ check(await db.query('SELECT id, resolved_at IS NULL AS open FROM public.notific
   [{ id: id(531), open: true }, { id: id(532), open: false }], 'boundary-day notice stays open; notice of the deleted failed sync resolved (not deleted)');
 check([await one('SELECT name, user_id FROM public.employees WHERE id = $1', [id(49)]), await one('SELECT name, user_id IS NOT NULL AS linked FROM public.employees WHERE id = $1', [id(51)])],
   [{ name: '(퇴사 직원)', user_id: null }, { name: '가상실패경계', linked: true }], 'resigned 5y: masked once the expired failed sync (its only record) is gone; boundary-day sync keeps it');
+
+// 퇴사 5년 가림은 근무·급여 기록이 하나라도 있으면 하지 않는다: 기록 표마다 그 표의 기록 한 줄만 가진 퇴사 6년 직원을 두고
+//   이름·계정 연결이 그대로인지 본다(교차검증 M2·L1). 일용근로자는 지급만·근무만 있는 사람을 둔다. 기록이 없는 사람은 가려져야 한다.
+const ONLY = ['payroll', 'payroll_work_submissions', 'payroll_work_history', 'payroll_daily_work', 'payroll_daily_work_history',
+  'attendance_punches', 'attendance_correction_requests', 'attendance_work_sync', 'attendance', 'attendance_corrections',
+  'employee_schedules', 'schedule_requests', 'attendance_work_shifts', 'none'];
+const onlyEmp = i => id(3001 + i), onlyUser = i => id(3101 + i), onlyRow = i => id(3201 + i);
+await db.exec("SET qa.is_admin = 'on'");
+for (const [i, t] of ONLY.entries()) {
+  await db.query(`INSERT INTO public.employees(id, store_id, user_id, name, is_active, hourly_wage) VALUES ($1, $2, $3, $4, false, 10000)`,
+    [onlyEmp(i), store, onlyUser(i), `가상기록-${t}`]);
+}
+await db.exec("SET qa.is_admin = 'off'");
+const ins = {
+  payroll: (e, r) => `INSERT INTO public.payroll(id, store_id, employee_id, year_month) VALUES ('${r}', '${store}', '${e}', ${m(7)})`,
+  payroll_work_submissions: (e, r) => `INSERT INTO public.payroll_work_submissions(id, store_id, employee_id, year_month) VALUES ('${r}', '${store}', '${e}', ${m(7)})`,
+  payroll_work_history: (e, r) => `INSERT INTO public.payroll_work_history(id, store_id, employee_id, year_month, operation) VALUES ('${r}', '${store}', '${e}', ${m(7)}, 'DELETE')`,
+  payroll_daily_work: (e, r) => `INSERT INTO public.payroll_daily_work(id, store_id, employee_id, work_date) VALUES ('${r}', '${store}', '${e}', ${y(7)})`,
+  payroll_daily_work_history: (e, r) => `INSERT INTO public.payroll_daily_work_history(id, store_id, employee_id, work_date) VALUES ('${r}', '${store}', '${e}', ${y(7)})`,
+  attendance_punches: (e, r) => `INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date) VALUES ('${r}', '${store}', '${e}', ${y(7)})`,
+  attendance_correction_requests: (e, r) => `INSERT INTO public.attendance_correction_requests(id, store_id, employee_id, created_at) VALUES ('${r}', '${store}', '${e}', ${ts(7)})`,
+  attendance_work_sync: e => `INSERT INTO private.attendance_work_sync(employee_id, store_id, work_date, state) VALUES ('${e}', '${store}', ${y(7)}, 'completed')`,
+  attendance: (e, r) => `INSERT INTO public.attendance(id, store_id, employee_id, "timestamp", latitude, longitude) VALUES ('${r}', '${store}', '${e}', ${ts(7)}, 0, 0)`,
+  attendance_corrections: (e, r) => `INSERT INTO public.attendance_corrections(id, store_id, employee_id, attendance_date) VALUES ('${r}', '${store}', '${e}', ${y(7)})`,
+  employee_schedules: (e, r) => `INSERT INTO public.employee_schedules(id, store_id, employee_id, day_of_week) VALUES ('${r}', '${store}', '${e}', 1)`,
+  schedule_requests: (e, r) => `INSERT INTO public.schedule_requests(id, store_id, employee_id, requested_at) VALUES ('${r}', '${store}', '${e}', ${ts(7)})`,
+  // 근무 묶음만: 묶음이 가리키는 출퇴근 줄은 다른(재직) 직원 것으로 두어 출퇴근 줄 확인이 대신 막지 못하게 한다.
+  attendance_work_shifts: (e, r) => `INSERT INTO public.attendance_punches(id, store_id, employee_id, work_date) VALUES ('${id(3301)}', '${store}', '${emp.active}', ${y(7)}), ('${id(3302)}', '${store}', '${emp.active}', ${y(7)});
+    INSERT INTO private.attendance_work_shifts(clock_out_id, clock_in_id, employee_id, store_id, work_date) VALUES ('${id(3302)}', '${id(3301)}', '${e}', '${store}', ${y(7)})`,
+  none: () => '',
+};
+for (const [i, t] of ONLY.entries()) await db.exec(ins[t](onlyEmp(i), onlyRow(i)));
+await db.exec(`ALTER TABLE public.employees DISABLE TRIGGER employees_resigned_at;
+  UPDATE public.employees SET resigned_at = now() - interval '6 years' WHERE id IN (${ONLY.map((_, i) => `'${onlyEmp(i)}'`).join(', ')});
+  ALTER TABLE public.employees ENABLE TRIGGER employees_resigned_at;
+  INSERT INTO public.daily_laborers(id, store_id, name, created_at) VALUES
+  ('${id(3401)}', '${store}', '가상일용지급만', ${ts(7)}), ('${id(3402)}', '${store}', '가상일용근무만', ${ts(7)}), ('${id(3403)}', '${store}', '가상일용기록없음', ${ts(7)});
+  INSERT INTO public.daily_labor_payments(id, store_id, laborer_id, paid_on) VALUES ('${id(3411)}', '${store}', '${id(3401)}', ${y(7)});
+  INSERT INTO public.daily_labor_entries(id, store_id, laborer_id, work_date, created_at) VALUES ('${id(3412)}', '${store}', '${id(3402)}', ${y(7)}, ${ts(7)});`);
+const onlyWork = await workSnapshot();
+await one('SELECT private.run_retention_purge()');
+await one('SELECT private.run_retention_purge()');
+const onlyState = (await db.query('SELECT id, name, user_id IS NOT NULL AS linked FROM public.employees WHERE id = ANY($1)',
+  [ONLY.map((_, i) => onlyEmp(i))])).rows.reduce((acc, r) => ({ ...acc, [r.id]: [r.name, r.linked] }), {});
+check(ONLY.map((t, i) => [t, ...onlyState[onlyEmp(i)]]),
+  ONLY.map(t => (t === 'none' ? [t, '(퇴사 직원)', false] : [t, `가상기록-${t}`, true])),
+  'resigned 5y: one record in any work/payroll table keeps name and account link; no records → masked');
+check((await db.query('SELECT name FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(3401), id(3402), id(3403)]])).rows.map(r => r.name),
+  ['가상일용지급만', '가상일용근무만', '(일용근로자)'], 'laborer with only a payment or only an entry keeps the name; none → masked');
+check(await workSnapshot(), onlyWork, 'single-record cases: work/payroll tables unchanged by the purge');
 
 // ---- 매장 파기: 레시피 사진 ----
 const photoA = `${purgeStore}/${id(601)}/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg`, photoC = `${purgeStore}/${id(601)}/cccccccc-cccc-4ccc-8ccc-cccccccccccc.jpg`;
