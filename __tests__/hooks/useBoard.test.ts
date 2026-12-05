@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { notifyManager } from '@tanstack/react-query';
-import { PHOTO_URL_STALE_MS, applyBoardPostEdit, useBoardList, useBoardPhotoUrls, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
+import { PHOTO_URL_STALE_MS, applyBoardPostEdit, photoUrlsStaleTime, useBoardList, useBoardPhotoUrls, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
 import { queryClient, queryKeys } from '../../lib/query/client';
 import { clearQueryData } from '../../lib/query/client';
 
@@ -322,4 +322,13 @@ test('빌려 온 사진 주소는 처음 받은 시각으로 만료를 따진다
     expect(mockPhotoUrls).toHaveBeenLastCalledWith(['set/a.jpg', 'set/c.jpg']);
     expect(c.result.current['set/b.jpg']).toBe(`https://signed/set/b.jpg@${start + 25 * 60_000}`);
   } finally { clock.mockRestore(); }
+});
+
+test('사진 주소 조회는 가장 먼저 받은 주소가 30분 되는 때에 오래된 것이 된다', () => {
+  const at = 1_000_000;
+  // 방금 받은 주소만 있으면 30분 뒤.
+  expect(photoUrlsStaleTime({ state: { dataUpdatedAt: at, data: { a: { url: 'u', fetchedAt: at } } } })).toBe(PHOTO_URL_STALE_MS);
+  // 20분 전에 받은 주소를 빌려 왔으면 10분 뒤.
+  expect(photoUrlsStaleTime({ state: { dataUpdatedAt: at, data: { a: { url: 'u', fetchedAt: at }, b: { url: 'v', fetchedAt: at - 20 * 60_000 } } } })).toBe(10 * 60_000);
+  expect(photoUrlsStaleTime({ state: { dataUpdatedAt: at, data: {} } })).toBe(0);
 });

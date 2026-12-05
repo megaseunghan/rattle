@@ -155,10 +155,13 @@ function toUrlMap(data: PhotoUrlData): Record<string, string> {
   return urls;
 }
 
-/** 가장 먼저 받은 주소가 30분이 되면 이 조회도 오래된 것으로 본다. */
-function photoUrlsStaleTime(query: { state: { data?: PhotoUrlData } }): number {
+/**
+ * 가장 먼저 받은 주소가 30분이 되면 이 조회도 오래된 것으로 본다.
+ * staleTime은 '데이터가 들어온 시각(dataUpdatedAt)부터 몇 ms'라서 그 시각을 기준으로 돌려준다.
+ */
+export function photoUrlsStaleTime(query: { state: { data?: PhotoUrlData; dataUpdatedAt: number } }): number {
   const times = Object.values(query.state.data ?? {}).map(entry => entry.fetchedAt);
-  return times.length ? Math.max(0, Math.min(...times) + PHOTO_URL_STALE_MS - Date.now()) : 0;
+  return times.length ? Math.max(0, Math.min(...times) + PHOTO_URL_STALE_MS - query.state.dataUpdatedAt) : 0;
 }
 
 /** 사진 경로 → 서명 주소. 못 받은 사진은 빠진다. 이미 받은 주소는 다시 받지 않고 없는 것만 받는다. */
