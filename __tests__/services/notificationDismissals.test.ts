@@ -4,7 +4,7 @@ import { countUnreadNotifications, dismissNotification, getNotificationPage, NOT
 const responses: any[] = [];
 const chains: any[] = [];
 const notice = { id: 'n1', store_id: 's', category: 'stock', type: 'low_stock', is_read: false, message: '재고 확인' };
-const allOn = { stock_low: true, attendance: true, member_requests: true };
+const allOn = { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
 const owner = { allowFinancial: true, canManageStore: true, preferences: allOn };
 beforeEach(() => {
  jest.clearAllMocks(); responses.length = 0; chains.length = 0;
@@ -42,6 +42,20 @@ it('손익 권한·관리자 여부·내가 꺼 둔 알림은 서버 필터로 �
  responses.push({ data: [], error: null });
  await getNotificationPage('s', { allowFinancial: false, canManageStore: false, preferences: { ...allOn, stock_low: false } });
  expect(chains[0].not).toHaveBeenCalledWith('category', 'in', '(members,profit,sales,stock)');
+});
+it('꺼 둔 게시판 알림은 종류(type)로 빼고, 댓글 설정은 댓글과 답글을 함께 뺀다(목록·안 읽은 수 같은 조건)', async () => {
+ const audience = { ...owner, preferences: { ...allOn, board_comment: false, board_suggest: false } };
+ responses.push({ data: [
+  { ...notice, id: 'b1', category: 'board', type: 'board_notice', notification_dismissals: [] },
+  { ...notice, id: 'b2', category: 'board', type: 'board_reply', notification_dismissals: [] },
+ ], error: null });
+ const page = await getNotificationPage('s', audience);
+ expect(chains[0].not).toHaveBeenCalledWith('type', 'in', '(board_comment,board_reply,board_suggest)');
+ expect(chains[0].not).not.toHaveBeenCalledWith('category', 'in', expect.anything());
+ expect(page.items.map(n => n.id)).toEqual(['b1']);
+ responses.push({ count: 1, error: null });
+ await countUnreadNotifications('s', audience);
+ expect(chains[1].not).toHaveBeenCalledWith('type', 'in', '(board_comment,board_reply,board_suggest)');
 });
 it('서버가 걸러도 같은 조건을 한 번 더 건다(지운 표식·숨긴 근태 종류)', async () => {
  responses.push({ data: [{ ...notice, notification_dismissals: [{ notification_id: 'n1' }] }, { ...notice, id: 'old', category: 'attendance', type: 'late', notification_dismissals: [] }, { ...notice, id: 'n2', notification_dismissals: [] }], error: null });

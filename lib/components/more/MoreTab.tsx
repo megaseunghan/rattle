@@ -10,6 +10,7 @@ import { Fonts } from '../../../constants/fonts';
 import { useAuth } from '../../contexts/AuthContext';
 import { useEmployees } from '../../hooks/useEmployees';
 import { useStoreMembers } from '../../hooks/useStoreMembers';
+import { useBoardSummary } from '../../hooks/useBoard';
 import { useScopedWriteGuard } from '../../hooks/useScopedWriteGuard';
 import { deleteAccount } from '../../services/account';
 import { isAuthCancelled } from '../../services/socialAuth';
@@ -48,6 +49,7 @@ function MenuCard({ caption, children }: { caption: string; children: React.Reac
 export function MoreTab({ active }: { active: boolean }) {
   const { user, store, storeRole, canManageStore, canReadFinancials, realRole, devPreviewMode, devPreviewEmployeeId, signOut } = useAuth();
   const { employees } = useEmployees();
+  const { summary: boardSummary } = useBoardSummary(active);
   const { members, loading: membersLoading, error: membersError, refetch: refetchMembers } = useStoreMembers();
   const canWrite = useScopedWriteGuard([]);
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -93,6 +95,7 @@ export function MoreTab({ active }: { active: boolean }) {
   }
 
   const storeRows = storeMenuRows(access);
+  const unreadPosts = boardSummary?.unread_count ?? 0;
   const accountRows: MenuRowSpec[] = accountMenuRows({ canChangePassword: provider === 'email' && canWrite() });
   const profileLabel = `${displayName}, ${roleLabel}${store?.name ? `, ${store.name}` : ''}`;
   const profileBody = <>
@@ -111,6 +114,15 @@ export function MoreTab({ active }: { active: boolean }) {
         {profileBody}
         <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
       </Pressable>}
+
+    {/* 게시판 입구(확정 시안 board-v2, 2026-12-05): 내 정보 아래 가로 타일. 안 읽은 새 글이 있으면 '새 글 n'. */}
+    <Pressable accessibilityRole="button" accessibilityLabel={unreadPosts > 0 ? `게시판, 새 글 ${unreadPosts}개` : '게시판'} onPress={() => router.push('/board' as never)}
+      style={({ pressed }) => [styles.wide, pressed && styles.pressed]} testID="more-board">
+      <AppIcon name="chatbubbles-outline" size={24} color={Colors.action} />
+      <Text style={styles.wideLabel}>게시판</Text>
+      {unreadPosts > 0 && <View style={styles.wideBadge}><Text style={styles.wideBadgeText}>새 글 {unreadPosts > 99 ? '99+' : unreadPosts}</Text></View>}
+      <AppIcon name="chevron-forward" size={18} color={Colors.gray400} />
+    </Pressable>
 
     <View style={styles.grid}>
       {shortcutRows(visibleShortcuts(access)).map((row, index) => <View key={index} style={styles.gridRow}>
@@ -160,6 +172,10 @@ const styles = StyleSheet.create({
   gridRow: { flexDirection: 'row', gap: 8 },
   tile: { flex: 1, minHeight: 88, backgroundColor: Colors.white, borderRadius: 16, padding: 14, justifyContent: 'space-between', gap: 10 },
   tileLabel: { fontSize: 15, fontFamily: Fonts.wantedSemiBold, color: Colors.black },
+  wide: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, backgroundColor: Colors.white, borderRadius: 16, paddingHorizontal: 14 },
+  wideLabel: { flex: 1, fontSize: 15, fontFamily: Fonts.wantedSemiBold, color: Colors.black },
+  wideBadge: { borderRadius: 10, paddingVertical: 3, paddingHorizontal: 8, backgroundColor: Colors.tinted },
+  wideBadgeText: { fontSize: 12, fontFamily: Fonts.wantedSemiBold, color: Colors.action },
   card: { backgroundColor: Colors.white, borderRadius: 20, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   caption: { fontSize: 12, fontFamily: Fonts.wantedMedium, color: Colors.gray500, marginBottom: 2 },
   row: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 },

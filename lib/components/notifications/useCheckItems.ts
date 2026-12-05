@@ -12,6 +12,8 @@ import { useStoreFillPrompt } from '../../hooks/useStoreFillPrompt';
 import { useTossSync } from '../../hooks/useTossSync';
 import { fillAlertCards } from '../home/HomeFillPrompt';
 import { scheduleRequestCards } from '../home/alerts/scheduleRequestCard';
+import { boardNoticeCards } from '../home/alerts/boardNoticeCard';
+import { useBoardSummary } from '../../hooks/useBoard';
 import { TITLES } from '../home/alerts/HomeAlertStack';
 import { useCorrectionInbox } from '../work/store/CorrectionInbox';
 
@@ -54,7 +56,8 @@ export function useCheckItems(active: boolean): CheckItemsState {
   const fillPrompt = useStoreFillPrompt(store?.id ?? null, { active });
   const schedule = usePendingScheduleRequestCount(active);
   const corrections = useCorrectionInbox(active && managing);
-  const leading = [...scheduleRequestCards(schedule.count), ...(managing ? corrections.cards : []), ...fillAlertCards(fillPrompt)]
+  const board = useBoardSummary(active);
+  const leading = [...boardNoticeCards(board.summary), ...scheduleRequestCards(schedule.count), ...(managing ? corrections.cards : []), ...fillAlertCards(fillPrompt)]
     .map(card => ({ ...card, hidden: false }));
   const alerts = data.allAlerts.map(alert => ({
     key: alert.key, title: alert.message, description: `${TITLES[alert.kind]} · ${alert.actionLabel}`,
@@ -63,8 +66,10 @@ export function useCheckItems(active: boolean): CheckItemsState {
   const { refetch: refetchAlerts } = data;
   const { refetch: refetchSchedule } = schedule;
   const { refetch: refetchCorrections } = corrections;
+  const { refetch: refetchBoard } = board;
   const refetch = useCallback(async () => {
-    await Promise.all([refetchAlerts(), canManageStore ? refetchSchedule() : undefined, managing ? refetchCorrections().catch(() => undefined) : undefined]);
-  }, [refetchAlerts, refetchSchedule, refetchCorrections, canManageStore, managing]);
+    await Promise.all([refetchAlerts(), canManageStore ? refetchSchedule() : undefined, managing ? refetchCorrections().catch(() => undefined) : undefined,
+      refetchBoard().catch(() => undefined)]);
+  }, [refetchAlerts, refetchSchedule, refetchCorrections, refetchBoard, canManageStore, managing]);
   return { items: [...leading, ...alerts], loading: data.initialLoading, error: data.error, refetch, sheet: managing ? corrections.sheet : null };
 }

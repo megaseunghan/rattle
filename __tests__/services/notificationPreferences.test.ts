@@ -23,11 +23,14 @@ it('알림 종류마다 따르는 설정을 정한다(매출은 설정 없음)',
   expect(preferenceKeyOf({ category: 'attendance' })).toBe('attendance');
   expect(preferenceKeyOf({ category: 'members' })).toBe('member_requests');
   expect(preferenceKeyOf({ category: 'sales' })).toBeNull();
+  expect(preferenceKeyOf({ category: 'board', type: 'board_notice' })).toBe('board_notice');
+  expect(preferenceKeyOf({ category: 'board', type: 'board_reply' })).toBe('board_comment');
+  expect(preferenceKeyOf({ category: 'board', type: 'unknown' })).toBeNull();
 });
 
 it('내 설정만 읽고, 저장한 적 없는 항목은 켜짐으로 본다', async () => {
   responses.notification_user_settings = [{ data: [{ setting_key: 'attendance', enabled: false }, { setting_key: 'old_key', enabled: false }], error: null }];
-  expect(await getNotificationPreferences('s', 'u')).toEqual({ stock_low: true, attendance: false, member_requests: true });
+  expect(await getNotificationPreferences('s', 'u')).toEqual({ stock_low: true, attendance: false, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true });
   expect(chains[0].eq).toHaveBeenCalledWith('store_id', 's');
   expect(chains[0].eq).toHaveBeenCalledWith('user_id', 'u');
 });
@@ -40,7 +43,7 @@ it('저장은 내 행 하나를 같은 키로 덮어쓴다', async () => {
 
 it('설정 표가 아직 없는 서버면 모두 켜짐으로 보고, 그 밖의 오류는 그대로 실패한다', async () => {
   responses.notification_user_settings = [{ data: null, error: { code: 'PGRST205', message: "Could not find the table 'public.notification_user_settings'" } }];
-  expect(await getNotificationPreferences('s', 'u').catch(preferencesOrDefault)).toEqual({ stock_low: true, attendance: true, member_requests: true });
+  expect(await getNotificationPreferences('s', 'u').catch(preferencesOrDefault)).toEqual({ stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true });
   responses.notification_user_settings = [{ data: null, error: { code: '42P01', message: 'relation "notification_user_settings" does not exist' } }];
   await expect(getNotificationPreferences('s', 'u')).rejects.toThrow(PREFERENCES_UPDATE_MESSAGE);
   responses.notification_user_settings = [{ data: null, error: { code: '42501', message: 'permission denied for table notification_user_settings' } }];
