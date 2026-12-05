@@ -538,6 +538,7 @@ await approve(U.oA, m1p);
 check(await statusOf(m1p), 'active', '12: A alone activates (N no longer required)');
 const m2d = (await register(U.m2, 'QA-엠이 폰')).device_id; // 처음 등록 → N에 '등록됐어요'
 check((await noticeAt(m2d, S.N)).resolved, false, '12: first registration notice open at N');
+// 트리거 경로만 확인한다. 실제 DB는 clear_rejected_member_identity(20261204160000)가 approved → rejected를 막고, 앱의 실제 경로는 멤버 행 DELETE다(위 m1).
 await sys(U.oN, `UPDATE public.store_members SET status = 'rejected' WHERE store_id = $1 AND user_id = $2`, [S.N, U.m2]);
 check([(await noticeAt(m2d, S.N)).resolved, (await noticeAt(m2d, S.A)).resolved], [true, false], '12: member approval revoked → active phone notice closed at N only');
 await approveMember(U.m2, S.N);
