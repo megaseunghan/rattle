@@ -5,7 +5,7 @@ import { queryClient, queryKeys, useQueryScope, isAccessDenied } from '../query'
 import { STALE_TIME } from '../query/staleTimes';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  getEmployees, createEmployee, updateEmployee, deactivateEmployee, deleteEmployee,
+  getEmployees, createEmployee, updateEmployee, deactivateEmployee, deleteEmployee, type DeactivateResult,
 } from '../services/employees';
 import { Employee, EmploymentType } from '../../types';
 
@@ -63,10 +63,11 @@ export function useEmployees(includeInactive = false, active = true) {
     return updated;
   }, [scope, canManageStore, access]);
 
-  const deactivate = useCallback(async (id: string) => {
+  /** 직원에서 빼기. 마지막 근무일을 주면 한 번에 함께 저장한다(날짜 없이 부르는 예전 호출도 그대로 된다). */
+  const deactivate = useCallback(async (id: string, resignedOn?: string | null): Promise<DeactivateResult> => {
     assertManage();
     if (!access.is_owner && id === access.employee_id) throw new UserFacingError('본인 직원 정보 해제는 사장님에게 요청해주세요.');
-    await deactivateEmployee(id);
+    return deactivateEmployee(id, resignedOn);
   }, [scope, canManageStore, access]);
 
   const remove = useCallback(async (id: string) => {

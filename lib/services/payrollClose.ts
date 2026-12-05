@@ -25,7 +25,7 @@ export const PAYROLL_CLOSE_ERROR_MESSAGES: ErrorTable = {
   REST_DAY_INVALID: '답을 다시 골라 주세요.',
   PAYROLL_SETTLED_REDUCTION: SETTLED_REDUCTION,
   WEEKLY_REST_FORBIDDEN: '이 직원의 주휴수당은 사장님이 더해요. 사장님에게 요청해 주세요.',
-  WEEKLY_REST_CHANGED: '근무 내역이 바뀌었어요. 다시 불러온 뒤 확인해 주세요.',
+  WEEKLY_REST_CHANGED: '근무 내역이 바뀌었어요. 일별 근무를 급여에 다시 넣은 뒤 주휴를 확인해 주세요.',
   WEEKLY_REST_INVALID: '주휴수당 금액을 다시 확인해 주세요.',
   PAYROLL_OWNER_REQUIRED: '점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.',
   PAYROLL_SETTLE_OPEN_PUNCH: '퇴근 기록이 없는 날이 있어요. 퇴근 시각을 먼저 넣어 주세요.',
@@ -80,6 +80,17 @@ export async function answerRestDay(input: RestDayAnswerInput): Promise<RestDayA
 /** 매장이 통째로 쉰 날로 한 번에 답한다. 답한 사람 수를 돌려준다. */
 export async function answerStoreClosedDay(storeId: string, workDate: string): Promise<number> {
   return Number(await callWriteRpc<number>('answer_store_closed_day', { p_store_id: storeId, p_work_date: workDate }, PAYROLL_CLOSE_ERROR_MESSAGES));
+}
+
+/**
+ * 그 직원·그 달 유급으로 답한 결근 금액 합계(월 급여 반영 때 세전에 더한다, 20261206130000 apply_daily_payroll과 같은 기준).
+ * 답한 결근이 없거나 서버 적용 전이면 0. 금액을 모르는 줄(그날 시급 없음)이 있으면 null — 서버도 반영을 거절한다.
+ */
+export async function getPaidAbsenceTotal(storeId: string, employeeId: string, yearMonth: string): Promise<number | null> {
+  const gaps = await getPayrollCloseGaps(storeId, yearMonth);
+  const paid = gaps.answered.filter(row => row.employee_id === employeeId && row.kind === 'absence_approved' && row.is_paid === true);
+  if (paid.some(row => row.paid_amount == null)) return null;
+  return paid.reduce((sum, row) => sum + (row.paid_amount ?? 0), 0);
 }
 
 // ─── 주휴 ─────────────────────────────────────────────────────
@@ -145,7 +156,8 @@ export async function confirmAllWeeklyRest(items: readonly WeeklyRestConfirmItem
     } catch (error) {
       // 서버 호출 오류는 모두 AbsenceServiceError다. 그 밖의 오류는 보내기 전(계산 중)에 멈춘 것이라 거절로 본다.
       if (error instanceof AbsenceServiceError && error.outcome === 'unknown') result.unknown.push(item.employee.id);
-      else result.failed.push({ employeeId: item.employee.id, message: error instanceof UserFacingError ? error.message : SAVE_FAILED_MESSAGE });
+      else result.failed.push({ employeeId: item.employee.id, message: error instanceof UserFacingError ? error.message : SAVE_FAILED_MESSAGE,
+        ...(error instanceof AbsenceServiceError && error.serverCode ? { code: error.serverCode } : {}) });
     }
   }
   return result;
@@ -195,6 +207,14 @@ export async function getDeductedDates(employeeId: string, yearMonth: string): P
 }
 
 /** 정산 완료(settlePayrolls)가 정산 막기 코드로 거절됐을 때의 문구. 해당하지 않으면 null(기존 안내를 쓴다). */
+/**
+ * 주휴 확인이 '근무가 바뀌었다'로 거절됐는지. 이때는 주휴만 다시 눌러도 또 거절된다.
+ * 화면은 일별 근무를 급여에 다시 넣고(applyDailyPayroll) 새 예상으로 주휴를 다시 확인하게 안내한다.
+ */
+export function isWeeklyRestChanged(error: unknown): boolean {
+  return error instanceof AbsenceServiceError && error.serverCode === 'WEEKLY_REST_CHANGED';
+}
+
 export function settleBlockMessage(error: unknown): string | null {
   const code = serverCodeIn(error, { PAYROLL_SETTLE_OPEN_PUNCH: '', PAYROLL_SETTLE_REST_DAY_PENDING: '' });
   return code ? PAYROLL_CLOSE_ERROR_MESSAGES[code] : null;

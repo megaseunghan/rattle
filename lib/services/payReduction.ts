@@ -3,8 +3,8 @@
  * 정산을 한 번이라도 마친 달의 날짜를 관리자가 줄이는 쪽으로 고치면, 직원이 동의해야 반영된다.
  * 앱을 안 쓰는 직원·퇴사자는 관리자가 "동의를 받았어요"를 메모와 함께 적는다.
  */
-import type { PayReductionRequest, PayReductionStatus } from '../../types';
-import type { PayReductionOutcome } from '../types/payrollAbsence';
+import type { PayReductionStatus } from '../../types';
+import type { PayReductionOutcome, PayReductionRequestV2 } from '../types/payrollAbsence';
 import { UserFacingError } from '../utils/error';
 import { callReadRpc, callWriteRpc, serverCodeIn, type ErrorTable } from './absenceRpc';
 
@@ -20,9 +20,20 @@ export const PAY_REDUCTION_ERROR_MESSAGES: ErrorTable = {
   PAYROLL_SETTLED_REDUCTION: PAY_REDUCTION_CONFIRM_REQUIRED_MESSAGE,
 };
 
-const num = (value: unknown): number => Number(value);
+/**
+ * 처리 결과(status)별 안내. cancelled는 확인을 기다리는 사이 그 날 기록이 바뀌어 서버가 정정을 취소한 것이다(아무것도 바뀌지 않음).
+ */
+export const PAY_REDUCTION_OUTCOME_MESSAGES: Record<Exclude<PayReductionStatus, 'pending'>, string> = {
+  confirmed: '동의했어요. 바뀐 근무로 급여에 반영했어요.',
+  declined: '동의하지 않았어요. 사장님·점장님께 알렸어요.',
+  admin_recorded: '동의를 받았다고 적고 급여에 반영했어요.',
+  cancelled: '기록이 그사이에 바뀌어 정정이 취소됐어요. 목록을 다시 확인해 주세요.',
+};
 
-function toRequest(row: Record<string, unknown>): PayReductionRequest {
+/** 서버 칸이 비어 있으면(null) 0으로 바꾸지 않는다(pay_reduction_confirmations의 분·금액 칸은 비어 있을 수 있다). */
+const num = (value: unknown): number | null => (value == null || !Number.isFinite(Number(value)) ? null : Number(value));
+
+function toRequest(row: Record<string, unknown>): PayReductionRequestV2 {
   return {
     id: String(row.id), employee_id: String(row.employee_id), employee_name: String(row.employee_name ?? ''),
     work_date: String(row.work_date),
@@ -34,8 +45,8 @@ function toRequest(row: Record<string, unknown>): PayReductionRequest {
 }
 
 /** 직원은 본인 것, 관리자는 매장 것. 서버 적용 전이면 빈 목록. */
-export function getPayReductionRequests(storeId: string): Promise<PayReductionRequest[]> {
-  return callReadRpc<PayReductionRequest[]>('get_pay_reduction_requests', { p_store_id: storeId }, () => [], PAY_REDUCTION_ERROR_MESSAGES,
+export function getPayReductionRequests(storeId: string): Promise<PayReductionRequestV2[]> {
+  return callReadRpc<PayReductionRequestV2[]>('get_pay_reduction_requests', { p_store_id: storeId }, () => [], PAY_REDUCTION_ERROR_MESSAGES,
     data => (Array.isArray(data) ? data.map(row => toRequest(row as Record<string, unknown>)) : []));
 }
 
@@ -57,6 +68,8 @@ export async function recordPayReductionConsent(id: string, note: string): Promi
  * 해당하지 않으면 null(화면의 기존 오류 안내를 쓴다).
  */
 export function payReductionErrorMessage(error: unknown): string | null {
-  const code = serverCodeIn(error, { PAY_REDUCTION_CONFIRM_REQUIRED: '' });
-  return code ? PAY_REDUCTION_CONFIRM_REQUIRED_MESSAGE : null;
+  // 예전 출퇴근 함수 결과(AttendanceFailure.error)는 원문 없이 code만 남는다.
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'PAY_REDUCTION_CONFIRM_REQUIRED') return PAY_REDUCTION_CONFIRM_REQUIRED_MESSAGE;
+  return serverCodeIn(error, { PAY_REDUCTION_CONFIRM_REQUIRED: '' }) ? PAY_REDUCTION_CONFIRM_REQUIRED_MESSAGE : null;
 }

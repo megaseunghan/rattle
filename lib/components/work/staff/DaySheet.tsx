@@ -2,6 +2,7 @@
  * 직원 하루 시트(시안 WORK A안): 맨 위 '근무표' 줄 → 출근·퇴근 줄(수정 요청/추가 요청/요청 취소) →
  * 파트타이머는 그날 '급여 · 세전 예상'. 앞으로 올 날은 근무표만.
  * '수정 요청'·'추가 요청'을 누르면 같은 시트가 고치기로 바뀐다(시안 ATT v1 S50). 뒤로(‹)를 누르면 하루 시트로 돌아오고 고른 값은 남는다.
+ * 아직 시작 전인 근무일은 [대타 구하기] → 같은 시트 안 확인(결원·대타 시안 E1·E2, CoverDay.tsx).
  */
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -15,7 +16,8 @@ import { correctionTitle, initialDraft, type CorrectionArgs, type CorrectionDraf
 import { addDays, kstDateOf, kstTime, longDateText } from '../../../work/dates';
 import { MonthCell } from '../../../work/monthCalendar';
 import { DayRecord } from '../../../work/records';
-import { plannedText } from '../../../work/schedule';
+import { COVER_OFF_TEXT, plannedText } from '../../../work/schedule';
+import { CoverConfirmBody, CoverDayRow, coverConfirmTitle, useCoverDayFlow, type DayCoverProps } from './CoverDay';
 import { durationText, won } from '../../../work/payEstimate';
 import type { AttendanceCorrectionWithHistory, DailyWorkRecord } from '../../../../types';
 
@@ -47,6 +49,8 @@ export interface DaySheetProps {
   onResetCorrection: () => void;
   /** 결과를 모를 때 요청 기록 화면으로 */
   onShowRequests: () => void;
+  /** 대타 구하기(E1·E2). 없으면 대타 줄을 그리지 않는다 */
+  cover?: DayCoverProps;
 }
 
 /** 빠진 기록의 기본 시각: 근무표 시작·끝(익일이면 다음 날), 없으면 09:00/18:00. 지금보다 늦으면 지금 */
@@ -101,6 +105,7 @@ export function DaySheet(props: DaySheetProps) {
     // 다른 줄의 요청이 뒤늦게 저장으로 확인된 경우: 이 고치기는 열어 두고 결과만 지워 보낼 수 있게 한다.
     if (correctionOutcome === 'saved') props.onResetCorrection();
   }, [open, correctionOutcome, editingPending]);
+  const coverFlow = useCoverDayFlow(cell, props.cover);
   const title = cell ? longDateText(cell.date) : '';
   const future = !!cell && cell.date > today;
   function edit(kind: Kind) {
@@ -122,7 +127,8 @@ export function DaySheet(props: DaySheetProps) {
   }
   function close() {
     if (open && correctionOutcome === 'saving') return;
-    setOpen(false); props.onClose();
+    if (coverFlow.confirming && props.cover?.saving) return;
+    setOpen(false); coverFlow.back(); props.onClose();
   }
   function line(kind: Kind) {
     if (!cell) return null;
@@ -154,12 +160,19 @@ export function DaySheet(props: DaySheetProps) {
         onSubmit={args => { sentHere.current = true; props.onSubmitCorrection(args); }} onShowRequests={() => { setOpen(false); props.onClose(); props.onShowRequests(); }} />
     </WorkSheet>;
   }
+  if (cell && coverFlow.confirming) {
+    return <WorkSheet visible title={coverConfirmTitle(cell)} onClose={close}>
+      <CoverConfirmBody flow={coverFlow} saving={!!props.cover?.saving} />
+    </WorkSheet>;
+  }
+  const coverOff = cell?.cover?.side === 'out';
   return <WorkSheet visible={!!cell} title={title} onClose={close}>
     {cell && <View>
       <View style={s.row}>
         <Text style={s.label}>근무표</Text>
-        <NumericText style={[s.value, !cell.planned && s.valueMuted]}>{cell.planned ? plannedText(cell.planned) : '없음'}</NumericText>
+        <NumericText style={[s.value, !cell.planned && s.valueMuted]}>{cell.planned ? plannedText(cell.planned) : coverOff ? COVER_OFF_TEXT : '없음'}</NumericText>
       </View>
+      <CoverDayRow cell={cell} record={record} nowMs={nowMs} cover={props.cover} flow={coverFlow} previewing={props.previewing} onClose={close} />
       {!future && <>{line('clock_in')}{line('clock_out')}</>}
       {!future && props.isPartTime && (props.dailyWorkError
         ? <View style={s.row}><Text style={s.label}>급여</Text><Text style={[s.value, s.valueMuted]}>급여를 불러오지 못했어요</Text></View>

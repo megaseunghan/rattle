@@ -20,7 +20,7 @@ import { buildRegularWageSnapshot, regularSnapshotGross, regularSnapshotNonTaxab
 import { probationDayFactor } from '../services/payroll';
 import { getDeductedDates } from '../services/payrollClose';
 
-/** 공제 날짜가 그 달 재직 날짜에 없으면(입사 전·퇴사 뒤) 계산을 멈추고 다시 확인하게 한다. */
+/** 공제 날짜가 그 달 재직 날짜에 없거나(입사 전·퇴사 뒤) 퇴사한 뒤의 달이면 계산을 멈추고 안내한다. */
 function buildSnapshotWithDeductions(employee: Employee, history: Parameters<typeof buildRegularWageSnapshot>[1], yearMonth: string, deductedDates: string[]) {
   try {
     return buildRegularWageSnapshot(employee, history, yearMonth, probationDayFactor(employee), deductedDates.length ? { deductedDates } : undefined);
@@ -28,6 +28,25 @@ function buildSnapshotWithDeductions(employee: Employee, history: Parameters<typ
     if (error instanceof Error && error.message.includes('INVALID_DEDUCTED_DATE')) {
       throw new UserFacingError('근무하지 않는 날에 공제가 있어요. 급여 마감에서 쉰 날 답을 다시 확인해 주세요.');
     }
+    if (error instanceof Error && error.message.includes('EMPLOYMENT_ENDED')) {
+      throw new UserFacingError('퇴사한 뒤의 달이라 명세를 만들지 않아요. 퇴사한 달 명세를 확인해 주세요.');
+    }
+    throw error;
+  }
+}
+
+/** 서버가 정규직 명세 저장을 거절한 고정 코드(20261206130000). 원문 대신 다음 행동을 안내한다. */
+const REGULAR_SAVE_MESSAGES: Record<string, string> = {
+  REGULAR_SNAPSHOT_DEDUCTION_MISMATCH: '쉰 날 답이 바뀌었어요. 명세를 다시 만들어 주세요.',
+  PAYROLL_SERVER_OWNED: '주휴·유급 결근 금액은 급여 마감에서만 바꿀 수 있어요. 급여 마감에서 다시 확인해 주세요.',
+};
+
+async function insertRegularPayroll(...args: Parameters<typeof upsertPayroll>) {
+  try {
+    return await upsertPayroll(...args);
+  } catch (error) {
+    const code = error instanceof Error ? Object.keys(REGULAR_SAVE_MESSAGES).find(key => error.message.includes(key)) : undefined;
+    if (code) throw new UserFacingError(REGULAR_SAVE_MESSAGES[code]);
     throw error;
   }
 }
@@ -82,7 +101,7 @@ export function usePayroll(yearMonth: string, active = false) {
       const snapshot = buildSnapshotWithDeductions(employee, history, yearMonth, deductedDates);
       const result = { ...await calculatePayroll({ ...employee, non_taxable: regularSnapshotNonTaxable(snapshot) }, undefined, yearMonth, regularSnapshotGross(snapshot)), regular_wage_snapshot: snapshot };
       if (currentKey.current !== key) throw new UserFacingError('선택한 매장과 권한을 다시 확인해주세요.');
-      const saved = await upsertPayroll(store.id, employee.id, yearMonth, result);
+      const saved = await insertRegularPayroll(store.id, employee.id, yearMonth, result);
       await applySaved(key, rows => [...rows.filter(p => p.employee_id !== employee.id), saved]);
       return saved;
     } finally {

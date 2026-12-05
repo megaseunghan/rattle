@@ -1,7 +1,7 @@
 /* design-system: DESIGN.md — 합류 승인·직원 정보의 수습 시트 계산(순수 함수). 3개월은 90일이 아니라 lib/payroll의 달력 개월 계산을 쓴다. */
 import {
-  addDays, addMonthsInclusiveEnd, DEFAULT_PROBATION_RATE, isBelowProbationFloor, isIsoDate,
-  maxProbationEnd, minimumWageFor, PayrollStandardMissingError,
+  addDays, addMonthsInclusiveEnd, canReduceProbationPay, DEFAULT_PROBATION_RATE, isBelowProbationFloor, isBelowProbationMinimum, isIsoDate,
+  maxProbationEnd, minimumWageFor, PayrollStandardMissingError, probationConditionUnanswered, type MinimumWageInput, type ProbationConditions,
 } from '../../payroll';
 
 export type ProbationMonths = 1 | 2 | 3;
@@ -129,4 +129,56 @@ export function probationExample(wage: ProbationWageInput, rate: number): string
 /** 수습 마지막 날 다음 날(급여가 원래대로 돌아오는 날). */
 export function probationReturnDate(endsOn: string): string {
   return addDays(endsOn, 1);
+}
+
+/** 수습 조건 두 질문의 답(null = 아직 답하지 않음). */
+export interface ProbationAnswers {
+  contract1y: boolean | null;
+  simpleLabor: boolean | null;
+}
+
+export function answersOf(conditions: ProbationConditions | null | undefined): ProbationAnswers {
+  return { contract1y: conditions?.probation_contract_1y ?? null, simpleLabor: conditions?.probation_simple_labor ?? null };
+}
+
+export function conditionsOf(answers: ProbationAnswers): Required<ProbationConditions> {
+  return { probation_contract_1y: answers.contract1y, probation_simple_labor: answers.simpleLabor };
+}
+
+/** 회색 안내 한 덩어리(굵은 제목 + 본문). */
+export interface ProbationNotice { title: string; body: string }
+
+function probationWageInput(wage: ProbationWageInput, rate: number): MinimumWageInput | null {
+  if (wage.isPart) return wage.hourlyWage == null ? null : { hourlyWage: wage.hourlyWage * rate, weeklyRestIncluded: wage.weeklyRestIncluded, weeklyMinutes: wage.weeklyMinutes };
+  return wage.monthlySalary == null ? null : { monthlySalary: wage.monthlySalary * rate, weeklyMinutes: wage.weeklyMinutes };
+}
+
+/**
+ * 수습 조건(계약 1년 이상·단순 업무 아님)이 맞지 않거나 답하지 않았으면 최저임금 100%와 비교한다(시안 O7).
+ * 조건이 맞으면 null(기존 90% 안내 probationFloorNotice를 쓴다). 막지 않고 안내만 한다.
+ */
+export function probationConditionNotice(wage: ProbationWageInput, rate: number, date: string, conditions: ProbationConditions): ProbationNotice | null {
+  if (canReduceProbationPay(conditions)) return null;
+  let minimum: number;
+  try { minimum = minimumWageFor(date); }
+  catch (error) { if (error instanceof PayrollStandardMissingError) return null; throw error; }
+  const input = probationWageInput(wage, rate);
+  if (!input || !isBelowProbationMinimum(input, minimum, conditions)) return null;
+  const title = wage.isPart ? '수습 시급이 최저임금보다 적어요' : '수습 중 월 기본급이 최저임금보다 적어요';
+  const limit = wage.isPart ? `최저임금 ${wonText(minimum)}보다` : '최저임금보다';
+  if (conditions.probation_simple_labor === true) return { title, body: `설거지·주방 보조만 하는 직원은 수습 중에도 ${limit} 적게 줄 수 없어요.` };
+  if (conditions.probation_contract_1y === false) return { title, body: `근로계약 기간이 1년 미만이면 수습 중에도 ${limit} 적게 줄 수 없어요.` };
+  return { title, body: `위 두 가지에 답해 주세요. 조건에 맞지 않으면 수습 중에도 ${limit} 적게 줄 수 없어요.` };
+}
+
+/** 시트·직원 정보의 수습 안내: 조건이 맞으면 90% 기준, 아니면(미답 포함) 100% 기준. */
+export function probationMinimumNotice(wage: ProbationWageInput, rate: number, date: string, conditions: ProbationConditions): ProbationNotice | null {
+  if (!canReduceProbationPay(conditions)) return probationConditionNotice(wage, rate, date, conditions);
+  const floor = probationFloorNotice(wage, rate, date);
+  return floor ? { title: '', body: floor } : null;
+}
+
+/** 이미 수습 중인데 두 질문에 답하지 않았는지('수습 조건 확인하기'를 붙인다). */
+export function needsProbationAnswers(employee: { is_probation: boolean } & ProbationConditions): boolean {
+  return employee.is_probation && probationConditionUnanswered(employee);
 }

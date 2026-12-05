@@ -23,10 +23,14 @@
 --   5) 예전 review_attendance_correction·record_manual_attendance는 남기되 v2를 거쳐 돈다. 마감한 달 감액이면
 --      PAY_REDUCTION_CONFIRM_REQUIRED(예전 설치본 보호). 그 밖의 결과·반환은 예전과 같다(안쪽 본문은 최신 정의 그대로 복사).
 --   6) claim_pay_reduction_push(service_role 전용): 확인 요청·거절 알림 줄을 한 번만 집어 받는 사람 기기 토큰마다 한 줄을 돌려준다.
+--   7) 퇴사한 직원의 퇴사한 달 마감: 관리자 출퇴근 기록·정정 승인이 퇴사 처리한 직원(is_active=false)도 받는다. 단 마지막 근무일
+--      (resigned_on)이 있고 그 기록의 근무 날짜가 그날 이하일 때만(뒤 날짜는 ATTENDANCE_AFTER_LAST_DAY). resigned_on 없는 비활성
+--      직원은 예전처럼 ATTENDANCE_NOT_EMPLOYEE. 정정 요청 반려(급여 변화 없음)는 비활성 직원이라도 관리자가 할 수 있다.
+--      사장 또는 본인이 아닌 점장(can_manage_employee_attendance)·같은 매장·사유 필수·잠금 순서는 그대로. 직원 본인 권한은 넓히지 않는다.
 -- 바꾸지 않는 것: 출퇴근 쓰기·일별 근무 자동 반영 로직(복사만), 점장 본인 급여 가드, payroll 금액 칸.
 -- 오류(고정 코드): PAYROLL_SETTLE_OPEN_PUNCH·PAYROLL_SETTLE_REST_DAY_PENDING(55000), PAY_REDUCTION_CONFIRM_REQUIRED(55000),
 --   PAY_REDUCTION_FORBIDDEN·PAY_REDUCTION_PUSH_FORBIDDEN·STORE_ACCESS_DENIED(42501), PAY_REDUCTION_CLOSED(55000),
---   PAY_REDUCTION_NOTE_REQUIRED(22023) + 출퇴근 함수의 기존 코드.
+--   PAY_REDUCTION_NOTE_REQUIRED(22023), ATTENDANCE_AFTER_LAST_DAY(22023) + 출퇴근 함수의 기존 코드.
 -- 잠금: 새 표·트리거·함수만. payroll에 트리거 추가(짧은 잠금). 자료 변경 없음. 5초 안에 못 잡으면 멈춘다.
 -- 재실행: 표·색인 IF NOT EXISTS, 함수 CREATE OR REPLACE, 트리거 DROP IF EXISTS 뒤 생성.
 -- 원격 적용은 별도 승인 필요. 적용 순서: 100000 → 110000 → 120000 → 130000 → 이 파일 → 150000 → Edge Function schedule-push.
@@ -99,8 +103,37 @@ REVOKE ALL ON public.pay_reduction_confirmations FROM PUBLIC, anon, authenticate
 COMMENT ON TABLE public.pay_reduction_confirmations IS
   '마감한 달 급여가 줄어드는 출퇴근 정정의 직원 확인. change는 동의 때 다시 적용할 변경(review_correction·manual). 서버 함수만 쓴다';
 
--- ── 3. 출퇴근 변경 적용(최신 정의 본문을 그대로 옮긴 안쪽 함수) ─────────────
--- 20261119130000 review_attendance_correction 본문 그대로(권한 판단은 auth.uid() 기준 — 동의 때는 요청한 관리자로 적용한다).
+-- ── 3. 출퇴근 변경 적용(최신 정의 본문을 옮긴 안쪽 함수) ─────────────
+-- 관리자가 이 직원의 출퇴근을 기록·정정할 수 있는지(p_change=false는 반려처럼 기록을 바꾸지 않는 처리).
+--   근무 중인 직원: 예전 기준 그대로(attendance_can_review_employee — 사장 또는 본인이 아닌 점장).
+--   퇴사 처리한 직원: 사장 또는 본인이 아닌 점장이고, 기록을 바꾸는 처리면 resigned_on이 있고 근무 날짜가 그날 이하일 때만.
+CREATE OR REPLACE FUNCTION private.assert_can_record_attendance(p_employee_id uuid, p_work_date date, p_change boolean) RETURNS void
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+DECLARE e public.employees;
+BEGIN
+  SELECT * INTO e FROM public.employees WHERE id = p_employee_id;
+  IF e.id IS NULL THEN RAISE EXCEPTION 'ATTENDANCE_NOT_EMPLOYEE'; END IF;
+  IF e.is_active THEN
+    IF NOT public.attendance_can_review_employee(e.id) THEN RAISE EXCEPTION 'ATTENDANCE_OWNER_REQUIRED'; END IF;
+    RETURN;
+  END IF;
+  IF NOT coalesce(public.can_manage_employee_attendance(e.store_id, e.id), false) THEN RAISE EXCEPTION 'ATTENDANCE_OWNER_REQUIRED'; END IF;
+  IF NOT p_change THEN RETURN; END IF;
+  IF e.resigned_on IS NULL THEN RAISE EXCEPTION 'ATTENDANCE_NOT_EMPLOYEE'; END IF;
+  IF p_work_date IS NULL OR p_work_date > e.resigned_on THEN RAISE EXCEPTION 'ATTENDANCE_AFTER_LAST_DAY' USING ERRCODE = '22023'; END IF;
+END $$;
+
+-- 정정 요청이 남길 기록의 근무 날짜(추가: 새 시각 기준, 바꾸기·지우기: 대상 날짜와 새 시각 기준 중 늦은 날).
+CREATE OR REPLACE FUNCTION private.correction_work_date(p_req public.attendance_correction_requests) RETURNS date
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+  SELECT CASE WHEN p_req.action = 'add' THEN public.attendance_work_date(p_req.employee_id, p_req.kind, p_req.requested_time)
+    ELSE (SELECT greatest(t.work_date, CASE WHEN p_req.action = 'void' OR p_req.requested_time IS NULL THEN t.work_date
+        ELSE public.attendance_work_date(t.employee_id, coalesce(p_req.kind, t.kind), p_req.requested_time, t.id) END)
+      FROM public.attendance_punches t WHERE t.id = p_req.target_punch_id) END;
+$$;
+
+-- 20261119130000 review_attendance_correction 본문(권한 판단은 auth.uid() 기준 — 동의 때는 요청한 관리자로 적용한다).
+-- 바꾼 곳 하나: 직원 확인을 private.assert_can_record_attendance로(퇴사한 직원의 마지막 근무일까지 승인, 반려는 날짜와 무관).
 CREATE OR REPLACE FUNCTION private.review_attendance_correction_apply(p_request_id uuid, p_approve boolean, p_note text DEFAULT NULL)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = extensions, public, pg_temp AS $$
 DECLARE caller uuid := auth.uid(); req public.attendance_correction_requests; emp public.employees;
@@ -118,7 +151,7 @@ BEGIN
   IF NOT FOUND OR req.status <> 'pending' THEN RAISE EXCEPTION 'ATTENDANCE_CORRECTION_NOT_PENDING'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('attendance_punch:' || emp.id::text, 0));
   IF NOT public.is_store_admin(req.store_id) THEN RAISE EXCEPTION 'ATTENDANCE_ADMIN_REQUIRED'; END IF;
-  IF NOT public.attendance_can_review_employee(req.employee_id) THEN RAISE EXCEPTION 'ATTENDANCE_OWNER_REQUIRED'; END IF;
+  PERFORM private.assert_can_record_attendance(req.employee_id, CASE WHEN p_approve THEN private.correction_work_date(req) END, p_approve);
   IF NOT p_approve THEN
     UPDATE public.attendance_correction_requests SET status = 'rejected', reviewed_by = caller, reviewed_at = now(),
       review_note = left(nullif(btrim(coalesce(p_note, '')), ''), 500) WHERE id = req.id;
@@ -168,7 +201,8 @@ BEGIN
   RETURN saved.id;
 END $$;
 
--- 20261117140000 record_manual_attendance 본문 그대로.
+-- 20261117140000 record_manual_attendance 본문. 바꾼 곳: 퇴사 처리한 직원도 찾고(resigned_on 있는 경우),
+-- 직원 확인을 private.assert_can_record_attendance로(마지막 근무일 이하 날짜만).
 CREATE OR REPLACE FUNCTION private.record_manual_attendance_apply(p_store_id uuid, p_employee_id uuid, p_kind text, p_at timestamptz, p_reason text)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path = extensions, public, pg_temp AS $$
 DECLARE caller uuid := auth.uid(); emp public.employees; saved public.attendance_punches;
@@ -176,10 +210,11 @@ BEGIN
   IF caller IS NULL OR NOT public.is_store_admin(p_store_id) THEN RAISE EXCEPTION 'ATTENDANCE_ADMIN_REQUIRED'; END IF;
   IF p_kind NOT IN ('clock_in', 'clock_out') OR p_at IS NULL OR p_at > now() + interval '5 minutes' THEN RAISE EXCEPTION 'ATTENDANCE_INPUT_INVALID'; END IF;
   IF length(btrim(coalesce(p_reason, ''))) = 0 THEN RAISE EXCEPTION 'ATTENDANCE_REASON_REQUIRED'; END IF;
-  SELECT * INTO emp FROM public.employees WHERE id = p_employee_id AND store_id = p_store_id AND is_active FOR KEY SHARE;
+  SELECT * INTO emp FROM public.employees WHERE id = p_employee_id AND store_id = p_store_id
+    AND (is_active OR resigned_on IS NOT NULL) FOR KEY SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'ATTENDANCE_NOT_EMPLOYEE'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('attendance_punch:' || emp.id::text, 0));
-  IF NOT public.attendance_can_review_employee(emp.id) THEN RAISE EXCEPTION 'ATTENDANCE_OWNER_REQUIRED'; END IF;
+  PERFORM private.assert_can_record_attendance(emp.id, public.attendance_work_date(emp.id, p_kind, p_at), true);
   saved := public.attendance_insert_punch(emp, p_at, 'manual', p_kind, NULL, NULL, NULL, p_reason, caller);
   RETURN saved.id;
 END $$;
@@ -290,7 +325,7 @@ BEGIN
   SELECT * INTO req FROM public.attendance_correction_requests WHERE id = p_request_id AND employee_id = emp.id FOR UPDATE;
   IF NOT FOUND OR req.status <> 'pending' THEN RAISE EXCEPTION 'ATTENDANCE_CORRECTION_NOT_PENDING'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('attendance_punch:' || emp.id::text, 0));
-  IF NOT public.attendance_can_review_employee(req.employee_id) THEN RAISE EXCEPTION 'ATTENDANCE_OWNER_REQUIRED'; END IF;
+  PERFORM private.assert_can_record_attendance(emp.id, private.correction_work_date(req), true);
   change := jsonb_build_object('op', 'review_correction', 'request_id', req.id, 'note', p_note);
   -- 직원 본인이 낸 정정 요청을 승인하는 것은 확인 없이 바로 반영한다.
   r := private.run_attendance_change(emp.id, change, NOT (emp.user_id IS NOT NULL AND req.requested_by = emp.user_id));
@@ -310,10 +345,11 @@ BEGIN
   IF caller IS NULL OR NOT public.is_store_admin(p_store_id) THEN RAISE EXCEPTION 'ATTENDANCE_ADMIN_REQUIRED'; END IF;
   IF p_kind NOT IN ('clock_in', 'clock_out') OR p_at IS NULL OR p_at > now() + interval '5 minutes' THEN RAISE EXCEPTION 'ATTENDANCE_INPUT_INVALID'; END IF;
   IF length(btrim(coalesce(p_reason, ''))) = 0 THEN RAISE EXCEPTION 'ATTENDANCE_REASON_REQUIRED'; END IF;
-  SELECT * INTO emp FROM public.employees WHERE id = p_employee_id AND store_id = p_store_id AND is_active FOR KEY SHARE;
+  SELECT * INTO emp FROM public.employees WHERE id = p_employee_id AND store_id = p_store_id
+    AND (is_active OR resigned_on IS NOT NULL) FOR KEY SHARE;
   IF NOT FOUND THEN RAISE EXCEPTION 'ATTENDANCE_NOT_EMPLOYEE'; END IF;
   PERFORM pg_advisory_xact_lock(hashtextextended('attendance_punch:' || emp.id::text, 0));
-  IF NOT public.attendance_can_review_employee(emp.id) THEN RAISE EXCEPTION 'ATTENDANCE_OWNER_REQUIRED'; END IF;
+  PERFORM private.assert_can_record_attendance(emp.id, public.attendance_work_date(emp.id, p_kind, p_at), true);
   change := jsonb_build_object('op', 'manual', 'store_id', p_store_id, 'employee_id', emp.id, 'kind', p_kind, 'at', p_at, 'reason', p_reason);
   r := private.run_attendance_change(emp.id, change, true);
   IF r->>'status' = 'confirm_required' AND coalesce(p_send_confirm, false) THEN
@@ -507,7 +543,8 @@ REVOKE ALL ON FUNCTION private.payroll_settle_gate_on(public.payroll, date), pri
   private.review_attendance_correction_apply(uuid, boolean, text), private.record_manual_attendance_apply(uuid, uuid, text, timestamptz, text),
   private.apply_attendance_change(jsonb), private.approved_daily_map(uuid), private.pay_reduction_diff(uuid, jsonb, jsonb),
   private.run_attendance_change(uuid, jsonb, boolean), private.create_pay_reduction(public.employees, jsonb, jsonb, text, uuid),
-  private.lock_pay_reduction(uuid), private.apply_pay_reduction(public.pay_reduction_confirmations, uuid)
+  private.lock_pay_reduction(uuid), private.apply_pay_reduction(public.pay_reduction_confirmations, uuid),
+  private.assert_can_record_attendance(uuid, date, boolean), private.correction_work_date(public.attendance_correction_requests)
   FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON FUNCTION public.review_attendance_correction_v2(uuid, boolean, text, boolean),
   public.record_manual_attendance_v2(uuid, uuid, text, timestamptz, text, boolean),

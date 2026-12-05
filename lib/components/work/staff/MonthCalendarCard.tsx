@@ -1,6 +1,7 @@
 /**
  * 직원 '내 근무' 월 달력(시안 WORK A안). 칸마다 출근·퇴근 두 줄, 빠짐, 근무 중(초록), 확인 대기 파란 점,
  * 남은 근무일은 점선 칸 + 근무표 시각, 근무표에 있는데 기록이 없는 지난날은 '기록 없음'. 요일 글자는 검정.
+ * 대타로 쉬는 날은 회색 '대타로 쉼'(빠짐 아님), 대타로 맡은 날은 시각 아래 '대타'(결원·대타 시안 E4).
  */
 import { memo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,6 +10,7 @@ import { Fonts } from '../../../../constants/fonts';
 import { CardStyle, Type } from '../../../../constants/designTokens';
 import { AppIcon } from '../../../icons/AppIcon';
 import { MonthCell, NO_RECORD_TEXT } from '../../../work/monthCalendar';
+import { COVER_TEXT } from '../../../work/schedule';
 import { NumericText } from '../../ui/NumericText';
 import { Skeleton, SkeletonGroup } from '../../skeleton';
 
@@ -45,6 +47,7 @@ const CalendarCell = memo(function CalendarCell({ cell, onSelect }: { cell: Mont
       <NumericText style={[s.time, s.plannedTime]} numberOfLines={1} adjustsFontSizeToFit>{cell.planned.start}</NumericText>
       <NumericText style={[s.time, s.plannedTime]} numberOfLines={1} adjustsFontSizeToFit>{cell.planned.end}</NumericText>
       {cell.planned.overnight && <Text style={s.overnight}>익일</Text>}
+      {cell.cover?.side === 'in' && <Text style={s.cover}>{COVER_TEXT}</Text>}
     </>}
     {cell.kind === 'pastPlanned' && cell.planned && <>
       <NumericText style={[s.time, s.pastTime]} numberOfLines={1} adjustsFontSizeToFit>{cell.planned.start}</NumericText>
@@ -52,6 +55,7 @@ const CalendarCell = memo(function CalendarCell({ cell, onSelect }: { cell: Mont
       {cell.planned.overnight && <Text style={s.overnight}>익일</Text>}
     </>}
     {cell.kind === 'noRecord' && <Text style={s.noRecord} numberOfLines={2}>{NO_RECORD_TEXT}</Text>}
+    {cell.kind === 'dayOff' && <Text style={s.noRecord} numberOfLines={2}>{cell.offText}</Text>}
   </Pressable>;
 });
 
@@ -59,9 +63,10 @@ function cellLabel(cell: MonthCell): string {
   const day = `${Number(cell.date.slice(5, 7))}월 ${cell.day}일${cell.isToday ? ' 오늘' : ''}`;
   const pending = cell.pending ? ', 확인 대기 중인 요청 있음' : '';
   if (cell.kind === 'record') return `${day} 출근 ${cell.inText}, 퇴근 ${cell.overnight ? '익일 ' : ''}${cell.outText}${pending}`;
-  if (cell.kind === 'planned' && cell.planned) return `${day} 근무 예정 ${cell.planned.start}부터 ${cell.planned.overnight ? '익일 ' : ''}${cell.planned.end}까지${pending}`;
+  if (cell.kind === 'planned' && cell.planned) return `${day} ${cell.cover?.side === 'in' ? '대타 ' : ''}근무 예정 ${cell.planned.start}부터 ${cell.planned.overnight ? '익일 ' : ''}${cell.planned.end}까지${pending}`;
   if (cell.kind === 'pastPlanned' && cell.planned) return `${day} 근무표 ${cell.planned.start}부터 ${cell.planned.overnight ? '익일 ' : ''}${cell.planned.end}까지${pending}`;
   if (cell.kind === 'noRecord') return `${day} ${NO_RECORD_TEXT}${pending}`;
+  if (cell.kind === 'dayOff') return `${day} ${cell.offText ?? ''}${pending}`;
   return `${day}${pending}`;
 }
 
@@ -116,6 +121,7 @@ const s = StyleSheet.create({
   working: { color: Colors.positive, fontWeight: '600' },
   missing: { color: Colors.gray400 },
   overnight: { fontFamily: Fonts.wantedMedium, fontSize: 9, lineHeight: 11, color: Colors.gray500 },
+  cover: { fontFamily: Fonts.wantedSemiBold, fontSize: 9, lineHeight: 11, color: Colors.action },
   noRecord: { fontFamily: Fonts.wantedRegular, fontSize: 10, lineHeight: 13, color: Colors.gray400, textAlign: 'center' },
   failure: { alignItems: 'center', paddingVertical: 28, gap: 2 },
   muted: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, color: Colors.gray500 },

@@ -18,8 +18,12 @@ export const ATTENDANCE_ERROR_CATEGORIES = {
   ATTENDANCE_REASON_REQUIRED: 'input',
   ATTENDANCE_INPUT_INVALID: 'input',
   ATTENDANCE_TARGET_INVALID: 'input',
+  // 퇴사 처리한 직원의 마지막 근무일 뒤 날짜는 넣거나 승인할 수 없다(20261206140000).
+  ATTENDANCE_AFTER_LAST_DAY: 'input',
   ATTENDANCE_CORRECTION_PENDING: 'conflict',
   ATTENDANCE_CORRECTION_NOT_PENDING: 'conflict',
+  // 정산을 마친 달 급여가 줄어드는 정정·기록은 직원 확인이 필요해 예전 함수가 거절한다(20261206140000).
+  PAY_REDUCTION_CONFIRM_REQUIRED: 'confirm',
 } as const;
 export type AttendanceErrorCode = keyof typeof ATTENDANCE_ERROR_CATEGORIES;
 export type AttendanceErrorCategory = typeof ATTENDANCE_ERROR_CATEGORIES[AttendanceErrorCode] | 'server' | 'unknown' | 'transport';

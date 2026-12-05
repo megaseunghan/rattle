@@ -6,8 +6,34 @@ import { Employee, EmploymentType } from '../../types';
 import { invalidateCachedStore } from './cacheInvalidation';
 import { addWageChange, getWageHistory, type WageChangeInput } from './wageHistory';
 
+/**
+ * 서버에 아직 없는 직원 칸(마이그레이션 20261206130000 전)을 저장하려 했다. 그 칸만 빼고 넘어갈지 화면이 정한다.
+ * PostgREST가 모르는 칸이면 PGRST204, DB가 모르는 칸이면 42703이다. 다른 오류는 이 형태로 바꾸지 않는다.
+ */
+export class EmployeeColumnMissingError extends Error {
+  readonly column: string;
+  constructor(column: string) {
+    super('EMPLOYEE_COLUMN_MISSING');
+    this.name = 'EmployeeColumnMissingError';
+    this.column = column;
+  }
+}
+
+/** 새로 생긴 직원 칸(수습 조건 두 답·마지막 근무일). 서버에 없을 때만 칸 없음으로 구분한다. */
+const NEW_EMPLOYEE_COLUMNS = ['resigned_on', 'probation_contract_1y', 'probation_simple_labor'] as const;
+
+function missingEmployeeColumn(error: { code?: string; message: string }): string | null {
+  if (error.code !== 'PGRST204' && error.code !== '42703') return null;
+  return NEW_EMPLOYEE_COLUMNS.find(column => error.message.includes(column)) ?? null;
+}
+
 /** 서버가 고정 코드로 거절한 저장을 안내 문구로 바꾼다(원문 오류는 그대로 보이지 않게). */
-function employeeWriteError(error: { message: string }): Error {
+function employeeWriteError(error: { code?: string; message: string }): Error {
+  const missing = missingEmployeeColumn(error);
+  if (missing) return new EmployeeColumnMissingError(missing);
+  if (error.message.includes('employees_resigned_on_after_join')) {
+    return new UserFacingError('마지막 근무일은 입사일과 같거나 그 뒤로 골라 주세요.');
+  }
   if (error.message.includes('PROBATION_END_OUT_OF_RANGE')) {
     return new UserFacingError('수습 마지막 날은 입사일부터 3개월 안에서 골라 주세요.');
   }
@@ -94,14 +120,37 @@ export async function updateEmployee(
   return row as Employee;
 }
 
-export async function deactivateEmployee(id: string): Promise<void> {
+/** 직원에서 빼기 결과. resignedOnSaved=false면 마지막 근무일 없이 뺐다(날짜를 안 받았거나 서버에 칸이 없음). */
+export interface DeactivateResult { resignedOnSaved: boolean }
+
+/**
+ * 직원에서 뺀다(is_active=false). 마지막 근무일을 받으면 같은 UPDATE 한 번에 resigned_on도 저장한다
+ * (둘로 나누면 둘째가 실패할 때 활성 직원에 마지막 근무일만 남는다).
+ * 서버에 resigned_on 칸이 없을 때(마이그레이션 20261206130000 전)만 날짜 없이 한 번 더 저장한다.
+ */
+export async function deactivateEmployee(id: string, resignedOn?: string | null): Promise<DeactivateResult> {
+  if (!resignedOn) {
+    await deactivateRow(id, { is_active: false });
+    return { resignedOnSaved: false };
+  }
+  try {
+    await deactivateRow(id, { is_active: false, resigned_on: resignedOn });
+    return { resignedOnSaved: true };
+  } catch (error) {
+    if (!(error instanceof EmployeeColumnMissingError) || error.column !== 'resigned_on') throw error;
+  }
+  await deactivateRow(id, { is_active: false });
+  return { resignedOnSaved: false };
+}
+
+async function deactivateRow(id: string, patch: { is_active: false; resigned_on?: string }): Promise<void> {
   const { data, error } = await supabase
     .from('employees')
-    .update({ is_active: false })
+    .update(patch)
     .eq('id', id)
     .select('id');
 
-  if (error) throw new Error(error.message);
+  if (error) throw employeeWriteError(error);
   if (!data || data.length === 0) {
     throw new UserFacingError('삭제 권한이 없거나 직원을 찾을 수 없습니다.');
   }

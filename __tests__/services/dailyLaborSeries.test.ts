@@ -141,3 +141,11 @@ describe('정규직 스냅샷 2판·명세에 더한 금액(결원·대타·주�
   expect(run(s, 1).total).toBe(167);
  });
 });
+
+test('서버가 유급 결근·주휴 칸을 보내지 않는 예전 응답은 예전과 같다(맞으면 그대로, 세전이 다르면 미확인)', () => {
+  const ok = source({ payrolls: [payroll({ gross: 167, daily_work_snapshot: [day()] })] });
+  expect(run(ok, 1).total).toBe(167);
+  const off = source({ payrolls: [payroll({ gross: 167 + 30000, daily_work_snapshot: [day()] })] });
+  expect(run(off, 1).total).toBeNull();
+  expect(run(off, 1).days[0].gaps).toContain('invalid_snapshot');
+});

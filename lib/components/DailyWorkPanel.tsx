@@ -1,7 +1,9 @@
 /**
  * M05 관리자 근무시간(파트타이머 일별 근무). 시안 WP-v1 B안, 확정 2026-12-03 (RQ-35) · docs/intent/근무-급여-세부-화면.md
- * 위 합계 카드 → '확인할 날'(직원이 보냄·돌려보냄) → '확인한 날' → '다른 날 넣기' → 맨 아래 '확인한 날을 {n}월 급여에 넣기'.
- * 줄을 누르면 하루 시트(DailyWorkSheet). 저장·확인·급여 반영 동작과 쓰기 가드는 예전과 같다.
+ * 위 합계 카드 → '확인할 날'(직원이 보냄·돌려보냄) → '확인한 날' → 맨 아래 '확인한 날을 {n}월 급여에 넣기'.
+ * 줄을 누르면 하루 시트(DailyWorkSheet, 확정 시안 O8). 근무시간은 찍힌 출퇴근 그대로 계산하므로 관리자가 분을 직접 넣거나
+ * 고치는 길(예전 '다른 날 넣기'·'시간 직접 고치기', 서버 save_daily_work)은 두지 않는다. 휴게는 '휴게 못 줬어요'로만 바꾼다.
+ * 퇴근 기록이 없거나 기록이 아예 없는 날은 하루 시트의 '퇴근 시각 넣기'·'근무 기록 넣기'로 관리자 출퇴근 기록 시트를 연다.
  */
 import { useAuth } from '../contexts/AuthContext';
 import { useScopedWriteGuard } from '../hooks/useScopedWriteGuard';
@@ -12,7 +14,8 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { CardStyle, Spacing, Type } from '../../constants/designTokens';
 import { useDailyWork } from '../hooks/useDailyWork';
-import { applyDailyPayroll, dailyWorkTotals, getDailyWorkHistory, parseDailyMinutes, reviewDailyWork, saveDailyWork } from '../services/dailyWork';
+import { applyDailyPayroll, dailyWorkTotals, getDailyWorkHistory, reviewDailyWork } from '../services/dailyWork';
+import { useBreakRules } from '../hooks/useBreakRules';
 import { getMyPayroll } from '../services/payroll';
 import { getErrorMessage } from '../utils/error';
 import { confirmDiscard } from '../utils/confirmDiscard';
@@ -25,28 +28,18 @@ import { useConfirmLeave } from '../hooks/useConfirmLeave';
 import { Chip, InfoNote } from './payroll/payrollUi';
 import { formatKoreanDate } from './pickers';
 import { durationText } from '../work/payEstimate';
-import { DailyWorkSheet, minutesText, type DailySheetView } from './work/daily-work/DailyWorkSheet';
+import { DailyWorkSheet, minutesText } from './work/daily-work/DailyWorkSheet';
+import { useDayDetail } from './work/daily-work/useDayDetail';
+import { attendanceFixOf } from './work/daily-work/dayDetail';
+import { ManualAttendanceSheet, type ManualAttendanceSheetProps } from './work/manual-attendance/ManualAttendanceSheet';
 
-const kstToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+/** 출퇴근 기록 시트에 넘길 값(하루 시트에서 누를 때 붙잡아 둔다). */
+type ManualTarget = Pick<ManualAttendanceSheetProps, 'workDate' | 'mode' | 'clockInAt' | 'scheduleStart' | 'scheduleEnd'>;
+
 /** 확인한 날을 처음에 보여 줄 줄 수. 나머지는 '○일 더 보기'. */
 const APPROVED_PREVIEW = 5;
-/** 새 날 기본 근무 시간(넣은 기록이 없을 때). */
-const DEFAULT_MINUTES = 8 * 60;
-const DAY_OFF_NOTE = '휴무';
 const won = (value: number) => `${Math.round(value).toLocaleString('ko-KR')}원`;
 const shortDate = (iso: string) => formatKoreanDate(iso).replace(/^\d{4}년 /, '');
-
-/** 그 달에서 새로 넣을 수 있는 날(입사일부터 오늘까지, 이미 넣은 날 제외). 서버도 입사일 전·오늘 뒤를 막는다. */
-function openDays(yearMonth: string, rows: readonly DailyWorkRecord[], today: string, joinedAt: string | null | undefined): string[] {
-  if (!joinedAt) return [];
-  const [year, month] = yearMonth.split('-').map(Number);
-  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const used = new Set(rows.map(row => row.work_date));
-  return Array.from({ length: last }, (_, i) => `${yearMonth}-${String(i + 1).padStart(2, '0')}`)
-    .filter(day => day <= today && day >= joinedAt && !used.has(day));
-}
-
-interface Draft { date: string; minutes: number; note: string }
 
 export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly = false, onApplied, onClose, closeRequested = 0, onBusyChange }: {
   employee: Employee; yearMonth: string; payroll?: Payroll; isAdmin: boolean; readOnly?: boolean;
@@ -56,10 +49,18 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const canWrite = useScopedWriteGuard([employee.store_id, employee.id, yearMonth, isAdmin, readOnly]);
   const { rows, loading, error, refetch } = useDailyWork(employee.store_id, employee.id, yearMonth);
   const month = Number(yearMonth.slice(5, 7));
-  const [sheet, setSheet] = useState<{ row: DailyWorkRecord | null } | null>(null);
-  const [view, setView] = useState<DailySheetView>('edit');
-  const [draft, setDraft] = useState<Draft>({ date: '', minutes: DEFAULT_MINUTES, note: '' });
-  const [baseline, setBaseline] = useState<Draft>(draft);
+  /** 연 날(work_date). 줄 값은 다시 받은 목록에서 찾는다(휴게를 바꾸면 그날 값이 바뀐다). */
+  const [sheetDate, setSheetDate] = useState<string | null>(null);
+  const sheetRow = sheetDate ? rows.find(row => row.work_date === sheetDate) ?? null : null;
+  const attendance = useDayDetail(sheetRow && sheetRow.status !== 'pending' ? sheetRow.work_date : null, employee.id, employee.joined_at);
+  const { setWaived } = useBreakRules(false);
+  const fix = isAdmin && canManageStore && sheetRow && sheetRow.status !== 'pending' ? attendanceFixOf(attendance.detail) : null;
+  const [manual, setManual] = useState<ManualTarget | null>(null);
+  const [manualOpen, setManualOpen] = useState(false);
+  /** 열 때마다 새로 그린다(이전에 연 시트의 단계·휠 상태가 남지 않게) */
+  const [manualKey, setManualKey] = useState(0);
+  /** 하루 시트가 다 닫힌 뒤 열 출퇴근 기록 시트(두 시트를 한꺼번에 띄우지 않는다) */
+  const pendingManual = useRef<ManualTarget | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [sheetMessage, setSheetMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -86,76 +87,44 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
   const totals = dailyWorkTotals(rows);
   const toCheck = rows.filter(row => row.status !== 'approved');
   const checked = rows.filter(row => row.status === 'approved');
-  const days = openDays(yearMonth, rows, kstToday(), employee.joined_at);
-  const editing = !!sheet && view === 'edit';
-  const dirty = (editing && (draft.date !== baseline.date || draft.minutes !== baseline.minutes || draft.note.trim() !== baseline.note.trim()))
-    || (!!sheet && view === 'review' && !!reviewNote.trim());
-  /**
-   * 넣은 날을 그대로 다시 저장하면 판이 바뀌고 끝낸 정산이 다시 열리므로, 바뀐 게 없으면 저장하지 않는다.
-   * 저장하면 상태가 바뀌는 날(관리자가 돌려보낸 날·직원이 보낸 날을 확인으로)은 값이 같아도 저장할 수 있다.
-   * 메모는 서버처럼 앞뒤 공백을 빼고 비교한다.
-   */
-  const unchanged = (dayOff: boolean) => {
-    const row = sheet?.row;
-    if (!row) return false;
-    // 돌려보낸 날(다시 보냄·확인)과 관리자가 직원이 보낸 날을 확인하는 저장만 상태가 바뀐다.
-    if (row.status === 'rejected' || (isAdmin && row.status === 'pending')) return false;
-    const minutes = dayOff ? 0 : draft.minutes;
-    const note = dayOff && !draft.note.trim() ? DAY_OFF_NOTE : draft.note.trim();
-    return minutes === Number(row.worked_minutes) && note === (row.note ?? '').trim();
-  };
-  const leaveText = editing ? '고친 근무시간은 저장되지 않아요.' : '적은 메모는 저장되지 않아요.';
+  const reviewing = !!sheetRow && sheetRow.status === 'pending';
+  const dirty = reviewing && !!reviewNote.trim();
+  const leaveText = '적은 메모는 저장되지 않아요.';
   const bypass = useConfirmLeave(dirty || busy, { blockLeave: busy });
 
-  function openSheet(row: DailyWorkRecord | null) {
-    // 새 날 기본 시간: 가장 최근에 확인한 날, 없으면 가장 최근에 일한 날(휴무 0분 제외). 돌려보낸 시간은 되도록 쓰지 않는다.
-    // rows는 날짜 오름차순이라 뒤에서부터 찾는다.
-    const recent = [...rows].reverse();
-    const latest = recent.find(item => item.status === 'approved' && Number(item.worked_minutes) > 0) ?? recent.find(item => Number(item.worked_minutes) > 0);
-    const next: Draft = row
-      ? { date: row.work_date, minutes: Number(row.worked_minutes), note: row.note ?? '' }
-      : { date: days[days.length - 1] ?? '', minutes: latest ? Number(latest.worked_minutes) : DEFAULT_MINUTES, note: '' };
-    setDraft(next); setBaseline(next); setReviewNote(''); setHistory(null); setSheetMessage(null); setMessage(null);
-    setView(row && isAdmin && row.status === 'pending' ? 'review' : 'edit');
-    sheetRowId.current = row?.id ?? 'new';
-    setSheet({ row });
+  function openSheet(row: DailyWorkRecord) {
+    setReviewNote(''); setHistory(null); setSheetMessage(null); setMessage(null);
+    sheetRowId.current = row.id;
+    setSheetDate(row.work_date);
   }
   function closeSheet() {
     if (busy) return;
-    const close = () => { sheetRowId.current = null; setSheet(null); setHistory(null); setSheetMessage(null); };
+    const close = () => { sheetRowId.current = null; setSheetDate(null); setHistory(null); setSheetMessage(null); };
     if (dirty) confirmDiscard(close, leaveText);
     else close();
   }
-  async function save(dayOff: boolean) {
-    if (!canWrite() || (isAdmin && !canManageStore) || readOnly || lock.current || loading || error || !sheet || unchanged(dayOff)) return;
-    const target = sheet.row;
-    const minutes = dayOff ? 0 : draft.minutes;
-    const note = dayOff && !draft.note.trim() ? DAY_OFF_NOTE : draft.note;
-    try {
-      if (!draft.date.startsWith(`${yearMonth}-`)) throw new Error(`${month}월 날짜를 골라 주세요.`);
-      if (draft.date > kstToday()) throw new Error('오늘 뒤의 근무시간은 넣을 수 없어요.');
-      parseDailyMinutes(String(minutes));
-      if (!note.trim()) throw new Error('메모를 적어 주세요. 예: 휴게 1시간 빼고 넣음');
-    } catch (e) { setSheetMessage(e instanceof Error ? e.message : '입력한 값을 확인해 주세요.'); return; }
+  /** 휴게 못 줬어요(waived=true) / 휴게 다시 빼기(false). 점장 본인 것은 서버가 거절하고 그 문구를 그대로 보인다. */
+  async function waive(waived: boolean) {
+    const row = sheetRow;
+    if (!row || !canWrite() || (isAdmin && !canManageStore) || readOnly || lock.current) return;
     lock.current = true; setBusy(true); setSheetMessage(null);
     try {
-      await saveDailyWork(employee.id, draft.date, String(minutes), note, target?.revision);
-      setSheet(null); setHistory(null);
-      const loaded = await refetch();
-      await refreshPayroll();
-      try { await onApplied?.(); } catch { /* 하루 기록은 이미 저장됐다. 저장 안내를 유지한다. */ }
-      setMessage({ ok: true, text: !loaded ? '저장은 완료됐어요. 목록을 다시 불러와 주세요.'
-        : isAdmin ? `${shortDate(draft.date)} ${minutesText(minutes)}으로 저장했어요.` : '관리자 확인 대기로 제출했어요.' });
-    } catch (e) { setSheetMessage(getErrorMessage(e)); }
+      const result = await setWaived(employee.id, row.work_date, waived);
+      const loaded = await refetch(); await refreshPayroll();
+      try { await onApplied?.(); } catch { /* 휴게는 이미 저장됐다. */ }
+      const done = waived ? `${shortDate(row.work_date)} 휴게를 빼지 않고 다시 계산했어요.` : `${shortDate(row.work_date)} 휴게를 다시 빼고 계산했어요.`;
+      if (result.refreshRequired || !loaded) { setSheetDate(null); setMessage({ ok: true, text: '저장했어요. 바뀐 내용을 불러오지 못했어요. 목록을 다시 불러와 주세요.' }); }
+      else setMessage({ ok: true, text: done });
+    } catch (e) { setSheetMessage(getErrorMessage(e, '휴게를 바꾸지 못했어요. 다시 시도해 주세요.')); }
     finally { lock.current = false; setBusy(false); }
   }
   async function review(status: 'approved' | 'rejected') {
-    const row = sheet?.row;
+    const row = sheetRow;
     if (!row || !canWrite() || (isAdmin && !canManageStore) || readOnly || lock.current) return;
     lock.current = true; setBusy(true); setSheetMessage(null);
     try {
       await reviewDailyWork(row, status, reviewNote);
-      setSheet(null); setHistory(null);
+      setSheetDate(null); setHistory(null);
       const loaded = await refetch(); await refreshPayroll();
       try { await onApplied?.(); } catch { /* 확인은 이미 저장됐다. */ }
       setMessage({ ok: true, text: !loaded ? '확인은 저장됐어요. 목록을 다시 불러와 주세요.'
@@ -163,8 +132,27 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
     } catch (e) { setSheetMessage(getErrorMessage(e)); }
     finally { lock.current = false; setBusy(false); }
   }
+  function openManual() {
+    const row = sheetRow;
+    if (!row || !fix || busy) return;
+    pendingManual.current = { workDate: row.work_date, mode: fix.mode, clockInAt: fix.clockInAt,
+      scheduleStart: attendance.detail?.plannedStart ?? null, scheduleEnd: attendance.detail?.plannedEnd ?? null };
+    setMessage(null);
+    closeSheet();
+  }
+  function showPendingManual() {
+    if (!pendingManual.current) return;
+    setManual(pendingManual.current); setManualOpen(true); setManualKey(key => key + 1);
+    pendingManual.current = null;
+  }
+  /** 출퇴근 기록을 넣은 뒤(또는 결과를 모른 채 닫은 뒤): 일별 근무·월 급여를 다시 받는다. 출퇴근 캐시는 서비스가 비운다. */
+  async function afterManualSaved() {
+    const loaded = await refetch(); await refreshPayroll();
+    try { await onApplied?.(); } catch { /* 기록은 이미 저장됐다. */ }
+    if (!loaded) setMessage({ ok: true, text: '바뀐 근무시간을 불러오지 못했어요. 목록을 다시 불러와 주세요.' });
+  }
   function loadHistory() {
-    const row = sheet?.row;
+    const row = sheetRow;
     if (!row) return;
     // 늦게 온 응답이 그새 연 다른 날 시트에 섞이지 않게 한다.
     void getDailyWorkHistory(employee.store_id, employee.id, row.work_date)
@@ -177,7 +165,9 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
     try {
       const saved = await applyDailyPayroll(employee, yearMonth, rows, savedPayroll);
       setSavedPayroll(saved);
-      try { await onApplied?.(); setMessage({ ok: true, text: saved.cacheRefreshFailed ? '급여에 넣었어요. 화면을 다시 불러와 주세요.' : `${month}월 급여에 넣었어요. 공제와 명세를 확인한 뒤 정산을 끝내 주세요.` }); }
+      // 근무가 바뀌어 더해 둔 주휴가 빠졌으면 급여 마감에서 다시 더하게 안내한다.
+      const restNote = saved.weeklyRestReleased ? ' 근무가 바뀌어 주휴수당이 빠졌어요. 급여 마감에서 다시 더해 주세요.' : '';
+      try { await onApplied?.(); setMessage({ ok: true, text: saved.cacheRefreshFailed ? `급여에 넣었어요. 화면을 다시 불러와 주세요.${restNote}` : `${month}월 급여에 넣었어요.${restNote || ' 공제와 명세를 확인한 뒤 정산을 끝내 주세요.'}` }); }
       catch { setMessage({ ok: true, text: '급여에 넣었어요. 급여 목록을 다시 불러와 주세요.' }); }
     } catch (e) { setMessage({ ok: false, text: getErrorMessage(e) }); }
     finally { lock.current = false; setBusy(false); }
@@ -231,22 +221,19 @@ export function DailyWorkPanel({ employee, yearMonth, payroll, isAdmin, readOnly
           </Pressable>}
         </View>
       </>}
-      {!error && !loading && <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy || readOnly || !days.length }} disabled={busy || readOnly || !days.length}
-        onPress={() => openSheet(null)} style={styles.addDay}>
-        <Text style={[styles.addDayText, (readOnly || !days.length) && styles.addDayOff]}>{days.length ? '다른 날 넣기' : employee.joined_at ? '이 달에 더 넣을 날이 없어요' : '입사일을 정하면 날을 넣을 수 있어요'}</Text>
-      </Pressable>}
     </ScrollView>
     {isAdmin && <View style={styles.footer}>
       <Button label={`확인한 날을 ${month}월 급여에 넣기`} disabled={applyDisabled}
         onPress={() => Alert.alert(`${month}월 급여에 넣을까요?`, `확인한 ${rows.length}일, 세전 ${won(totals.gross)}으로 급여·공제를 계산해요.${savedPayroll ? ' 지금 명세의 고치기 전 내용은 기록에 남고, 끝낸 정산은 다시 열려요.' : ''}`, [{ text: '취소', style: 'cancel' }, { text: '넣기', onPress: () => void apply() }])} />
       {totals.pending > 0 && <Text style={styles.footerHint}>확인할 날을 먼저 확인해 주세요</Text>}
     </View>}
-    <DailyWorkSheet visible={!!sheet} row={sheet?.row ?? null} days={days} view={view} date={draft.date} minutes={draft.minutes} note={draft.note}
-      reviewNote={reviewNote} isAdmin={isAdmin} busy={busy} readOnly={readOnly} message={sheetMessage} history={history}
-      saveDisabled={unchanged(false)} dayOffDisabled={unchanged(true)}
-      onDate={date => setDraft(value => ({ ...value, date }))} onMinutes={minutes => setDraft(value => ({ ...value, minutes }))}
-      onNote={note => setDraft(value => ({ ...value, note }))} onReviewNote={setReviewNote} onView={setView}
-      onSave={dayOff => void save(dayOff)} onReview={status => void review(status)} onHistory={loadHistory} onClose={closeSheet} />
+    <DailyWorkSheet visible={!!sheetRow} row={sheetRow} employeeName={employee.name} isAdmin={isAdmin} busy={busy} readOnly={readOnly}
+      message={sheetMessage} history={history} reviewNote={reviewNote} attendance={attendance}
+      onReviewNote={setReviewNote} onReview={status => void review(status)} onWaive={waived => void waive(waived)}
+      fixAttendance={fix ? { label: fix.label, onPress: openManual } : undefined} onDismiss={showPendingManual}
+      onHistory={loadHistory} onClose={() => { pendingManual.current = null; closeSheet(); }} />
+    {manual && <ManualAttendanceSheet key={manualKey} visible={manualOpen} employee={{ id: employee.id, name: employee.name }} {...manual}
+      onClose={() => setManualOpen(false)} onSaved={() => void afterManualSaved()} />}
   </View>;
 }
 
@@ -298,9 +285,6 @@ const styles = StyleSheet.create({
   rowOff: { fontFamily: Fonts.wantedMedium, color: Colors.gray500 },
   more: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   moreText: { fontFamily: Fonts.wantedMedium, fontSize: Type.base, color: Colors.gray500 },
-  addDay: { minHeight: 48, alignItems: 'center', justifyContent: 'center' },
-  addDayText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.base, color: Colors.action },
-  addDayOff: { color: Colors.gray400 },
   footer: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, gap: 6, backgroundColor: Colors.homeCanvas },
   footerHint: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500, textAlign: 'center' },
 });

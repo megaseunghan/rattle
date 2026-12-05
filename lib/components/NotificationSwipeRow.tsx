@@ -11,7 +11,11 @@ import { AppIcon } from '../icons/AppIcon';
 const categories = { attendance: '출퇴근', stock: '재고', sales: '매출', members: '매장 참여', board: '게시판', schedule: '근무' };
 /** S20 소식 줄 아이콘(확정 시안 2026-12-03): 종류마다 한 가지 모양·색. */
 type IconName = Parameters<typeof AppIcon>[0]['name'];
-function iconOf(item: Pick<AppNotification, 'category' | 'type'>): { name: IconName; bg: string; fg: string } {
+export function iconOf(item: Pick<AppNotification, 'category' | 'type'>): { name: IconName; bg: string; fg: string } {
+  // 근무 알림(대타·급여 정정, 결원·대타 시안 M1). 예전에는 재고 아이콘으로 떨어졌다.
+  if (item.category === 'schedule') return item.type.startsWith('pay_change')
+    ? { name: 'information-circle-outline', bg: Colors.bg, fg: Colors.action }
+    : { name: 'repeat-outline', bg: Colors.bg, fg: Colors.action };
   if (item.type === 'attendance_device_changed') return { name: 'phone-portrait-outline', bg: Colors.bg, fg: Colors.action };
   if (item.category === 'attendance') return { name: 'time-outline', bg: Colors.sentiment.neutralBg, fg: Colors.sentiment.neutral };
   if (item.category === 'members') return { name: 'person-outline', bg: Colors.sentiment.positiveBg, fg: Colors.positive };

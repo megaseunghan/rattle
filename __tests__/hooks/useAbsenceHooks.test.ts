@@ -37,6 +37,7 @@ jest.mock('../../lib/services/payrollClose', () => ({
   confirmAllWeeklyRest: (...args: unknown[]) => mockClose.confirmAllWeeklyRest(...args),
   getPayrollCloseNotices: (...args: unknown[]) => mockClose.getPayrollCloseNotices(...args),
   getHeadcountReference: (...args: unknown[]) => mockClose.getHeadcountReference(...args),
+  isWeeklyRestChanged: (error: { serverCode?: string } | null) => error?.serverCode === 'WEEKLY_REST_CHANGED',
 }));
 jest.mock('../../lib/services/shiftCover', () => ({
   getMyShiftCoverState: (...args: unknown[]) => mockCover.getMyShiftCoverState(...args),
@@ -219,5 +220,26 @@ describe('감액 정정', () => {
     expect(mockPush).not.toHaveBeenCalled();
     await act(async () => { await result.current.review({ ...args, p_send_confirm: true }); });
     expect(mockPush).toHaveBeenCalledWith({ payReductionId: 'c9' });
+  });
+});
+
+describe('검증 뒤 보완', () => {
+  test('직원이 동의하면(confirmed) 보낼 알림이 없어 푸시를 요청하지 않는다', async () => {
+    mockReduction.getPayReductionRequests.mockResolvedValue([]);
+    mockReduction.respondPayReduction.mockResolvedValue({ status: 'confirmed' });
+    const { result } = renderHook(() => usePayReductions());
+    await waitFor(() => expect(result.current.requests).toEqual([]));
+    await act(async () => { await result.current.respond('c1', true); });
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
+  test('주휴 확인이 WEEKLY_REST_CHANGED로 거절되면 화면 자료를 새로 받게 하고 그대로 던진다', async () => {
+    mockClose.getWeeklyRestEstimates.mockResolvedValue([]);
+    const changed = new AbsenceServiceError('x', { outcome: 'rejected', serverCode: 'WEEKLY_REST_CHANGED' });
+    mockClose.confirmWeeklyRest.mockRejectedValue(changed);
+    const { result } = renderHook(() => useWeeklyRest('2027-01'));
+    await waitFor(() => expect(result.current.estimates).toEqual([]));
+    await act(async () => { await expect(result.current.confirm({} as never)).rejects.toBe(changed); });
+    expect(mockInvalidate).toHaveBeenCalledWith('store-1', [...WEEKLY_REST_DOMAINS]);
   });
 });

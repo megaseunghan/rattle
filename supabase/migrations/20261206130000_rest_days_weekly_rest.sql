@@ -385,15 +385,17 @@ BEGIN
  IF EXISTS(SELECT 1 FROM jsonb_each_text(jsonb_build_object('taxable',calc.taxable_base,'np',calc.national_pension,'hi',calc.health_insurance,'lt',calc.long_term_care,'ei',calc.employment_insurance,'it',calc.income_tax,'ltax',calc.local_income_tax,'wh',calc.withholding_tax,'net',calc.net_pay)) x WHERE x.value IS NULL OR x.value::numeric<0 OR x.value::numeric>=1000000000000 OR x.value::numeric<>trunc(x.value::numeric) OR x.value IN ('NaN','Infinity','-Infinity')) THEN RAISE EXCEPTION 'DAILY_PAYROLL_INVALID_DEDUCTIONS'; END IF;
  deductions:=calc.national_pension+calc.health_insurance+calc.long_term_care+calc.employment_insurance+calc.income_tax+calc.local_income_tax+calc.withholding_tax;
  IF calc.net_pay<>greatest(0,total-deductions) THEN RAISE EXCEPTION 'DAILY_PAYROLL_INVALID_DEDUCTIONS'; END IF;
- INSERT INTO public.payroll(store_id,employee_id,year_month,gross,taxable_base,national_pension,health_insurance,long_term_care,employment_insurance,income_tax,local_income_tax,withholding_tax,net_pay,worked_minutes,applied_hourly_wage,work_note,work_source,work_submission_id,daily_work_snapshot,calculation_version,paid_absence_pay,absence_snapshot)
- VALUES(e.store_id,e.id,p_year_month,total,calc.taxable_base,calc.national_pension,calc.health_insurance,calc.long_term_care,calc.employment_insurance,calc.income_tax,calc.local_income_tax,calc.withholding_tax,calc.net_pay,minutes,NULL,'일별 근무시간 합계','manual',NULL,expected,calc.calculation_version,paid,abs)
+ INSERT INTO public.payroll(store_id,employee_id,year_month,gross,taxable_base,national_pension,health_insurance,long_term_care,employment_insurance,income_tax,local_income_tax,withholding_tax,net_pay,worked_minutes,applied_hourly_wage,work_note,work_source,work_submission_id,daily_work_snapshot,calculation_version,paid_absence_pay,absence_snapshot,
+  weekly_rest_pay,weekly_rest_snapshot,weekly_rest_confirmed_by,weekly_rest_confirmed_at,weekly_rest_edited)
+ VALUES(e.store_id,e.id,p_year_month,total,calc.taxable_base,calc.national_pension,calc.health_insurance,calc.long_term_care,calc.employment_insurance,calc.income_tax,calc.local_income_tax,calc.withholding_tax,calc.net_pay,minutes,NULL,'일별 근무시간 합계','manual',NULL,expected,calc.calculation_version,paid,abs,
+  -- 제안 줄(BEFORE INSERT 검증이 먼저 본다)에도 유지할 주휴를 넣어 세전 식이 맞게 한다. 새 줄이면 keep_rest는 false다.
+  CASE WHEN keep_rest THEN prior.weekly_rest_pay END,CASE WHEN keep_rest THEN prior.weekly_rest_snapshot END,
+  CASE WHEN keep_rest THEN prior.weekly_rest_confirmed_by END,CASE WHEN keep_rest THEN prior.weekly_rest_confirmed_at END,keep_rest AND prior.weekly_rest_edited)
  ON CONFLICT(employee_id,year_month) DO UPDATE SET gross=excluded.gross,taxable_base=excluded.taxable_base,national_pension=excluded.national_pension,health_insurance=excluded.health_insurance,long_term_care=excluded.long_term_care,employment_insurance=excluded.employment_insurance,income_tax=excluded.income_tax,local_income_tax=excluded.local_income_tax,withholding_tax=excluded.withholding_tax,net_pay=excluded.net_pay,worked_minutes=excluded.worked_minutes,applied_hourly_wage=NULL,work_note=excluded.work_note,work_source='manual',work_submission_id=NULL,daily_work_snapshot=excluded.daily_work_snapshot,calculation_version=excluded.calculation_version,is_settled=false,settled_at=NULL,
   paid_absence_pay=excluded.paid_absence_pay,absence_snapshot=excluded.absence_snapshot,
-  weekly_rest_pay=CASE WHEN keep_rest THEN payroll.weekly_rest_pay END,
-  weekly_rest_snapshot=CASE WHEN keep_rest THEN payroll.weekly_rest_snapshot END,
-  weekly_rest_confirmed_by=CASE WHEN keep_rest THEN payroll.weekly_rest_confirmed_by END,
-  weekly_rest_confirmed_at=CASE WHEN keep_rest THEN payroll.weekly_rest_confirmed_at END,
-  weekly_rest_edited=CASE WHEN keep_rest THEN payroll.weekly_rest_edited ELSE false END RETURNING * INTO saved;
+  weekly_rest_pay=excluded.weekly_rest_pay,weekly_rest_snapshot=excluded.weekly_rest_snapshot,
+  weekly_rest_confirmed_by=excluded.weekly_rest_confirmed_by,weekly_rest_confirmed_at=excluded.weekly_rest_confirmed_at,
+  weekly_rest_edited=excluded.weekly_rest_edited RETURNING * INTO saved;
  RETURN saved;
 END $$;
 REVOKE ALL ON FUNCTION public.apply_daily_payroll(uuid,text,jsonb,jsonb,integer) FROM PUBLIC,anon,authenticated;
@@ -522,12 +524,15 @@ CREATE OR REPLACE FUNCTION private.absence_change_unsettle() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE r jsonb; d date; emp uuid; rest_months text[]; v_start date := private.absence_rules_start();
 BEGIN
-  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'payroll_daily_work'
-    AND NEW.work_date = OLD.work_date AND NEW.employee_id = OLD.employee_id AND NEW.status = OLD.status
-    AND NEW.worked_minutes IS NOT DISTINCT FROM OLD.worked_minutes AND NEW.applied_hourly_wage IS NOT DISTINCT FROM OLD.applied_hourly_wage THEN
+  -- 두 표가 같은 함수를 쓰므로 칸은 jsonb로 읽는다(일별 근무는 금액에 영향 주는 칸만 비교).
+  IF TG_OP = 'UPDATE' AND (CASE WHEN TG_TABLE_NAME = 'payroll_daily_work'
+      THEN jsonb_build_array(to_jsonb(NEW)->'work_date', to_jsonb(NEW)->'employee_id', to_jsonb(NEW)->'status',
+        to_jsonb(NEW)->'worked_minutes', to_jsonb(NEW)->'applied_hourly_wage')
+        = jsonb_build_array(to_jsonb(OLD)->'work_date', to_jsonb(OLD)->'employee_id', to_jsonb(OLD)->'status',
+        to_jsonb(OLD)->'worked_minutes', to_jsonb(OLD)->'applied_hourly_wage')
+      ELSE to_jsonb(NEW) = to_jsonb(OLD) END) THEN
     RETURN NULL;
   END IF;
-  IF TG_OP = 'UPDATE' AND TG_TABLE_NAME = 'schedule_day_exceptions' AND to_jsonb(NEW) = to_jsonb(OLD) THEN RETURN NULL; END IF;
   FOR r IN SELECT x FROM unnest(ARRAY[CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) END,
     CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END]) x WHERE x IS NOT NULL LOOP
     d := (r->>'work_date')::date; emp := (r->>'employee_id')::uuid;
@@ -590,7 +595,10 @@ RETURNS TABLE(employee_id uuid, work_date date, clock_in_at timestamptz, punch_i
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
   SELECT p.employee_id, p.work_date, p.punched_at, p.id
   FROM public.attendance_effective_punches p
+  -- 대상: 근무 중인 직원, 또는 퇴사 처리했지만 마지막 근무일(resigned_on)이 있고 그날 이하인 출근(관리자가 퇴근을 넣을 수 있는 범위).
+  -- resigned_on 없는 비활성 직원(예전에 뺀 사람)·마지막 근무일 뒤 출근은 고칠 길이 없으므로 묻지도 막지도 않는다.
   JOIN public.employees e ON e.id = p.employee_id AND e.employment_type = 'part_time'
+    AND (e.is_active OR (e.resigned_on IS NOT NULL AND p.work_date <= e.resigned_on))
   CROSS JOIN LATERAL public.attendance_shift_partner(p.id) pr
   WHERE (p_store_id IS NULL OR p.store_id = p_store_id) AND (p_employee_id IS NULL OR p.employee_id = p_employee_id)
     AND p.kind = 'clock_in' AND p.work_date BETWEEN p_from AND least(p_to, p_today - 1)
@@ -737,8 +745,8 @@ DECLARE uid uuid := auth.uid(); admin boolean; b record; e public.employees; p p
 BEGIN
   IF uid IS NULL OR p_store_id IS NULL THEN RAISE EXCEPTION 'PAYROLL_CLOSE_FORBIDDEN' USING ERRCODE = '42501'; END IF;
   admin := coalesce(public.is_store_admin(p_store_id), false);
-  IF NOT admin AND NOT EXISTS (SELECT 1 FROM public.employees x WHERE x.store_id = p_store_id AND x.user_id = uid AND x.is_active)
-     OR NOT coalesce(public.is_store_member(p_store_id), false) THEN
+  IF NOT admin AND NOT (coalesce(public.is_store_member(p_store_id), false)
+      AND EXISTS (SELECT 1 FROM public.employees x WHERE x.store_id = p_store_id AND x.user_id = uid AND x.is_active)) THEN
     RAISE EXCEPTION 'PAYROLL_CLOSE_FORBIDDEN' USING ERRCODE = '42501';
   END IF;
   SELECT * INTO b FROM private.month_bounds(p_year_month);

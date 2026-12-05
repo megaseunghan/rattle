@@ -67,11 +67,16 @@ export interface RegularSnapshotOptions {
   /** 하루치 공제를 고른 날짜(그 달 무단결근·무급 결근 중 '빼기'로 답한 날) */
   deductedDates?: readonly string[];
 }
-/** 그 달 안에서 의미 있는 마지막 근무일. 다음 달 이후거나 없으면 null(그 달은 퇴사 영향 없음). */
+/**
+ * 그 달 안에서 의미 있는 마지막 근무일. 다음 달 이후거나 없으면 null(그 달은 퇴사 영향 없음).
+ * 그 달 1일 전에 퇴사했으면 그 달 명세를 만들지 않는다(EMPLOYMENT_ENDED): 급여 마감도 그 달을 빠진 것으로 보지 않고
+ * (lib/payroll/close.ts employedInMonth), 서버도 다른 달 퇴사일을 담은 스냅샷을 거절한다.
+ */
 function employmentEndIn(employee: WageEmployee, yearMonth: string): string | null {
   const end = employee.resigned_on;
   if (end == null) return null;
   if (!ISO_DATE.test(end)) throw new Error('INVALID_WAGE_PERIOD');
+  if (end < `${yearMonth}-01`) throw new Error('EMPLOYMENT_ENDED');
   return end <= `${yearMonth}-${String(monthDayCount(yearMonth)).padStart(2, '0')}` ? end : null;
 }
 function rateDays(employee: WageEmployee, history: WageHistory[], yearMonth: string, factor: DayFactor, end: string | null): RegularWageDay[] {

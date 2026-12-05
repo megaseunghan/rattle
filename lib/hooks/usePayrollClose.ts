@@ -10,9 +10,9 @@ import { STALE_TIME } from '../query/staleTimes';
 import { absenceKeys, REST_DAY_DOMAINS, WEEKLY_REST_DOMAINS } from '../query/absenceKeys';
 import {
   answerRestDay, answerStoreClosedDay, confirmAllWeeklyRest, confirmWeeklyRest, getHeadcountReference, getPayrollCloseGaps,
-  getPayrollCloseNotices, getWeeklyRestEstimates, type RestDayAnswerInput, type WeeklyRestConfirmInput, type WeeklyRestConfirmItem,
+  getPayrollCloseNotices, getWeeklyRestEstimates, isWeeklyRestChanged, type RestDayAnswerInput, type WeeklyRestConfirmInput, type WeeklyRestConfirmItem,
 } from '../services/payrollClose';
-import { useAbsenceSave, useAbsenceScope } from './useAbsenceSave';
+import { refreshAbsenceCache, useAbsenceSave, useAbsenceScope } from './useAbsenceSave';
 
 /** O1·O1b·O2: 마감 '빠진 것'(퇴근 없는 날·쉰 날·매장이 쉰 날 후보·이미 답한 날)과 답하기. */
 export function usePayrollCloseGaps(yearMonth: string, active = true) {
@@ -38,8 +38,19 @@ export function useWeeklyRest(yearMonth: string, active = true) {
     enabled: ready && active, staleTime: STALE_TIME.moneyDetail }, queryClient);
   const { saving, run } = useAbsenceSave();
   /** 한 사람의 주휴를 더하거나(amount) 빼기(null). 새 세전으로 공제를 다시 계산해 함께 보낸다. */
-  const confirm = useCallback((input: WeeklyRestConfirmInput) => run(() => confirmWeeklyRest(input), WEEKLY_REST_DOMAINS), [run]);
-  /** 여러 사람을 차례로 더한다. 일부만 성공할 수 있으니 succeeded·failed·unknown을 나눠 보여 준다. */
+  const confirm = useCallback(async (input: WeeklyRestConfirmInput) => {
+    try {
+      return await run(() => confirmWeeklyRest(input), WEEKLY_REST_DOMAINS);
+    } catch (error) {
+      // 근무가 바뀌어 거절됐으면 화면 자료(명세·예상)가 낡았다. 새로 받게 하고, 화면은 '급여에 다시 넣기'로 안내한다.
+      if (isWeeklyRestChanged(error)) await refreshAbsenceCache(storeId, WEEKLY_REST_DOMAINS);
+      throw error;
+    }
+  }, [run, storeId]);
+  /**
+   * 여러 사람을 차례로 더한다. 일부만 성공할 수 있으니 succeeded·failed·unknown을 나눠 보여 준다.
+   * failed[].code가 'WEEKLY_REST_CHANGED'인 사람은 일별 근무를 급여에 다시 넣은 뒤 다시 확인해야 한다.
+   */
   const confirmAll = useCallback((items: readonly WeeklyRestConfirmItem[]) =>
     run(() => confirmAllWeeklyRest(items), WEEKLY_REST_DOMAINS), [run]);
   return { estimates: query.data ?? null, loading: query.isPending && ready && active, error: query.error, refetch: query.refetch,

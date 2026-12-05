@@ -17,7 +17,7 @@ export const ABSENCE_MIGRATIONS = ['20261206100000_schedule_history_and_day_exce
 const id = n => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
 
 /** 검사 도우미 묶음. 각 검사 파일이 같은 모양으로 쓴다. */
-export function makeKit({ db, as }) {
+export function makeKit({ db, as, users }) {
   const kit = { checks: 0 };
   kit.q = async (sql, params = []) => (await db.query(sql, params)).rows;
   kit.check = (label, actual, expected) => { assert.deepEqual(actual, expected, label); kit.checks++; };
@@ -41,14 +41,36 @@ export function makeKit({ db, as }) {
     }
   };
   /** 승인된 일별 근무 한 줄(수기). 세전 = round(분 × 시급 ÷ 60). */
-  kit.work = (eid, store, date, minutes, rate) => db.query(`INSERT INTO payroll_daily_work(store_id,employee_id,work_date,worked_minutes,applied_hourly_wage,gross,status,record_source)
-    VALUES($1,$2,$3,$4,$5,round($4*$5/60.0),'approved','manual')`, [store, eid, date, minutes, rate]);
-  kit.employee = (eid, store, name, type, extra = {}) => db.query(`INSERT INTO employees(id,store_id,user_id,name,is_active,employment_type,hourly_wage,base_salary,joined_at,
+  kit.work = (eid, store, date, minutes, rate) => db.query(`INSERT INTO payroll_daily_work(store_id,employee_id,work_date,worked_minutes,applied_hourly_wage,gross,status,record_source,note)
+    VALUES($1,$2,$3,$4,$5,round($4::int*$5::numeric/60.0),'approved','manual','QA-abs')`, [store, eid, date, minutes, rate]);
+  /** 출퇴근 한 줄(관리자 수기 기록 모양). at은 timestamptz 문자열. */
+  kit.punch = (eid, store, kind, at, date) => db.query(`INSERT INTO attendance_punches(store_id,employee_id,kind,punched_at,work_date,source,note)
+    VALUES($1,$2,$3,$4::timestamptz,$5::date,'manual','QA-abs') RETURNING id`, [store, eid, kind, at, date]).then(r => r.rows[0].id);
+  // 직원 추가는 사장으로(채용 급여 확인 트리거가 관리자 계정을 본다).
+  kit.employee = (eid, store, name, type, extra = {}) => kit.claimed(users.owner, `INSERT INTO employees(id,store_id,user_id,name,is_active,employment_type,hourly_wage,base_salary,joined_at,
       weekly_minutes,weekly_rest_included,resigned_on)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, [eid, store, extra.user ?? null, name, extra.active ?? true, type,
     extra.wage ?? (type === 'part_time' ? 10700 : null), extra.base ?? (type === 'part_time' ? null : 2600000), extra.joined ?? '2026-01-01',
     extra.weeklyMinutes ?? null, extra.included ?? null, extra.resigned ?? null]);
   return kit;
+}
+
+/** 공제 0원 계산값(앱 calculatePayroll 결과 모양). 세전 = 과세 = 실지급. */
+export const zeroCalc = gross => ({ gross, taxable_base: gross, national_pension: 0, health_insurance: 0, long_term_care: 0, employment_insurance: 0,
+  income_tax: 0, local_income_tax: 0, withholding_tax: 0, net_pay: gross, calculation_version: 'qa-abs' });
+
+/** 파트타이머 월 명세 반영(apply_daily_payroll, 로그인 사용자). 일별 근무 스냅샷은 서버 함수로 만든다. 저장된 줄을 돌려준다. */
+export async function applyMonth({ db, as }, user, eid, ym, gross, revision = null) {
+  const [{ s }] = (await db.query('SELECT daily_work_month_snapshot($1,$2) s', [eid, ym])).rows;
+  const rows = (await as(user, 'SELECT to_jsonb(apply_daily_payroll($1,$2,$3::jsonb,$4::jsonb,$5)) r', [eid, ym, JSON.stringify(s), JSON.stringify(zeroCalc(gross)), revision])).rows;
+  return rows[0].r;
+}
+
+/** 정산 완료로 바꾼다(소유자 연결 + 그 사용자의 JWT sub: prepare_payroll_work의 관리자 확인이 그 사용자로 돈다). */
+export async function settle({ db }, user, eid, ym) {
+  await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)", [user]);
+  try { return await db.query("UPDATE payroll SET is_settled=true, settled_at=now() WHERE employee_id=$1 AND year_month=$2", [eid, ym]); }
+  finally { await db.query("SELECT set_config('request.jwt.claim.sub','',false)"); }
 }
 
 /**
@@ -100,7 +122,10 @@ export async function prepareAbsenceChain({ db, users, store, migration }) {
   await db.query("INSERT INTO store_members(id,store_id,user_id,role,status) VALUES($1,$2,$3,'member','approved')", [MGR_MEMBER, S, users.manager]);
   await db.query(`INSERT INTO employees(id,store_id,user_id,name,is_active,employment_type,base_salary,joined_at)
     VALUES($1,$2,$3,'QA-abs-manager',true,'regular',3000000,'2026-01-01')`, [MGR, S, users.manager]);
-  await db.query('INSERT INTO private.store_managers(store_id,member_id,employee_id,user_id) VALUES($1,$2,$3,$4)', [S, MGR_MEMBER, MGR, users.manager]);
+  await db.query(`INSERT INTO private.store_managers(store_id,member_id,employee_id,user_id,assigned_by,assigned_at) VALUES($1,$2,$3,$4,$5,now())
+    ON CONFLICT (store_id) DO UPDATE SET member_id=excluded.member_id, employee_id=excluded.employee_id, user_id=excluded.user_id,
+      assigned_by=excluded.assigned_by, assigned_at=excluded.assigned_at,
+      revision=private.store_managers.revision+1, last_event='assigned'`, [S, MGR_MEMBER, MGR, users.manager, users.owner]);
   return { S, MGR, store };
 }
 
@@ -152,8 +177,8 @@ export async function validateRestDays(ctx) {
   await db().query(`INSERT INTO schedule_day_exceptions(store_id,employee_id,work_date,kind,start_time,end_time) VALUES($1,$2,'2026-05-06','cover_out','10:00','16:00')`, [S, P1]);
   check('cover-out day is not asked', short(await cands('2026-05-01', '2026-05-31', '2026-05-08')).filter(s => s.startsWith('P1:')), ['P1:05-01', 'P1:05-07']);
   // 반려된 일별 근무는 기록이 아니다.
-  await db().query(`INSERT INTO payroll_daily_work(store_id,employee_id,work_date,worked_minutes,applied_hourly_wage,gross,status,record_source)
-    VALUES($1,$2,'2026-05-07',360,10700,64200,'rejected','manual')`, [S, P1]);
+  await db().query(`INSERT INTO payroll_daily_work(store_id,employee_id,work_date,worked_minutes,applied_hourly_wage,gross,status,record_source,note)
+    VALUES($1,$2,'2026-05-07',360,10700,64200,'rejected','manual','QA-abs')`, [S, P1]);
   check('rejected daily work still asks', short(await cands('2026-05-01', '2026-05-31', '2026-05-08')).filter(s => s.startsWith('P1:')), ['P1:05-01', 'P1:05-07']);
 
   // ── 공개 조회: 사장·점장만. 직원·다른 매장·로그인 없음 거절 ──
@@ -191,7 +216,7 @@ export async function validateRestDays(ctx) {
   check('paid absence follows the hourly break rule (330 × 10,700 ÷ 60 = 58,850)',
     Number((await q("SELECT private.paid_absence_amount($1,'2026-04-20','10:00','16:00') v", [P1]))[0].v), 58850);
   await db().query("DELETE FROM store_break_rules WHERE store_id=$1", [S]);
-  // 정규직 승인 결근: 기본 유급(월급 그대로). 무급 + 하루치 공제: 3,000,000 ÷ 30(4월) = 100,000원? R1 기본급 2,600,000 ÷ 30 = 86,667원.
+  // 정규직 승인 결근: 기본 유급(월급 그대로). 무급 + 하루치 공제: R1 기본급 2,600,000 ÷ 30(4월 일수) = 86,666.7 → 86,667원.
   const r1 = await answer(users.owner, R1, '2026-04-08', 'absence_approved');
   check('regular approved absence defaults to paid', [r1.is_paid, r1.deduct_pay, r1.deduct_amount], [true, false, null]);
   const r2 = await answer(users.owner, R1, '2026-04-09', 'absence_approved', false, true);
@@ -219,7 +244,7 @@ export async function validateRestDays(ctx) {
   await rejects('anon cannot call the public answer', 'permission denied', () => as(null, "SELECT answer_rest_day($1,'2026-04-27','absence_unexcused')", [P1]));
   // 지우기: NULL → 줄 취소, 결과 null. 답 없는 날 지우기도 null.
   check('clearing an answer returns null', await answer(users.owner, R1, '2026-04-08', null), null);
-  check('cleared day is asked again', (await cands('2026-04-08', '2026-04-08')).map(r => r.e), [R1]);
+  check('cleared day is asked again', (await cands('2026-04-01', '2026-04-30')).filter(r => r.d === '2026-04-08' && r.e === R1).length, 1);
   check('clearing a day with no answer is a no-op', await answer(users.owner, R1, '2026-04-08', null), null);
   // 답한 날은 후보에서 빠지고 answered에 나온다(paid_amount 포함).
   const g2 = await gaps(users.owner, '2026-04');
@@ -245,7 +270,30 @@ export async function validateRestDays(ctx) {
   check('store-closed answer can be changed to an absence', (await live(P1, '2026-04-06'))[0].kind, 'absence_unexcused');
 
   // ── 마감한 달: 급여가 줄어드는 답은 막는다 ──
-  // P1 4월 명세를 만들고 정산 → 유급 결근(64,200)을 무급으로 바꾸면 PAYROLL_SETTLED_REDUCTION.
+  // P1 4월: 남은 쉰 날을 무급 승인 결근으로 답하고 명세를 만든 뒤 정산한다.
+  for (const r of (await cands('2026-04-01', '2026-04-30')).filter(r => r.e === P1)) await answer(users.owner, P1, r.d, 'absence_approved', false);
+  // 세전 = 일별 9일 × 64,200(= 577,800) + 유급 결근 4/20 64,200 = 642,000. 예외 복사 10줄(4/6 무단·4/8 매장 쉼·나머지 승인 결근).
+  const p1 = await applyMonth(ctx, users.owner, P1, '2026-04', 642000);
+  check('apply_daily_payroll stores paid absence and the exception copy',
+    [Number(p1.gross), Number(p1.paid_absence_pay), p1.absence_snapshot.length, p1.absence_snapshot.filter(x => x.paid_amount != null).map(x => [x.work_date, x.paid_amount])],
+    [642000, 64200, 10, [['2026-04-20', 64200]]]);
+  await rejects('gross without paid absence is a mismatch', 'DAILY_PAYROLL_TOTAL_MISMATCH', () => applyMonth(ctx, users.owner, P1, '2026-04', 577800, p1.revision));
+  await settle(ctx, users.owner, P1, '2026-04');
+  check('settled once', (await q("SELECT is_settled, first_settled_at IS NOT NULL f FROM payroll WHERE employee_id=$1 AND year_month='2026-04'", [P1]))[0], { is_settled: true, f: true });
+  await rejects('paid → unpaid in a settled month', 'PAYROLL_SETTLED_REDUCTION', () => answer(users.owner, P1, '2026-04-20', 'absence_approved', false));
+  await rejects('clearing a paid absence in a settled month', 'PAYROLL_SETTLED_REDUCTION', () => answer(users.owner, P1, '2026-04-20', null));
+  check('rejected reduction keeps the answer and the settlement', [(await live(P1, '2026-04-20'))[0].is_paid,
+    (await q("SELECT is_settled FROM payroll WHERE employee_id=$1 AND year_month='2026-04'", [P1]))[0].is_settled], [true, true]);
+  // 늘어나는 답(무급 → 유급)은 받고, 그 달 정산을 푼다(명세를 다시 반영해야 한다).
+  await answer(users.owner, P1, '2026-04-09', 'absence_approved', true);
+  check('increase in a settled month unsettles but keeps first_settled_at',
+    (await q("SELECT is_settled, first_settled_at IS NOT NULL f FROM payroll WHERE employee_id=$1 AND year_month='2026-04'", [P1]))[0], { is_settled: false, f: true });
+  await rejects('stale exception copy cannot be settled', 'DAILY_WORK_REVIEW_REQUIRED', () => settle(ctx, users.owner, P1, '2026-04'));
+  await rejects('still a reduction after the settlement was released', 'PAYROLL_SETTLED_REDUCTION', () => answer(users.owner, P1, '2026-04-09', 'absence_approved', false));
+  // 정규직 하루치 공제도 줄어드는 답: 정산한 적 있는 달이면 막는다.
+  await db().query("INSERT INTO payroll(store_id,employee_id,year_month,gross,is_settled) VALUES($1,$2,'2026-04',0,false)", [S, R1]);
+  await db().query("UPDATE payroll SET settled_at=now() WHERE employee_id=$1 AND year_month='2026-04'", [R1]);
+  await rejects('regular deduct in a settled-once month', 'PAYROLL_SETTLED_REDUCTION', () => answer(users.owner, R1, '2026-04-13', 'absence_unexcused', null, true));
   ctx.restDays = { P1, P2, R1, LEFT, NOQR };
   console.log(`PASS rest days: ${kit.checks} checks (QA-20261206-ABSENCE-RULES, local PGlite, no remote).`);
   return kit.checks;

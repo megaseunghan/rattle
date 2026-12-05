@@ -25,10 +25,11 @@ export function usePayReductions(active = true) {
   const query = useQuery({ queryKey: key, queryFn: () => getPayReductionRequests(storeId),
     enabled: ready && active, staleTime: STALE_TIME.homeStatus }, queryClient);
   const { saving, run } = useAbsenceSave();
-  /** 직원 본인: 동의하면 정정이 반영되고, 거절하면 사장·점장에게 알린다. */
+  /** 직원 본인: 동의하면 정정이 반영되고, 거절하면 사장·점장에게 알린다. data.status는 PAY_REDUCTION_OUTCOME_MESSAGES로 안내한다(cancelled 포함). */
   const respond = useCallback(async (id: string, agree: boolean) => {
     const result = await run(() => respondPayReduction(id, agree), PAY_REDUCTION_DOMAINS);
-    void requestSchedulePush({ payReductionId: id });
+    // 서버는 직원의 거절(declined)에만 관리자 알림을 만든다. 동의·취소에는 보낼 알림이 없다.
+    if (result.data.status === 'declined') void requestSchedulePush({ payReductionId: id });
     return result;
   }, [run]);
   /** 관리자: 직원에게 따로 동의를 받았다고 기록(어떻게 받았는지 1~1000자). 정정이 반영된다. */

@@ -1,10 +1,12 @@
-/* design-system: S22 급여 마감 v4 · 3단계 내보내고 정산 완료하기(점장: 정산 완료하기) + 완료 카드 + CSV 줄(사장만). */
+/* design-system: S22 급여 마감 v4 · 3단계 내보내고 정산 완료하기(점장: 정산 완료하기) + 완료 카드 + CSV 줄(사장만).
+ * 시안 O4·O5: 해당할 때만 회색 안내(notices). 서버가 정산을 막으면 이유와 돌아갈 단계(1단계 빠진 것·2단계 주휴, block). */
+import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Colors } from '../../../constants/colors';
 import { AppIcon } from '../../icons/AppIcon';
 import { NumericText } from '../ui/NumericText';
 import { namesOf, type CloseRow } from '../../payroll/close';
-import { Chip, Divider, GrayNote, InfoLine, StepButton, StepCard, type StepLook } from './parts';
+import { ActionText, Chip, Divider, GrayNote, InfoLine, StepButton, StepCard, type StepLook } from './parts';
 
 export function settleTitle(isOwner: boolean): string {
   return isOwner ? '내보내고 정산 완료하기' : '정산 완료하기';
@@ -33,6 +35,12 @@ interface SettleStepProps {
   noteAction?: { label: string; onPress: () => void };
   onExport: () => void;
   onSettle: () => void;
+  /** 5인 이상·상시 근로자 안내(값이 있을 때만 채운다) */
+  notices?: ReactNode;
+  /** 주휴수당을 더하지 않은 사람 안내 한 줄 */
+  weeklyRestNote?: string | null;
+  /** 서버가 정산을 막은 이유와 돌아갈 단계(back: 버튼 글자) */
+  block?: { text: string; back: string; onBack: () => void } | null;
 }
 
 export function SettleStep(props: SettleStepProps) {
@@ -59,6 +67,14 @@ export function SettleStep(props: SettleStepProps) {
           <Text style={s.errBody}>{changedCount > 0 ? `나머지 ${changedCount}명은 바꿨어요. ` : ''}다시 해 주세요.</Text>
         </View>
       )}
+      {props.block && (
+        <View style={s.err} accessibilityLiveRegion="polite">
+          <Text style={s.errBody}>{props.block.text}</Text>
+          <View style={s.errAct}><ActionText label={props.block.back} small onPress={props.block.onBack} /></View>
+        </View>
+      )}
+      {props.notices}
+      {!!props.weeklyRestNote && <InfoLine text={props.weeklyRestNote} />}
       {props.noDeduction.length > 0 && (
         <GrayNote style={s.note} text={`${namesOf(props.noDeduction)}은 공제 없이 계산했어요`} action={props.noteAction?.label} onAction={props.noteAction?.onPress} />
       )}
@@ -106,6 +122,7 @@ const s = StyleSheet.create({
   err: { marginHorizontal: 20, marginTop: 10, backgroundColor: Colors.gray100, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12 },
   errTitle: { fontSize: 14, fontWeight: '600', color: Colors.gray700, marginBottom: 2 },
   errBody: { fontSize: 14, lineHeight: 21, color: Colors.gray700 },
+  errAct: { flexDirection: 'row', marginLeft: -8 },
   note: { marginHorizontal: 20, marginTop: 8 },
   link: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingLeft: 20, paddingRight: 16, paddingVertical: 10, backgroundColor: Colors.white },
   linkInStep: { borderTopWidth: 1, borderTopColor: Colors.hairline, marginTop: 8 },

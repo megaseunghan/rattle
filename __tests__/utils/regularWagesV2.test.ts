@@ -35,11 +35,15 @@ describe('정규직 스냅샷 2판', () => {
     expect(regularSnapshotNonTaxable(snapshot)).toBe(Math.round(200_000 * 10 / 31));
   });
 
-  it('그 달 1일 전에 퇴사했으면 날짜가 없고 금액은 0원이다', () => {
-    const snapshot = buildRegularWageSnapshot({ ...employee, resigned_on: '2026-12-31' }, [], '2027-01');
+  it('그 달 1일 전에 퇴사했으면 명세를 만들지 않는다(마감 빠진 것으로도 보지 않는 달, 서버도 다른 달 퇴사일을 거절한다)', () => {
+    expect(() => buildRegularWageSnapshot({ ...employee, resigned_on: '2026-12-31' }, [], '2027-01')).toThrow('EMPLOYMENT_ENDED');
+  });
+
+  it('그 달 1일에 퇴사했으면 하루만 넣는다', () => {
+    const snapshot = buildRegularWageSnapshot({ ...employee, resigned_on: '2027-01-01' }, [], '2027-01');
     expect(snapshot.version).toBe(2);
-    expect(snapshot.days).toHaveLength(0);
-    expect(regularSnapshotGross(snapshot)).toBe(0);
+    expect(snapshot.employment_end).toBe('2027-01-01');
+    expect(snapshot.days.map(day => day.date)).toEqual(['2027-01-01']);
   });
 
   it('공제하기로 한 날짜는 deducted로 표시하고 합계에서 뺀다', () => {

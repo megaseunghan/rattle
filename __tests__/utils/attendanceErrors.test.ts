@@ -12,6 +12,6 @@ it('원문·상세·힌트와 비밀 문자열을 반환하지 않는다', () =>
   expect(isAttendanceErrorCode('ATTENDANCE_FUTURE_REJECTION')).toBe(false);
 });
 
-it.each([['ATTENDANCE_OWNER_REQUIRED','permission'], ['ATTENDANCE_ORDER_INVALID','input']])('새 정책 오류 %s를 구분한다', (code, category) => {
+it.each([['ATTENDANCE_OWNER_REQUIRED','permission'], ['ATTENDANCE_ORDER_INVALID','input'], ['ATTENDANCE_AFTER_LAST_DAY','input']])('새 정책 오류 %s를 구분한다', (code, category) => {
   expect(classifyAttendanceError({message: code})).toEqual({code, category});
 });

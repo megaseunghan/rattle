@@ -4,6 +4,7 @@
  * 사장·점장(2026-12-04 확정 시안 1안): 막대 옆에 실제 출근 상태 칩, 근무표 없이 출근한 사람은 초록 막대,
  * 줄을 누르면 그 사람 하루 기록 시트, 카드 아래 '한 주 기록 보기 · 근무표 편집'. 내 근무 탭은 본인 근무만 보인다.
  * 사람 줄만 좌우로 밀어 직원/파트타이머를 바꾼다(요일 줄·시간축·아래 줄은 고정, 손익 칸과 같은 방식).
+ * 대타(결원·대타 시안 M1): 맡은 사람 줄에 칩 '대타' + '○○ 님 대신', 쉬는 사람은 막대 대신 회색 '대타로 쉼'(빠짐·출근 전 아님).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
@@ -14,6 +15,8 @@ import { CardStyle, Type } from '../../../../constants/designTokens';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useHomeWeekSchedule } from '../../../hooks/useHomeWeekSchedule';
 import { useManagerCrew } from '../../../hooks/useManagerCrew';
+import { useStoreDayExceptions } from '../../../hooks/useShiftCover';
+import { COVER_OFF_TEXT, COVER_TEXT, indexDayExceptions } from '../../../work/schedule';
 import { getErrorMessage } from '../../../utils/error';
 import { AppIcon } from '../../../icons/AppIcon';
 import type { PersonDay } from '../../../work/storeBoard';
@@ -23,7 +26,7 @@ import { NumericText } from '../../ui/NumericText';
 import { PersonDaySheet } from '../../work/store/StoreBoardViews';
 import { HomeSectionHeader } from '../HomeSectionHeader';
 import { SwipePages } from '../SwipePages';
-import { crewRowKey, managerDay, type BarTone, type CrewStatusInfo } from './crewStatus';
+import { crewRowKey, managerDay, withCoverRows, type BarTone, type CoverCrewRow, type CrewStatusInfo } from './crewStatus';
 import { WeekRecordSheet } from './WeekRecordSheet';
 import {
   axisRange, axisTicks, carryoverForToday, crewForDay, kstNow, position, previousDate, shiftState, weekDays,
@@ -53,9 +56,9 @@ export interface HomeWeekScheduleProps {
   refreshKey: number;
 }
 
-/** 새벽에 같은 사람이 어제·오늘 두 줄일 수 있으니 인원은 사람 기준으로 센다. */
-function headcount(rows: readonly CrewRow[]): number {
-  return new Set(rows.map(row => row.employeeId)).size;
+/** 새벽에 같은 사람이 어제·오늘 두 줄일 수 있으니 인원은 사람 기준으로 센다. 대타로 쉬는 사람은 세지 않는다. */
+function headcount(rows: readonly CoverCrewRow[]): number {
+  return new Set(rows.filter(row => !row.coverOff).map(row => row.employeeId)).size;
 }
 
 export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) {
@@ -73,24 +76,33 @@ export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) 
   useEffect(() => { setSelected(now.date); setType('staff'); setExpanded(false); setPersonDay(null); setWeekSheet(false); }, [now.date, store?.id, user?.id]);
   const day = days.find(item => item.date === selected) ?? days.find(item => item.kind === 'today')!;
   const schedules = query.data ?? [];
-  const weekRows = useMemo(() => days.flatMap(item => crewForDay(schedules, item.dow)), [days, schedules]);
-  const isToday = day.kind === 'today';
-  const isYesterday = day.date === previousDate(now.date);
-  const crew = useMemo(() => [
-    ...(isToday ? carryoverForToday(schedules, day.dow, now.minutes) : []),
-    ...crewForDay(schedules, day.dow),
-  ], [schedules, day.dow, isToday, now.minutes]);
   // 사장·점장만: 이번 주(어제 시작한 익일 근무를 위해 월요일 전날부터) 출퇴근 기록으로 실제 상태를 붙인다.
   const staff = useManagerCrew(active && managing, previousDate(days[0].date), now.date, now.date, now.ms, refreshKey);
+  // 이번 주 대타·쉰 날 예외. 동료에게는 대타 줄만 온다. 서버 적용 전이면 빈 목록(지금 화면 그대로).
+  const dayExceptions = useStoreDayExceptions(days[0].date, days[6].date, active);
+  const exceptionRows = dayExceptions.exceptions;
+  const exceptions = useMemo(() => indexDayExceptions(exceptionRows), [exceptionRows]);
+  const typeOf = useMemo(() => {
+    const types = new Map<string, CrewType>(schedules.map(item => [item.employee_id, item.employment_type === 'part_time' ? 'part' : 'staff']));
+    return (id: string): CrewType | null => types.get(id) ?? (staff.employmentOf.has(id) ? staff.employmentOf.get(id) === 'part_time' ? 'part' : 'staff' : null);
+  }, [schedules, staff.employmentOf]);
+  const weekRows = useMemo(() => days.flatMap(item => withCoverRows(crewForDay(schedules, item.dow), exceptionRows ?? [], item.date, typeOf)), [days, schedules, exceptionRows, typeOf]);
+  const isToday = day.kind === 'today';
+  const isYesterday = day.date === previousDate(now.date);
+  const crew: CoverCrewRow[] = useMemo(() => withCoverRows([
+    ...(isToday ? carryoverForToday(schedules, day.dow, now.minutes) : []),
+    ...crewForDay(schedules, day.dow),
+  ], exceptionRows ?? [], day.date, typeOf), [schedules, day.dow, day.date, isToday, now.minutes, exceptionRows, typeOf]);
   const managed = useMemo(() => !managing || staff.loading || staff.failed ? null : managerDay({
     people: staff.people, crew, date: day.date, kind: day.kind, today: now.date, nowMinutes: now.minutes, records: staff.records, tracks: staff.tracks,
-    typeOf: id => staff.employmentOf.get(id) === 'part_time' ? 'part' : 'staff',
-  }), [managing, staff.loading, staff.failed, staff.people, staff.records, staff.tracks, staff.employmentOf, crew, day.date, day.kind, now.date, now.minutes]);
-  const rows = managed ? [...crew, ...managed.extras] : crew;
+    typeOf: id => staff.employmentOf.get(id) === 'part_time' ? 'part' : 'staff', exceptions,
+  }), [managing, staff.loading, staff.failed, staff.people, staff.records, staff.tracks, staff.employmentOf, crew, day.date, day.kind, now.date, now.minutes, exceptions]);
+  const rows: CoverCrewRow[] = managed ? [...crew, ...managed.extras] : crew;
   // 근무표 없이 출근한 시각이 근무표 시간 밖이어도 막대가 사라지지 않게 그날 추가 줄까지 넣어 시간축을 정한다.
   const extras = managed?.extras;
   const range = useMemo(() => axisRange(extras?.length ? [...weekRows, ...extras] : weekRows), [weekRows, extras]);
-  const ready = !!query.data;
+  // 대타 표시가 늦게 붙어 쉬는 사람이 근무하는 것처럼 잠깐 보이지 않게 예외까지 받은 뒤 그린다.
+  const ready = !!query.data && !dayExceptions.loading;
   const counts = ready ? { staff: headcount(rows.filter(row => row.type === 'staff')), part: headcount(rows.filter(row => row.type === 'part')) } : null;
   const list = rows.filter(row => row.type === type);
   const shownIds = new Set(list.slice(0, LIMIT).map(row => row.employeeId));
@@ -119,6 +131,12 @@ export function HomeWeekSchedule({ active, refreshKey }: HomeWeekScheduleProps) 
           {managing && staff.failed && <View style={styles.statusFailed}>
             <Text style={styles.statusFailedText}>출근 상태를 불러오지 못했어요</Text>
             <Pressable accessibilityRole="button" onPress={staff.retry} style={({ pressed }) => [styles.textButton, pressed && styles.pressed]}>
+              <Text style={styles.linkText}>다시 불러오기</Text>
+            </Pressable>
+          </View>}
+          {!!dayExceptions.error && <View style={styles.statusFailed}>
+            <Text style={styles.statusFailedText}>대타 표시를 불러오지 못했어요</Text>
+            <Pressable accessibilityRole="button" onPress={() => { void dayExceptions.refetch(); }} style={({ pressed }) => [styles.textButton, pressed && styles.pressed]}>
               <Text style={styles.linkText}>다시 불러오기</Text>
             </Pressable>
           </View>}
@@ -181,7 +199,7 @@ function spokenRange(row: CrewRow): string {
 const SHIFT_TONE: Record<ShiftState, BarTone> = { on: 'on', done: 'done', wait: 'plan', plan: 'plan' };
 
 interface CrewBarProps {
-  row: CrewRow;
+  row: CoverCrewRow;
   range: { start: number; end: number };
   state: ShiftState;
   managing: boolean;
@@ -190,28 +208,42 @@ interface CrewBarProps {
   onOpen?: () => void;
 }
 
+/** 대타 줄 설명: '김하늘 님 대신' */
+export function coverCaption(row: Pick<CoverCrewRow, 'cover'>): string | null {
+  if (row.cover?.side !== 'in') return null;
+  return row.cover.counterpart ? `${row.cover.counterpart} 님 대신` : '동료 대신';
+}
+
 function CrewBar({ row, range, state, managing, statusPending, info, onOpen }: CrewBarProps) {
   const tone = info?.bar ?? SHIFT_TONE[state];
+  const caption = coverCaption(row);
   // 시간을 알 수 없는 줄은 근무표 시각으로 상태를 짐작하지 않는다(관리자는 실제 기록 상태만 붙인다).
-  const status = managing ? info?.text ? `, ${info.text}` : '' : row.unknown ? '' : STATE_LABEL[state] ?? '';
-  const spoken = `${row.name}, ${TYPE_LABEL[row.type]}, ${row.unknown ? row.label : spokenRange(row)}${status}`;
+  const status = row.coverOff ? '' : managing ? info?.text ? `, ${info.text}` : '' : row.unknown ? '' : STATE_LABEL[state] ?? '';
+  const when = row.coverOff ? COVER_OFF_TEXT : row.unknown ? row.label : spokenRange(row);
+  const spoken = `${row.name}, ${TYPE_LABEL[row.type]}, ${caption ? `${COVER_TEXT}, ${caption}, ` : ''}${when}${status}`;
   const { left, width } = position(range, row);
+  const bar = <View style={[styles.track, caption && styles.trackCover]}>
+    <View style={[styles.bar, BAR_STYLE[tone], { left: `${left * 100}%`, width: `${width * 100}%` }]}>
+      <NumericText style={[styles.barText, BAR_TEXT[tone]]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{row.label}</NumericText>
+    </View>
+  </View>;
   const content = <>
-    <Text style={styles.crewName} numberOfLines={1}>{row.name}</Text>
-    {row.unknown ? <View style={[styles.track, styles.unknownTrack]}><Text style={styles.unknownText} numberOfLines={1}>{row.label}</Text></View>
-      : <View style={styles.track}>
-        <View style={[styles.bar, BAR_STYLE[tone], { left: `${left * 100}%`, width: `${width * 100}%` }]}>
-          <NumericText style={[styles.barText, BAR_TEXT[tone]]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>{row.label}</NumericText>
-        </View>
-      </View>}
+    <Text style={[styles.crewName, row.coverOff && styles.offName]} numberOfLines={1}>{row.name}</Text>
+    {row.coverOff ? <View style={[styles.track, styles.unknownTrack]}><Text style={styles.offText} numberOfLines={1}>{COVER_OFF_TEXT}</Text></View>
+      : row.unknown ? <View style={[styles.track, styles.unknownTrack]}><Text style={styles.unknownText} numberOfLines={1}>{row.label}</Text></View>
+      : caption ? <View style={styles.coverCol}>
+        {bar}
+        <View style={styles.coverLine}><Text style={styles.coverChip}>{COVER_TEXT}</Text><Text style={styles.coverText} numberOfLines={1}>{caption}</Text></View>
+      </View> : bar}
     {managing && <View style={styles.chipBox}>
-      {info?.text ? <Text style={[styles.chip, CHIP_STYLE[info.chip]]} numberOfLines={1}>{info.text}</Text>
+      {row.coverOff ? null : info?.text ? <Text style={[styles.chip, CHIP_STYLE[info.chip]]} numberOfLines={1}>{info.text}</Text>
         : statusPending ? <Skeleton width={44} height={20} radius={9} /> : null}
     </View>}
   </>;
+  const rowStyle = [styles.crewRow, (managing || caption) && styles.crewRowManaging];
   if (onOpen) return <Pressable accessibilityRole="button" accessibilityLabel={spoken} accessibilityHint="그날 출퇴근 기록을 열어요" onPress={onOpen}
-    style={({ pressed }) => [styles.crewRow, styles.crewRowManaging, pressed && styles.pressed]}>{content}</Pressable>;
-  return <View style={[styles.crewRow, managing && styles.crewRowManaging]} accessible accessibilityLabel={spoken}>{content}</View>;
+    style={({ pressed }) => [...rowStyle, styles.crewRowManaging, pressed && styles.pressed]}>{content}</Pressable>;
+  return <View style={rowStyle} accessible accessibilityLabel={spoken}>{content}</View>;
 }
 
 function CrewSkeleton() {
@@ -246,6 +278,13 @@ const styles = StyleSheet.create({
   chipBox: { width: CHIP_WIDTH, alignItems: 'flex-end', justifyContent: 'center' },
   chip: { fontFamily: Fonts.wantedSemiBold, fontSize: 12, borderRadius: 9, paddingHorizontal: 8, paddingVertical: 4, overflow: 'hidden' },
   unknownTrack: { justifyContent: 'center' },
+  offName: { color: Colors.gray500 },
+  offText: { fontFamily: Fonts.wantedMedium, fontSize: Type.xs, color: Colors.gray500 },
+  coverCol: { flex: 1, marginRight: 14, justifyContent: 'center' },
+  trackCover: { flex: 0, height: 24, marginRight: 0 },
+  coverLine: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 16 },
+  coverChip: { fontFamily: Fonts.wantedSemiBold, fontSize: 10, lineHeight: 14, color: Colors.action, backgroundColor: Colors.tinted, borderRadius: 4, paddingHorizontal: 4, overflow: 'hidden' },
+  coverText: { flex: 1, fontFamily: Fonts.wantedRegular, fontSize: Type.xs, lineHeight: 14, color: Colors.gray500 },
   unknownText: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.xs, color: Colors.gray600 },
   empty: { paddingVertical: 18, textAlign: 'center', fontFamily: Fonts.wantedRegular, fontSize: Type.sm, color: Colors.gray500 },
   more: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 4 },

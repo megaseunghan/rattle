@@ -59,7 +59,8 @@ export function usePendingCorrections(active: boolean, today: string) {
   return { query, pending, names, isOwner };
 }
 
-export type ReviewOutcome = '' | 'saving' | 'approved' | 'rejected' | 'unknown' | 'failed' | 'forbidden';
+/** confirm_required: 정산을 마친 달 급여가 줄어드는 정정이라 직원 확인이 필요해 처리되지 않았다. */
+export type ReviewOutcome = '' | 'saving' | 'approved' | 'rejected' | 'unknown' | 'failed' | 'forbidden' | 'confirm_required';
 
 /** 정정 요청 승인·반려. 결과를 모르면 다시 시도하지 않고 목록을 다시 받아 확인하게 한다. */
 export function useCorrectionReview(refresh: () => Promise<unknown>) {
@@ -76,7 +77,8 @@ export function useCorrectionReview(refresh: () => Promise<unknown>) {
       if (!canWrite()) return;
       if (result.status === 'success') setState({ id, outcome: approve ? 'approved' : 'rejected' });
       else if (result.status === 'unknown') setState({ id, outcome: 'unknown' });
-      else setState({ id, outcome: result.error.code === 'ATTENDANCE_OWNER_REQUIRED' ? 'forbidden' : 'failed' });
+      else setState({ id, outcome: result.error.code === 'ATTENDANCE_OWNER_REQUIRED' ? 'forbidden'
+        : result.error.code === 'PAY_REDUCTION_CONFIRM_REQUIRED' ? 'confirm_required' : 'failed' });
       // 결과 불명·저장 후 갱신 실패·거절(이미 처리·취소됐거나 퇴사 등)이면 쓰기를 다시 하지 않고 목록·기록만 다시 받는다.
       if (result.status !== 'success' || result.refreshRequired) await refresh().catch(() => undefined);
     } catch {

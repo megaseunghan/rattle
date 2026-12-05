@@ -8,7 +8,7 @@ import { initialProbationDraft } from '../join/probationValues';
 import { formatPhone } from '../join/joinQuestions';
 import type { EmployeeStoreDefaults } from './EmployeeInfoModal';
 import { DependentsSheet, WageChangeSheet, type WageChangeValue } from './EmployeeSheets';
-import { accountPatch, joinedAtPatch, probationPatch, weeklyMinutesOf, weeklyMinutesPatch, type EmployeePatch } from './employeeInfoValues';
+import { accountPatch, joinedAtPatch, probationConditionsOf, probationPatch, weeklyMinutesOf, weeklyMinutesPatch, type EmployeePatch } from './employeeInfoValues';
 
 export type EmployeeSheetKey = 'name' | 'phone' | 'wage' | 'rest' | 'hours' | 'joined' | 'income' | 'dependents' | 'probation' | 'account';
 
@@ -49,7 +49,7 @@ export function EmployeeInfoSheets({ sheet, employee, store, busy, onClose, onSa
     <ChoiceSheet visible={sheet === 'income'} onClose={onClose} busy={busy} title="소득 구분" subtitle="근로계약서에 적힌 대로 골라 주세요."
       options={INCOME_OPTIONS} selected={employee.income_type === 'freelancer' ? 'freelancer' : 'employee'} onPick={income_type => onSave({ income_type })} />
     <DependentsSheet visible={sheet === 'dependents'} onClose={onClose} busy={busy} value={employee.dependents} onConfirm={dependents => onSave({ dependents })} />
-    <ProbationSheet visible={sheet === 'probation'} onClose={onClose} busy={busy} joinedAt={joinedAt}
+    <ProbationSheet visible={sheet === 'probation'} onClose={onClose} busy={busy} joinedAt={joinedAt} conditions={probationConditionsOf(employee)}
       storeMonths={store?.default_probation_months} storeRate={store?.default_probation_rate}
       initial={initialProbationDraft({ isProbation: employee.is_probation, endsOn: employee.probation_ends_on, rate: employee.probation_rate,
         joinedAt, storeMonths: store?.default_probation_months, storeRate: store?.default_probation_rate })}

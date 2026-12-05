@@ -5,14 +5,20 @@ import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { Type } from '../../../constants/designTokens';
 
-export function GrayNotice({ message }: { message: string }) {
-  return <View style={styles.box} accessible accessibilityRole="text" accessibilityLabel={message}>
+/** title이 있으면 굵은 첫 줄로 보인다(시안 O7 '수습 시급이 최저임금보다 적어요'). */
+export function GrayNotice({ message, title }: { message: string; title?: string }) {
+  return <View style={styles.box} accessible accessibilityRole="text" accessibilityLabel={title ? `${title}. ${message}` : message}>
     <AppIcon name="information-circle-outline" size={18} color={Colors.gray500} />
-    <Text style={styles.text}>{message}</Text>
+    <View style={styles.body}>
+      {!!title && <Text style={styles.title}>{title}</Text>}
+      <Text style={styles.text}>{message}</Text>
+    </View>
   </View>;
 }
 
 const styles = StyleSheet.create({
   box: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, backgroundColor: Colors.contextBg, borderRadius: 12, padding: 12, marginTop: 10 },
-  text: { flex: 1, fontFamily: Fonts.wantedRegular, fontSize: Type.sm, lineHeight: 20, color: Colors.gray700 },
+  body: { flex: 1, gap: 2 },
+  title: { fontFamily: Fonts.wantedSemiBold, fontSize: Type.sm, lineHeight: 20, color: Colors.black },
+  text: { fontFamily: Fonts.wantedRegular, fontSize: Type.sm, lineHeight: 20, color: Colors.gray700 },
 });

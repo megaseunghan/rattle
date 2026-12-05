@@ -9,6 +9,7 @@ import { usePayrollDeductionDraft } from '../../hooks/usePayrollDeductionDraft';
 import { deductionMode, monthWeeklyRest } from '../../payroll';
 import { payrollStatus } from '../../payroll/adminLabor';
 import type { PayrollDeductions } from '../../services/payroll';
+import { hasPayslipExtras, payslipBaseAmount, payslipExtras } from './payslipExtras';
 import { durationText } from '../../work/payEstimate';
 import { Chip, InfoNote, StatusChip, payrollText } from './payrollUi';
 
@@ -47,8 +48,17 @@ function DeductionInput({ label, value, editable, onChange }: { label: string; v
 }
 
 function weeklyRestOf(employee: Employee, payroll: Payroll | undefined, yearMonth: string) {
+  // 사장님이 확인해 더한 주휴(0원 포함)가 있으면 예상 금액을 따로 보이지 않는다.
+  if (payroll?.weekly_rest_pay != null) return null;
   if (employee.employment_type !== 'part_time' || employee.weekly_rest_included !== false || !payroll?.daily_work_snapshot?.length) return null;
   return monthWeeklyRest(payroll.daily_work_snapshot.map(d => ({ date: d.work_date, minutes: Number(d.worked_minutes), hourlyWage: Number(d.applied_hourly_wage) })), yearMonth);
+}
+
+function AmountRow({ label, text, strong }: { label: string; text: string; strong?: boolean }) {
+  return <View style={s.row}>
+    <Text style={[s.key, strong && s.strongKey]}>{label}</Text>
+    <Text style={[s.value, strong ? payrollText.numBold : payrollText.num]}>{text}</Text>
+  </View>;
 }
 
 export function PayrollSlip(props: PayrollSlipProps) {
@@ -101,6 +111,8 @@ export function PayrollSlip(props: PayrollSlipProps) {
     </View>}
   </View>;
 
+  const extras = payslipExtras(payroll);
+  const extrasShown = hasPayslipExtras(extras);
   const freelancerOnly = Number(payroll.withholding_tax) > 0 || (mode === 'freelancer' && Number(payroll.national_pension) + Number(payroll.income_tax) === 0);
   const showInsurance = mode === 'insured' || Number(payroll.national_pension) + Number(payroll.health_insurance) + Number(payroll.long_term_care) + Number(payroll.employment_insurance) > 0;
   const field = (key: keyof PayrollDeductions, label: string) =>
@@ -110,8 +122,14 @@ export function PayrollSlip(props: PayrollSlipProps) {
     {badges.length > 0 && <View style={s.badges}>{badges.map(label => <Chip key={label} label={label} />)}</View>}
     <View style={s.row}>
       <Text style={s.key}>{isPart ? `근무 ${payroll.worked_minutes != null ? durationText(Number(payroll.worked_minutes)) : '시간 미입력'}` : '월 급여'}</Text>
-      <Text style={[s.value, payrollText.num]}>{won(Number(payroll.gross))}</Text>
+      <Text style={[s.value, payrollText.num]}>{won(extrasShown ? payslipBaseAmount(Number(payroll.gross), extras) : Number(payroll.gross))}</Text>
     </View>
+    {extrasShown && <>
+      {extras.weeklyRest != null && <AmountRow label="주휴수당" text={`+${won(extras.weeklyRest)}`} />}
+      {extras.paidAbsence != null && <AmountRow label="유급 결근" text={`+${won(extras.paidAbsence)}`} />}
+      {extras.absenceDeduction != null && <AmountRow label="결근 공제" text={`−${won(extras.absenceDeduction)}`} />}
+      <AmountRow label="세전 합계" text={won(Number(payroll.gross))} strong />
+    </>}
     {weeklyRest != null && <View style={s.row}>
       <Text style={s.key}>예상 주휴수당 · 따로 지급</Text>
       <Text style={[s.value, payrollText.num]}>{won(weeklyRest.amount)}</Text>
@@ -154,6 +172,7 @@ const s = StyleSheet.create({
   gap: { gap: 12, marginTop: 4 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 48 },
   key: { flexShrink: 1, fontFamily: Fonts.wantedRegular, fontSize: 15, color: Colors.gray600 },
+  strongKey: { fontFamily: Fonts.wantedSemiBold, color: Colors.black },
   value: { fontSize: 15, color: Colors.black },
   inputWrap: { flexDirection: 'row', alignItems: 'center', width: 150, height: 44, borderRadius: 12, backgroundColor: Colors.gray50, paddingHorizontal: 12, gap: 4 },
   inputDisabled: { opacity: 0.6 },

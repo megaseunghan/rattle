@@ -6,7 +6,7 @@ Object.assign(Reanimated, { useEvent: () => undefined, useReducedMotion: () => m
 import { AppState } from 'react-native';
 import { State } from 'react-native-gesture-handler';
 import { fireGestureHandler, getByGestureTestId } from 'react-native-gesture-handler/jest-utils';
-import { NotificationSwipeRow } from '../../lib/components/NotificationSwipeRow';
+import { iconOf, NotificationSwipeRow } from '../../lib/components/NotificationSwipeRow';
 const item:any={id:'n1',category:'stock',message:'재고 확인',is_read:false,created_at:new Date().toISOString()};
 const props=()=>({item,disabled:false,onPress:jest.fn(),onDeleteRequest:jest.fn(()=>true),onGesture:jest.fn()});
 function swipe(x:number,end:State=State.END,velocityX=0){act(()=>fireGestureHandler(getByGestureTestId('notification-swipe-n1'),[{state:State.BEGAN,x:120,y:30},{state:State.ACTIVE,translationX:x,x:40,y:30},{state:end,translationX:x,velocityX,x:30,y:30}]));}
@@ -61,4 +61,12 @@ it('퇴장 도중 백그라운드로 가면 뒤늦은 애니메이션 콜백이 
  jest.spyOn(Reanimated,'withSpring').mockImplementation(((value:number,_config:any,done:any)=>{exitDone=done;return value;}) as any);
  const p=props(),v=render(<NotificationSwipeRow {...p}/>);fireEvent(v.getByLabelText(/읽지 않음/),'accessibilityAction',{nativeEvent:{actionName:'delete'}});
  act(()=>onState('background'));act(()=>exitDone(true));expect(p.onDeleteRequest).not.toHaveBeenCalled();expect(p.onGesture).toHaveBeenLastCalledWith('n1',false);
+});
+
+it.each([
+ ['cover_requested','repeat-outline'],['cover_accepted','repeat-outline'],['cover_filled','repeat-outline'],
+ ['pay_change_requested','information-circle-outline'],['pay_change_declined','information-circle-outline'],
+])('근무 알림 %s는 재고 아이콘이 아니라 %s',(type,name)=>{
+ expect(iconOf({category:'schedule',type}).name).toBe(name);
+ expect(iconOf({category:'stock',type:'stock_low'}).name).toBe('cube-outline');
 });
