@@ -11,6 +11,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useEmployees } from '../../hooks/useEmployees';
 import { useStoreMembers } from '../../hooks/useStoreMembers';
 import { useBoardSummary } from '../../hooks/useBoard';
+import { useAvatarSources } from '../../hooks/useAvatars';
+import { Avatar } from '../ui/Avatar';
 import { useScopedWriteGuard } from '../../hooks/useScopedWriteGuard';
 import { deleteAccount } from '../../services/account';
 import { isAuthCancelled } from '../../services/socialAuth';
@@ -59,6 +61,9 @@ export function MoreTab({ active }: { active: boolean }) {
   const myEmployee = resolveSelfEmployee(employees, user?.id, devPreviewEmployeeId);
   const meta = (user?.user_metadata ?? {}) as { full_name?: string };
   const displayName = myEmployee?.name || meta.full_name || user?.email || '';
+  // 역할 미리보기 중에는 보이는 사람(미리보기 직원)의 사진을, 아니면 내 사진을 보인다.
+  const shownUserId = isPreviewing ? myEmployee?.user_id ?? null : user?.id ?? null;
+  const avatarOf = useAvatarSources([shownUserId]);
   const roleLabel = storeRole ? ROLE_LABELS[storeRole] ?? '' : '';
   const access = { canManageStore, isOwner: storeRole === 'owner', storeRole, canReadFinancials };
   const provider = (user?.app_metadata?.provider as string | undefined) ?? 'email';
@@ -99,7 +104,7 @@ export function MoreTab({ active }: { active: boolean }) {
   const accountRows: MenuRowSpec[] = accountMenuRows({ canChangePassword: provider === 'email' && canWrite() });
   const profileLabel = `${displayName}, ${roleLabel}${store?.name ? `, ${store.name}` : ''}`;
   const profileBody = <>
-    <View style={styles.avatar}><Text style={styles.avatarText}>{displayName.slice(0, 1)}</Text></View>
+    <Avatar name={displayName} source={avatarOf(shownUserId)} size={48} />
     <View style={styles.profileText}>
       <Text style={styles.profileName} numberOfLines={1}>{displayName}</Text>
       <Text style={styles.profileSub} numberOfLines={1}>{[roleLabel, store?.name].filter(Boolean).join(' · ')}</Text>
@@ -163,8 +168,6 @@ const styles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, gap: 16 },
   profile: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: Colors.white, borderRadius: 20, padding: 16 },
   profilePressed: { backgroundColor: Colors.gray100 },
-  avatar: { width: 48, height: 48, borderRadius: 24, backgroundColor: Colors.tinted, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { fontSize: 18, fontFamily: Fonts.wantedBold, color: Colors.action },
   profileText: { flex: 1, minWidth: 0, gap: 4 },
   profileName: { fontSize: 17, fontFamily: Fonts.wantedBold, color: Colors.black },
   profileSub: { fontSize: 13, fontFamily: Fonts.wantedMedium, color: Colors.gray500 },

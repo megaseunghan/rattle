@@ -21,6 +21,8 @@ import { rejectedLabel } from '../../lib/utils/memberLabels';
 import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
 import { DeviceApprovalSection } from '../../lib/components/members/DeviceApprovalSection';
 import { canReceiveOwnership, currentMemberRoleLabel, leftMemberCaption, splitMembersByTenure } from '../../lib/utils/memberTenure';
+import { useAvatarSources } from '../../lib/hooks/useAvatars';
+import { Avatar } from '../../lib/components/ui/Avatar';
 
 export default function MembersScreen() {
   const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
@@ -141,6 +143,8 @@ export default function MembersScreen() {
   );
   const tenure = useMemo(() => splitMembersByTenure(approved, employees, tenureContext), [approved, employees, tenureContext]);
   const rejected = useMemo(() => members.filter(m => m.status === 'rejected'), [members]);
+  // 대표 이미지는 신청 대기·현재 멤버 줄에만(없거나 못 받으면 이름 첫 글자).
+  const avatarOf = useAvatarSources([...pending.map(m => m.user_id), ...tenure.current.map(m => m.user_id)]);
   // 승인 대기 목록에 신청자 연락처가 보이면 접근 기록을 남긴다(묶음 1-9).
   const pendingWithPhone = pending.filter(m => !!m.phone).length;
   useContactViewLog({ storeId: store?.id, targetKind: 'store_members', targetCount: pendingWithPhone, enabled: canManageStore && !loading && pendingWithPhone > 0 });
@@ -200,7 +204,7 @@ export default function MembersScreen() {
                 {pending.map((m, i) => (
                   <View key={m.id} style={[styles.row, i > 0 && styles.rowBorder]}>
                     <View style={styles.rowLeft}>
-                      <AppIcon name="person-circle-outline" size={36} color={Colors.gray300} />
+                      <Avatar name={m.applicant_name ?? m.user_email ?? ''} source={avatarOf(m.user_id)} size={36} />
                       <View style={styles.rowInfo}>
                         <Text style={styles.email}>{m.applicant_name ?? m.user_email ?? '알 수 없는 사용자'}</Text>
                         <Text style={styles.date}>
@@ -234,7 +238,7 @@ export default function MembersScreen() {
               {tenure.current.map((m, i) => (
                 <View key={m.id} style={[styles.row, i > 0 && styles.rowBorder]}>
                   <View style={styles.rowLeft}>
-                    <AppIcon name="person-circle-outline" size={36} color={Colors.gray300} />
+                    <Avatar name={m.applicant_name ?? m.user_email ?? ''} source={avatarOf(m.user_id)} size={36} />
                     <View style={styles.rowInfo}>
                       <Text style={styles.email}>{m.applicant_name ?? m.user_email ?? '알 수 없는 사용자'}</Text>
                       <View style={styles.roleBadge}>

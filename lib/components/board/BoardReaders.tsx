@@ -7,6 +7,7 @@ import { TitledSheet } from '../ui/TitledSheet';
 import { GrayNotice } from '../notifications/GrayNotice';
 import { Skeleton, SkeletonGroup } from '../skeleton';
 import { useBoardReaders } from '../../hooks/useBoard';
+import { useAvatarSources } from '../../hooks/useAvatars';
 import { BOARD_ROLE_LABELS, type BoardReader, type BoardReadersCount } from '../../types/board';
 import { BoardAvatar, BoardCard, formatBoardTime } from './boardUi';
 
@@ -42,6 +43,7 @@ export function BoardReadersSheet({ postId, visible, mustConfirm, onClose }: { p
   const { readers, loading, failed, refetch } = useBoardReaders(postId, visible);
   // 아직 안 본 사람을 위에 둔다(챙길 사람이 먼저 보이게).
   const sorted = readers ? [...readers].sort((a, b) => Number(statusOf(a, mustConfirm).done) - Number(statusOf(b, mustConfirm).done)) : [];
+  const avatarOf = useAvatarSources(visible ? sorted.map(reader => reader.user_id) : []);
   return <TitledSheet visible={visible} title="누가 봤는지" onClose={onClose}>
     {failed ? <GrayNotice text="불러오지 못했어요." action="다시 시도" onPress={() => { void refetch(); }} />
       : loading || !readers ? <SkeletonGroup label="확인 현황 불러오는 중">
@@ -52,7 +54,7 @@ export function BoardReadersSheet({ postId, visible, mustConfirm, onClose }: { p
             const status = statusOf(reader, mustConfirm);
             return <View key={reader.user_id} style={[styles.person, index > 0 && styles.personBorder]} accessible
               accessibilityLabel={`${reader.name}, ${BOARD_ROLE_LABELS[reader.role]}, ${status.label}`}>
-              <BoardAvatar name={reader.name} />
+              <BoardAvatar name={reader.name} source={avatarOf(reader.user_id)} />
               <Text style={styles.personName} numberOfLines={1}>{reader.name} <Text style={styles.personRole}>{BOARD_ROLE_LABELS[reader.role]}</Text></Text>
               <Text style={[styles.personStatus, status.done && styles.personDone]}>{status.label}</Text>
             </View>;

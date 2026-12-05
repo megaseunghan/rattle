@@ -423,15 +423,15 @@
     "id": "S33",
     "source": "app/settings/account.tsx",
     "name": "내 정보",
-    "access": "로그인 사용자",
-    "input": "로그인 계정 카드와 이름·휴대폰 번호 줄 → 시트에서 고침; 실명 공백 불가·전화번호 선택",
-    "behavior": "2026-12-03 RQ-32(PR #194): 시트에서 고친 항목만 저장(다른 항목 덮어쓰지 않음); 저장 중 비활성·성공/실패 안내",
-    "effect": "본인 프로필",
+    "access": "로그인 사용자; 대표 이미지 올리기·지우기는 본인만(서버 정책·RPC가 확인), 보기는 로그인한 사용자 누구나",
+    "input": "맨 위 대표 이미지 동그라미(88pt) → 시트 '사진 고르기'·'사진 찍기'·'지우기'(사진 있을 때만, 확인 창) → 자르기 화면(동그라미 안내선, 이동·확대 1~4배, '취소'·'이 사진으로 하기'); 로그인 계정 카드와 이름·휴대폰 번호 줄 → 시트에서 고침; 실명 공백 불가·전화번호 선택",
+    "behavior": "2026-12-03 RQ-32(PR #194): 시트에서 고친 항목만 저장(다른 항목 덮어쓰지 않음); 저장 중 비활성·성공/실패 안내. 2026-12-05 대표 이미지: 512px 정사각 JPEG로 잘라 올림, 올리는 중 진행 표시·버튼 비활성, 결과는 화면 안 안내, 작업 중 계정이 바뀌면 결과 미반영, 역할 미리보기 중 저장 안 함, 사진 없거나 못 불러오면 이름 첫 글자",
+    "effect": "본인 프로필; 대표 이미지: avatars 버킷 <user_id>.jpg 덮어쓰기 → set_my_avatar, 지우기는 파일 삭제 → clear_my_avatar; 저장 뒤 모든 매장의 대표 이미지 캐시 무효화",
     "family": "ME",
     "reviewed_at": "2026-11-02T14:21:39.925513+09:00",
     "source_sha256": "7badffdffd52d41f5a38c0f05f1eeb7a50434a7753d6309b1f5e1fbafcce9dc4",
-    "verification": "static_source_only",
-    "review_result": "doc_sync_2026_12_03_redesign_pr192_196"
+    "verification": "static_source_only; avatar_jest_mock_contract; remote_sql_not_applied; native_screen_not_checked",
+    "review_result": "doc_sync_2026_12_03_redesign_pr192_196 · avatar_2026_12_05(의도 docs/intent/매장-게시판과-푸시.md 「대표 이미지」)"
   },
   {
     "id": "S34",

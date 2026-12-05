@@ -5,20 +5,23 @@ import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
 import { BOARD_ROLE_LABELS, type BoardThread, type BoardVisibleComment } from '../../types/board';
 import { BoardAvatar, BoardChip, formatBoardTime } from './boardUi';
+import type { AvatarLookup } from '../../hooks/useAvatars';
 
 interface CommentActions {
   /** 답글 달기(없으면 버튼을 숨긴다: 댓글을 달 수 없는 글). */
   onReply?: (comment: BoardVisibleComment) => void;
   onMenu: (comment: BoardVisibleComment) => void;
+  /** 글쓴이 대표 이미지(없으면 이름 첫 글자). */
+  avatarOf?: AvatarLookup;
 }
 
 function hasMenu(comment: BoardVisibleComment): boolean {
   return comment.can_edit || comment.can_delete || comment.can_hide;
 }
 
-function CommentItem({ comment, reply, onReply, onMenu }: CommentActions & { comment: BoardVisibleComment; reply: boolean }) {
+function CommentItem({ comment, reply, onReply, onMenu, avatarOf }: CommentActions & { comment: BoardVisibleComment; reply: boolean }) {
   return <View style={[styles.item, reply && styles.reply]}>
-    <BoardAvatar name={comment.author_name} />
+    <BoardAvatar name={comment.author_name} source={avatarOf?.(comment.author_id)} />
     <View style={styles.content}>
       <View style={styles.head}>
         <Text style={styles.name} numberOfLines={1}>{comment.author_name}</Text>
@@ -41,13 +44,13 @@ function CommentItem({ comment, reply, onReply, onMenu }: CommentActions & { com
   </View>;
 }
 
-export function BoardComments({ threads, onReply, onMenu }: CommentActions & { threads: readonly BoardThread[] }) {
+export function BoardComments({ threads, onReply, onMenu, avatarOf }: CommentActions & { threads: readonly BoardThread[] }) {
   return <View style={styles.list}>
     {threads.map((thread, index) => <View key={thread.id} style={index > 0 && styles.groupBorder}>
       {thread.state === 'visible'
-        ? <CommentItem comment={thread} reply={false} onReply={onReply} onMenu={onMenu} />
+        ? <CommentItem comment={thread} reply={false} onReply={onReply} onMenu={onMenu} avatarOf={avatarOf} />
         : <Text style={styles.gone}>{thread.state === 'deleted' ? '삭제된 댓글이에요' : '숨긴 댓글이에요'}</Text>}
-      {thread.replies.map(reply => <CommentItem key={reply.id} comment={reply} reply onReply={onReply} onMenu={onMenu} />)}
+      {thread.replies.map(reply => <CommentItem key={reply.id} comment={reply} reply onReply={onReply} onMenu={onMenu} avatarOf={avatarOf} />)}
     </View>)}
   </View>;
 }

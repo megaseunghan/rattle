@@ -1,5 +1,5 @@
 /**
- * S33 내 정보(확정 2026-12-03): 로그인 계정 카드 + '이름'·'휴대폰 번호' 줄. 줄을 누르면 시트에서 그 항목만 저장한다.
+ * S33 내 정보(확정 2026-12-03): 대표 이미지(2026-12-05) + 로그인 계정 카드 + '이름'·'휴대폰 번호' 줄. 줄을 누르면 시트에서 그 항목만 저장한다.
  * 결과는 창 대신 화면 안 안내로 보인다. 역할 미리보기 중에는 저장하지 않는다.
  */
 import { useEffect, useRef, useState } from 'react';
@@ -17,6 +17,7 @@ import { updateUserProfileField } from '../../lib/services/profile';
 import { getErrorMessage } from '../../lib/utils/error';
 import { formatPhone } from '../../lib/components/join/joinQuestions';
 import { ProfileField, ProfileFieldSheet } from '../../lib/components/account/ProfileFieldSheet';
+import { AccountAvatar, type AccountAvatarResult } from '../../lib/components/account/AccountAvatar';
 
 const PROVIDER_LABELS: Record<string, string> = { kakao: '카카오', google: 'Google', apple: 'Apple', email: '이메일' };
 const SAVED_LABELS: Record<ProfileField, string> = { name: '이름을 저장했어요', phone: '휴대폰 번호를 저장했어요' };
@@ -35,15 +36,20 @@ export default function AccountScreen() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
   const mounted = useRef(true);
   const userIdRef = useRef(user?.id); userIdRef.current = user?.id;
   useEffect(() => () => { mounted.current = false; }, []);
-  useEffect(() => { setProfile(readProfile()); setField(null); setSaved(null); }, [user?.id]);
+  useEffect(() => { setProfile(readProfile()); setField(null); setSaved(null); setAvatarError(null); }, [user?.id]);
 
   const provider = (user?.app_metadata?.provider as string | undefined) ?? 'email';
   const providerName = PROVIDER_LABELS[provider] ?? provider;
 
-  function open(next: ProfileField) { setError(null); setSaved(null); setField(next); }
+  function open(next: ProfileField) { setError(null); setSaved(null); setAvatarError(null); setField(next); }
+  function onAvatarResult(result: AccountAvatarResult) {
+    setSaved(result?.kind === 'saved' ? result.text : null);
+    setAvatarError(result?.kind === 'error' ? result.text : null);
+  }
 
   async function save(value: string) {
     if (!field || saving) return;
@@ -67,6 +73,7 @@ export default function AccountScreen() {
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <AppBar title="내 정보" onBack={() => router.back()} />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <AccountAvatar name={profile.name || user?.email || ''} onResult={onAvatarResult} />
       <View style={styles.card} accessible accessibilityLabel={`${providerName}로 로그인했어요, ${user?.email ?? ''}`}>
         <View style={styles.accountRow}>
           <View style={styles.accountIcon}><AppIcon name="person-outline" size={20} color={Colors.gray600} accessible={false} /></View>
@@ -82,6 +89,7 @@ export default function AccountScreen() {
         <FieldRow label="휴대폰 번호" value={profile.phone ? formatPhone(profile.phone) : ''} placeholder="적어 주세요" onPress={() => open('phone')} />
       </View>
       {saved && <Text accessibilityLiveRegion="polite" style={styles.saved}>{saved}</Text>}
+      {avatarError && <Text accessibilityLiveRegion="polite" style={styles.failed}>{avatarError}</Text>}
       <Text style={styles.foot}>급여·계좌 같은 직원 정보는 매장 관리자가 고쳐요.</Text>
     </ScrollView>
     <ProfileFieldSheet field={field} initialValue={field ? profile[field] : ''} saving={saving} error={error}
@@ -113,6 +121,7 @@ const styles = StyleSheet.create({
   rowEmpty: { color: Colors.gray400 },
   divider: { height: StyleSheet.hairlineWidth, backgroundColor: Colors.homeBorder },
   saved: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.positive, paddingHorizontal: 4 },
+  failed: { fontFamily: Fonts.wantedMedium, fontSize: 14, color: Colors.negative, paddingHorizontal: 4 },
   foot: { fontFamily: Fonts.wantedRegular, fontSize: 13, lineHeight: 19, color: Colors.gray500, paddingHorizontal: 4 },
   pressed: { opacity: 0.7 },
 });
