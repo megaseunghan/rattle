@@ -28,7 +28,7 @@ export function MyWorkPanel({ active = true }: { active?: boolean }) {
   const scope = `${user?.id}:${store?.id}:${myEmployee?.id}:${devPreviewMode}:${devPreviewEmployeeId}`;
   return <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.scroll} showsVerticalScrollIndicator={false} testID="my-work">
     {isPreviewing && <View style={s.previewBanner}>
-      <AppIcon name="eye-outline" size={16} color={Colors.warningStroke} />
+      <AppIcon name="information-circle-outline" size={16} color={Colors.gray500} accessible={false} />
       <Text style={s.previewBannerText}>{myEmployee ? `${myEmployee.name}님 화면을 미리 보는 중이에요` : '오른쪽 아래 테스트 보기 버튼에서 직원을 선택해주세요'}</Text>
     </View>}
     {myEmployee ? <StaffWork key={scope} employee={myEmployee} active={active} previewing={isPreviewing} />
@@ -48,6 +48,6 @@ const s = StyleSheet.create({
   card: { ...CardStyle, padding: 20, gap: 10 },
   title: { fontFamily: Fonts.wantedBold, fontSize: Type.lg, color: Colors.black },
   note: { fontFamily: Fonts.wantedRegular, fontSize: Type.base, lineHeight: 21, color: Colors.gray500 },
-  previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: Colors.warningBg, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
-  previewBannerText: { flex: 1, fontSize: 12, fontWeight: '500', color: Colors.warningStroke },
+  previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: Colors.contextBg, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  previewBannerText: { flex: 1, fontFamily: Fonts.wantedMedium, fontSize: 12, color: Colors.gray700 },
 });

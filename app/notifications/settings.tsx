@@ -15,6 +15,7 @@ import type { NotificationPreferenceDef } from '../../lib/services/notifications
 import { AppBar } from '../../lib/components/ui';
 import { GrayNotice } from '../../lib/components/notifications/GrayNotice';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
+import { usePushPermission } from '../../lib/push/usePushPermission';
 
 function groupsOf(defs: readonly NotificationPreferenceDef[]): NotificationPreferenceDef['group'][] {
   return [...new Set(defs.map(def => def.group))];
@@ -24,6 +25,9 @@ export default function NotificationSettingsScreen() {
   const { store } = useAuth();
   const { defs, preferences, loading, error, rows, canSave, refetch, toggle } = useNotificationSettings();
   const groups = groupsOf(defs);
+  // 휴대폰 알림이 꺼져 있으면(아직 안 물었거나 거절) 켜는 길을 알린다. 이 기기에서 쓸 수 없으면(예전 설치본) 보이지 않는다.
+  const push = usePushPermission();
+  const pushOff = push.permission === 'denied' || push.permission === 'undetermined';
 
   let body: React.ReactNode;
   if (loading) {
@@ -57,6 +61,7 @@ export default function NotificationSettingsScreen() {
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <AppBar title="알림 설정" onBack={() => router.back()} />
     <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      {pushOff && <GrayNotice text="휴대폰 알림이 꺼져 있어요. 켜면 앱을 닫아도 소식을 받아요." action="켜기" onPress={() => { void push.enable(); }} />}
       {body}
       <Text style={styles.foot}>이 설정은 나에게만 적용돼요{store?.name ? ` · ${store.name}` : ''}</Text>
     </ScrollView>

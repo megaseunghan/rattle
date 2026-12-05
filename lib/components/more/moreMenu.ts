@@ -38,11 +38,16 @@ export function shortcutRows<T>(items: readonly T[]): T[][] {
   return rows;
 }
 
-/** '매장 관리'(사장·점장) 또는 '내 매장'(직원) 묶음. */
+/** 매장 목록 화면 경로(더보기 '매장 변경'). 상단 바 매장 시트의 '매장 추가·참여하기'(app/(tabs)/_layout.tsx)도 같은 화면을 연다. */
+export const STORE_LIST_PATH = '/(auth)/select-store';
+
+/** '매장 관리'(사장·점장) 또는 '내 매장'(직원) 묶음. 맨 위 '매장 변경'은 모든 역할에게 보인다(2026-12-04). */
 export function storeMenuRows(access: MoreAccess): MenuRowSpec[] {
+  const switchStore = { id: 'switch', label: '매장 변경', icon: 'repeat-outline', path: STORE_LIST_PATH };
   const cleaning = { id: 'cleaning', label: '청소 체크리스트', icon: 'checkmark-done-outline', path: '/cleaning' };
-  if (!access.canManageStore) return [cleaning];
+  if (!access.canManageStore) return [switchStore, cleaning];
   return [
+    switchStore,
     { id: 'members', label: '멤버 관리', icon: 'people-outline', path: '/settings/members' },
     cleaning,
     { id: 'store', label: '매장 정보', icon: 'storefront-outline', path: '/settings/store' },
@@ -55,10 +60,12 @@ export function storeMenuRows(access: MoreAccess): MenuRowSpec[] {
   ];
 }
 
+/** 더보기 맨 위 프로필 카드가 여는 내 정보 화면. '계정' 묶음의 '내 계정' 줄을 대신한다(2026-12-04). */
+export const ACCOUNT_PATH = '/settings/account';
+
 /** '계정' 묶음. 알림 설정은 사람마다 본인 것을 고르므로 모든 역할에게 보인다(권한 표 ④, 2026-12-03). */
-export function accountMenuRows({ isPreviewing, canChangePassword }: { isPreviewing: boolean; canChangePassword: boolean }): MenuRowSpec[] {
+export function accountMenuRows({ canChangePassword }: { canChangePassword: boolean }): MenuRowSpec[] {
   return [
-    ...(isPreviewing ? [] : [{ id: 'account', label: '내 계정', icon: 'person-outline', path: '/settings/account' }]),
     { id: 'notifications', label: '알림 설정', icon: 'notifications-outline', path: '/notifications/settings' },
     ...(canChangePassword ? [{ id: 'password', label: '비밀번호 바꾸기', icon: 'lock-closed-outline', path: '/settings/password' }] : []),
   ];

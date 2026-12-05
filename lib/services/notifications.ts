@@ -3,12 +3,12 @@ import { AppNotification, NotificationCategory } from '../../types';
 import { UserFacingError } from '../utils/error';
 
 /** 사람마다 켜고 끄는 알림(질문함 #32, 권한 표 ④). 실제로 오는 알림만 둔다. 행이 없으면 켜짐. */
-export type NotificationPreferenceKey = 'stock_low' | 'attendance' | 'member_requests';
+export type NotificationPreferenceKey = 'stock_low' | 'attendance' | 'member_requests' | 'board_notice' | 'board_suggest' | 'board_change' | 'board_comment';
 export type NotificationPreferences = Record<NotificationPreferenceKey, boolean>;
 
 export interface NotificationPreferenceDef {
   key: NotificationPreferenceKey;
-  group: '재고' | '근무' | '매장 참여';
+  group: '게시판' | '재고' | '근무' | '매장 참여';
   label: string;
   description: string;
   /** 사장·점장만 받는 알림(근태 소식·매장 참여 요청은 서버가 관리자에게만 보여 준다). */
@@ -16,6 +16,11 @@ export interface NotificationPreferenceDef {
 }
 
 export const NOTIFICATION_PREFERENCE_DEFS: readonly NotificationPreferenceDef[] = [
+  // 게시판(2026-12-05): 꺼 두면 앱 알림과 휴대폰 알림을 둘 다 받지 않는다(서버가 알림을 만들 때 뺀다).
+  { key: 'board_notice', group: '게시판', label: '공지', description: '새 공지가 올라오면 알려 줘요', managersOnly: false },
+  { key: 'board_suggest', group: '게시판', label: '건의', description: '직원이 건의를 올리면 알려 줘요', managersOnly: true },
+  { key: 'board_change', group: '게시판', label: '매장 변경', description: '매장에서 바뀐 것이 올라오면 알려 줘요', managersOnly: false },
+  { key: 'board_comment', group: '게시판', label: '댓글', description: '내 글에 댓글이, 내 댓글에 답글이 달리면 알려 줘요', managersOnly: false },
   { key: 'stock_low', group: '재고', label: '품절 임박', description: '안전 수량 아래로 떨어지면 알려 줘요', managersOnly: false },
   { key: 'attendance', group: '근무', label: '출퇴근 확인', description: '퇴근 기록이 빠졌거나, 인건비 기록에 실패했거나, 직원이 출퇴근 휴대폰을 바꾸려고 할 때', managersOnly: true },
   { key: 'member_requests', group: '매장 참여', label: '매장 참여 요청', description: '새 직원이 참여 코드로 신청했을 때', managersOnly: true },
@@ -24,12 +29,19 @@ export const NOTIFICATION_PREFERENCE_DEFS: readonly NotificationPreferenceDef[] 
 const PREFERENCE_KEYS = new Set<string>(NOTIFICATION_PREFERENCE_DEFS.map(def => def.key));
 
 /** 알림이 어느 설정을 따르는지. 매출·손익처럼 설정이 없는 종류는 null(항상 보인다). */
-export function preferenceKeyOf(notification: Pick<AppNotification, 'category'>): NotificationPreferenceKey | null {
+export function preferenceKeyOf(notification: Pick<AppNotification, 'category'> & { type?: string }): NotificationPreferenceKey | null {
+  if (notification.category === 'board') return BOARD_PREFERENCE_BY_TYPE[notification.type ?? ''] ?? null;
   if (notification.category === 'stock') return 'stock_low';
   if (notification.category === 'attendance') return 'attendance';
   if (notification.category === 'members') return 'member_requests';
   return null;
 }
+
+/** 게시판 알림 종류(type) → 설정. 댓글과 답글은 한 설정을 따른다. */
+const BOARD_PREFERENCE_BY_TYPE: Readonly<Record<string, NotificationPreferenceKey>> = {
+  board_notice: 'board_notice', board_suggest: 'board_suggest', board_change: 'board_change',
+  board_comment: 'board_comment', board_reply: 'board_comment',
+};
 
 /** 근태 알림은 서버가 만드는 종류만 보여 준다(기기 바뀜은 2026-12-03 권한 표: 사장·점장에게 알림). */
 const SHOWN_ATTENDANCE_TYPES = ['attendance_missing_checkout', 'attendance_labor_failed', 'attendance_device_changed'] as const;
@@ -65,9 +77,15 @@ export interface NotificationPage {
   nextOffset: number;
 }
 
-const CATEGORY_BY_PREFERENCE: Record<NotificationPreferenceKey, NotificationCategory> = {
+/** 종류(category) 통째로 켜고 끄는 설정. 게시판은 한 종류 안에서 type별로 나뉘므로 여기 없다(hiddenBoardTypes). */
+const CATEGORY_BY_PREFERENCE: Partial<Record<NotificationPreferenceKey, NotificationCategory>> = {
   stock_low: 'stock', attendance: 'attendance', member_requests: 'members',
 };
+
+/** 내가 꺼 둔 게시판 알림 종류(type). 끄기 전에 온 알림도 목록에서 빠진다. */
+function hiddenBoardTypes(audience: NotificationAudience): string[] {
+  return Object.entries(BOARD_PREFERENCE_BY_TYPE).filter(([, key]) => !audience.preferences[key]).map(([type]) => type).sort();
+}
 
 /** 손익 권한이 있어야 보이는 종류. 'profit'은 서버 정책(financial_notification_gate)에만 남은 예전 종류다. */
 const FINANCIAL_CATEGORIES = ['sales', 'profit'] as const;
@@ -84,8 +102,8 @@ function hiddenCategories(audience: NotificationAudience): string[] {
 }
 
 /** 서버 필터로 거르지만 같은 조건을 한 번 더 건다(목록에 다른 종류가 섞이지 않게). */
-function isVisible(notification: Pick<AppNotification, 'category' | 'type'>, hidden: readonly string[]): boolean {
-  if (hidden.includes(notification.category)) return false;
+function isVisible(notification: Pick<AppNotification, 'category' | 'type'>, hidden: readonly string[], hiddenTypes: readonly string[] = []): boolean {
+  if (hidden.includes(notification.category) || hiddenTypes.includes(notification.type)) return false;
   return notification.category !== 'attendance' || SHOWN_ATTENDANCE_TYPE_SET.has(notification.type);
 }
 
@@ -94,8 +112,9 @@ interface AudienceFilterable<T> {
   not(column: string, operator: string, value: string): T;
   or(filters: string): T;
 }
-function filterAudience<T extends AudienceFilterable<T>>(query: T, hidden: readonly string[]): T {
-  const scoped = hidden.length ? query.not('category', 'in', `(${hidden.join(',')})`) : query;
+function filterAudience<T extends AudienceFilterable<T>>(query: T, hidden: readonly string[], hiddenTypes: readonly string[] = []): T {
+  const byCategory = hidden.length ? query.not('category', 'in', `(${hidden.join(',')})`) : query;
+  const scoped = hiddenTypes.length ? byCategory.not('type', 'in', `(${hiddenTypes.join(',')})`) : byCategory;
   return scoped.or(`category.neq.attendance,type.in.(${SHOWN_ATTENDANCE_TYPES.join(',')})`);
 }
 
@@ -105,10 +124,11 @@ function filterAudience<T extends AudienceFilterable<T>>(query: T, hidden: reado
  */
 export async function getNotificationPage(storeId: string, audience: NotificationAudience, offset = 0): Promise<NotificationPage> {
   const hidden = hiddenCategories(audience);
+  const hiddenTypes = hiddenBoardTypes(audience);
   const load = (includeDismissals: boolean) => {
     let query = filterAudience(supabase.from('notifications')
       .select(includeDismissals ? '*, notification_dismissals(notification_id)' : '*')
-      .eq('store_id', storeId), hidden);
+      .eq('store_id', storeId), hidden, hiddenTypes);
     // 본인 숨김 표식(RLS로 내 것만 보임)이 없는 알림만.
     if (includeDismissals) query = query.is('notification_dismissals', null);
     return query.order('created_at', { ascending: false }).order('id', { ascending: false })
@@ -122,7 +142,7 @@ export async function getNotificationPage(storeId: string, audience: Notificatio
   const rows = (result.data ?? []) as unknown as (AppNotification & { notification_dismissals?: { notification_id: string }[] })[];
   const page = rows.slice(0, NOTIFICATION_PAGE_SIZE);
   return {
-    items: page.filter(row => !row.notification_dismissals?.length && isVisible(row, hidden))
+    items: page.filter(row => !row.notification_dismissals?.length && isVisible(row, hidden, hiddenTypes))
       .map(({ notification_dismissals: _dismissals, ...notification }) => notification),
     hasMore: rows.length > NOTIFICATION_PAGE_SIZE,
     nextOffset: offset + page.length,
@@ -133,7 +153,7 @@ export async function getNotificationPage(storeId: string, audience: Notificatio
 export async function countUnreadNotifications(storeId: string, audience: NotificationAudience): Promise<number> {
   const query = filterAudience(supabase.from('notifications')
     .select('id, notification_dismissals(notification_id)', { count: 'exact', head: true })
-    .eq('store_id', storeId).eq('is_read', false), hiddenCategories(audience));
+    .eq('store_id', storeId).eq('is_read', false), hiddenCategories(audience), hiddenBoardTypes(audience));
   const { count, error } = await query.is('notification_dismissals', null);
   if (error) throw new Error(error.message || '알림 개수를 확인하지 못했어요.');
   // 개수를 받지 못한 응답을 '알림 없음(0)'으로 바꾸지 않는다.
@@ -169,7 +189,7 @@ export async function markAllNotificationsRead(storeId: string): Promise<void> {
 }
 
 function defaultPreferences(): NotificationPreferences {
-  return { stock_low: true, attendance: true, member_requests: true };
+  return { stock_low: true, attendance: true, member_requests: true, board_notice: true, board_suggest: true, board_change: true, board_comment: true };
 }
 
 /** 20261204130000 적용 전 서버에는 사람별 설정 표가 없다. 표가 없을 때만 해당하며 권한·연결 오류는 그대로 올린다. */

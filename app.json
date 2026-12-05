@@ -4,7 +4,7 @@
     "slug": "rattle",
     "privacyPolicyUrl": "https://megaseunghan.github.io/rattle/privacy-policy.html",
     "scheme": "rattle",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/Rattle_ios_1024.png",
     "userInterfaceStyle": "light",
@@ -92,11 +92,29 @@
       ],
       "expo-image",
       "expo-status-bar",
+      "expo-notifications",
       [
         "expo-build-properties",
         {
           "ios": {
             "enableSceneSupport": true
+          },
+          "android": {
+            "extraMavenRepos": [
+              "https://devrepo.kakao.com/nexus/content/groups/public/"
+            ]
+          }
+        }
+      ],
+      [
+        "@react-native-kakao/core",
+        {
+          "nativeAppKey": "d7d6a65823356129b4ab25595c7c4c68",
+          "android": {
+            "authCodeHandlerActivity": true
+          },
+          "ios": {
+            "handleKakaoOpenUrl": true
           }
         }
       ]
@@ -105,10 +123,11 @@
       "router": {},
       "eas": {
         "projectId": "1522aa21-1ffc-4a8c-b13c-c572ebbb3719"
-      }
+      },
+      "kakaoNativeAppKey": "d7d6a65823356129b4ab25595c7c4c68"
     },
     "owner": "megaseunghan",
-    "runtimeVersion": "1.1.0-sdk57",
+    "runtimeVersion": "1.1.1-sdk57",
     "updates": {
       "url": "https://u.expo.dev/1522aa21-1ffc-4a8c-b13c-c572ebbb3719",
       "enabled": true,

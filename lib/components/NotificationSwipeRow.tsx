@@ -8,7 +8,7 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import type { AppNotification } from '../../types';
 import { AppIcon } from '../icons/AppIcon';
-const categories = { attendance: '출퇴근', stock: '재고', sales: '매출', members: '매장 참여' };
+const categories = { attendance: '출퇴근', stock: '재고', sales: '매출', members: '매장 참여', board: '게시판' };
 /** S20 소식 줄 아이콘(확정 시안 2026-12-03): 종류마다 한 가지 모양·색. */
 type IconName = Parameters<typeof AppIcon>[0]['name'];
 function iconOf(item: Pick<AppNotification, 'category' | 'type'>): { name: IconName; bg: string; fg: string } {
@@ -16,6 +16,7 @@ function iconOf(item: Pick<AppNotification, 'category' | 'type'>): { name: IconN
   if (item.category === 'attendance') return { name: 'time-outline', bg: Colors.sentiment.neutralBg, fg: Colors.sentiment.neutral };
   if (item.category === 'members') return { name: 'person-outline', bg: Colors.sentiment.positiveBg, fg: Colors.positive };
   if (item.category === 'sales') return { name: 'stats-chart-outline', bg: Colors.bg, fg: Colors.action };
+  if (item.category === 'board') return { name: 'chatbubbles-outline', bg: Colors.bg, fg: Colors.action };
   return { name: 'cube-outline', bg: Colors.gray100, fg: Colors.gray600 };
 }
 export function notificationRelativeTime(iso: string) {

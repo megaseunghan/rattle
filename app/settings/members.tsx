@@ -20,6 +20,7 @@ import { getErrorMessage } from '../../lib/utils/error';
 import { rejectedLabel } from '../../lib/utils/memberLabels';
 import { useContactViewLog } from '../../lib/hooks/useContactViewLog';
 import { DeviceApprovalSection } from '../../lib/components/members/DeviceApprovalSection';
+import { canReceiveOwnership, currentMemberRoleLabel, leftMemberCaption, splitMembersByTenure } from '../../lib/utils/memberTenure';
 
 export default function MembersScreen() {
   const { store, user, access, canManageStore, permissionRevision, refreshStore } = useAuth();
@@ -27,7 +28,11 @@ export default function MembersScreen() {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const approval = useMemberApproval();
-  const { employees, refetch: loadEmployees } = useEmployees();
+  // 퇴사자까지 받아야 '떠난 사람'을 가를 수 있다(직원 행이 있는데 모두 퇴사 처리된 멤버).
+  const { employees, loading: employeesLoading, error: employeesError, refetch: loadEmployees } = useEmployees(true);
+  // 직원 목록을 받기 전에는 퇴사자를 가를 수 없으므로 소유권 이전 버튼을 보이지 않는다(퇴사자에게 넘기는 실수 방지).
+  const employeesReady = !employeesLoading && !employeesError;
+  const [leftOpen, setLeftOpen] = useState(false);
   const scope = `${user?.id}:${store?.id}:${permissionRevision}`;
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -130,6 +135,11 @@ export default function MembersScreen() {
 
   const pending = useMemo(() => members.filter(m => m.status === 'pending'), [members]);
   const approved = useMemo(() => members.filter(m => m.status === 'approved'), [members]);
+  const tenureContext = useMemo(
+    () => ({ ownerId: store?.owner_id, managerMemberId: access.manager_member_id }),
+    [store?.owner_id, access.manager_member_id],
+  );
+  const tenure = useMemo(() => splitMembersByTenure(approved, employees, tenureContext), [approved, employees, tenureContext]);
   const rejected = useMemo(() => members.filter(m => m.status === 'rejected'), [members]);
   // 승인 대기 목록에 신청자 연락처가 보이면 접근 기록을 남긴다(묶음 1-9).
   const pendingWithPhone = pending.filter(m => !!m.phone).length;
@@ -217,11 +227,11 @@ export default function MembersScreen() {
 
           {/* 현재 멤버 */}
           <Text style={styles.sectionTitle}>현재 멤버</Text>
-          {approved.length === 0 ? (
+          {tenure.current.length === 0 ? (
             <Text style={styles.emptyText}>승인된 멤버가 없습니다.</Text>
           ) : (
             <View style={styles.card}>
-              {approved.map((m, i) => (
+              {tenure.current.map((m, i) => (
                 <View key={m.id} style={[styles.row, i > 0 && styles.rowBorder]}>
                   <View style={styles.rowLeft}>
                     <AppIcon name="person-circle-outline" size={36} color={Colors.gray300} />
@@ -229,12 +239,12 @@ export default function MembersScreen() {
                       <Text style={styles.email}>{m.applicant_name ?? m.user_email ?? '알 수 없는 사용자'}</Text>
                       <View style={styles.roleBadge}>
                         <Text style={[styles.roleText, m.id === access.manager_member_id && styles.roleAdmin]}>
-                          {m.user_id === store?.owner_id ? '사장' : m.id === access.manager_member_id ? '점장' : employees.find(e => e.user_id === m.user_id)?.employment_type === 'part_time' ? '파트타이머' : employees.some(e => e.user_id === m.user_id) ? '직원' : '직원 정보를 확인해주세요'}
+                          {currentMemberRoleLabel(m, employees, tenureContext)}
                         </Text>
                       </View>
                     </View>
                   </View>
-                  {access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && (
+                  {employeesReady && access.can_transfer_ownership && store?.owner_id === user?.id && m.user_id !== user?.id && canReceiveOwnership(m, employees) && (
                     <TouchableOpacity disabled={busy} onPress={() => handleTransfer(m)} style={styles.rejectBtn}>
                       <Text style={styles.rejectBtnText}>소유권 이전</Text>
                     </TouchableOpacity>
@@ -247,6 +257,42 @@ export default function MembersScreen() {
                 </View>
               ))}
             </View>
+          )}
+
+          {/* 떠난 사람: 퇴사 처리된 멤버. 기본 접힘, 이름·떠난 날만. 소유권 이전·제거는 보이지 않는다.
+              제거(멤버 행 삭제)는 합류 신청서(계좌 사본·확정 조건)를 함께 지워 보관 기간(#209)보다 먼저 없앤다. 보관 결정 전까지 두지 않는다. */}
+          {tenure.left.length > 0 && (
+            <>
+              <TouchableOpacity
+                onPress={() => setLeftOpen(open => !open)}
+                style={styles.foldHeader}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: leftOpen }}
+                accessibilityLabel={`떠난 사람 ${tenure.left.length}명, ${leftOpen ? '접기' : '펼치기'}`}
+              >
+                <Text style={styles.foldTitle}>
+                  떠난 사람
+                  <Text style={styles.foldCount}> {tenure.left.length}</Text>
+                </Text>
+                <AppIcon name={leftOpen ? 'chevron-up' : 'chevron-down'} size={18} color={Colors.gray500} />
+              </TouchableOpacity>
+              {leftOpen && (
+                <View style={styles.card}>
+                  {tenure.left.map((left, i) => (
+                    <View key={left.member.id} style={[styles.row, i > 0 && styles.rowBorder]}>
+                      <View style={styles.rowLeft}>
+                        <AppIcon name="person-circle-outline" size={36} color={Colors.gray200} />
+                        <View style={styles.rowInfo}>
+                          <Text style={[styles.email, styles.leftName]}>{left.name}</Text>
+                          <Text style={styles.date}>{leftMemberCaption(left)}</Text>
+                        </View>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </>
           )}
 
           {/* 거절된 멤버 */}
@@ -330,4 +376,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14, paddingVertical: 7, borderRadius: 12, minHeight: 44, justifyContent: 'center',
   },
   rejectBtnText: { color: Colors.gray600, fontSize: 13, fontWeight: '600' },
+  foldHeader: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    minHeight: 44, marginTop: 8, marginBottom: 6,
+  },
+  foldTitle: { fontSize: 15, fontWeight: '700', color: Colors.gray600 },
+  foldCount: { fontSize: 15, fontWeight: '700', color: Colors.gray500 },
+  leftName: { color: Colors.gray600 },
 });

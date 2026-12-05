@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useCallback, useRef, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef, ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { loadMyStores } from '../services/stores';
 import { closedStoreAccess, getMyStoreAccess } from '../services/storeAccess';
@@ -15,6 +15,8 @@ import { clearLegacyPosCache } from '../query/legacyPosCache';
 
 import { claimAttendanceDeviceCredentials, releaseAttendanceDeviceCredentials } from '../services/attendanceCredentials';
 import { clearPurchaseTempDraftsForUser } from '../services/purchaseTempDrafts';
+import { signOutKakaoSdk } from '../services/kakaoAuth';
+import { releasePushToken } from '../push/pushNotifications';
 
 const LAST_STORE_ID_KEY = 'LAST_STORE_ID';
 const STORE_ACCESS_REFRESH_MS = 5 * 60_000;
@@ -36,6 +38,8 @@ interface AuthContextValue {
   access: StoreAccess;
   visibility: StoreVisibility | null;
   storeRole: StoreRole | null;
+  /** 매장 id → 서버가 알려 준 내 역할(실제 값, 미리보기 반영 안 함). 매장 목록 화면 표시용 — 권한 판단에는 storeRole·access를 쓴다. */
+  storeRoles: Record<string, StoreRole | null>;
   permissionsReady: boolean;
   permissionsPending: boolean;
   permissionRevision: string;
@@ -191,6 +195,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signOut() {
     const previousUserId = authenticatedUserId.current ?? user?.id;
+    const providers = user?.app_metadata?.providers;
+    const usedKakao = user?.app_metadata?.provider === 'kakao' || (Array.isArray(providers) && providers.includes('kakao'));
     accessController.current?.abort();
     storeRequestId.current += 1;
     authRequestId.current += 1;
@@ -206,7 +212,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearPosSyncCoordinator();
     await clearLegacyPosCache().catch(() => {});
     await AsyncStorage.removeItem(LAST_STORE_ID_KEY);
+    // 이 기기의 푸시 토큰은 로그인 상태에서만 서버에서 지울 수 있어 세션을 끊기 전에 지운다. 실패해도 던지지 않는다.
+    await releasePushToken();
     await supabase.auth.signOut();
+    // 카카오 네이티브 로그인이 기기에 남긴 SDK 토큰도 지운다. 기다리지 않고, 실패해도 로그아웃은 끝난 상태다.
+    if (usedKakao) void signOutKakaoSdk();
     setUser(null);
     setSession(null);
     setStore(null);
@@ -224,6 +234,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const access = previewing ? closedStoreAccess(store?.id ?? '') : actualAccess ?? closedStoreAccess(store?.id ?? '');
   const visibility = store && user ? visibilityByStore[store.id] ?? null : null;
   const storeRole = previewing ? (devPreviewMode === 'part_time' ? 'part_timer' : 'employee') : access.role;
+  const storeRoles = useMemo(() => Object.fromEntries(Object.entries(accessByStore).map(([id, item]) => [id, item.role])), [accessByStore]);
   const permissionsReady = !!actualAccess?.role;
   const permissionsPending = checkingPermissions && !actualAccess;
   const canManageStore = access.can_manage_store;
@@ -313,7 +324,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, session, store, stores, storesLoaded, memberRoles, currentRole, realRole, access, visibility, storeRole, permissionsReady, permissionsPending, permissionRevision, canManageStore, canViewOwnerDashboard, canReadFinancials, loading, signOut, refreshStore, switchStore,
+      user, session, store, stores, storesLoaded, memberRoles, currentRole, realRole, access, visibility, storeRole, storeRoles, permissionsReady, permissionsPending, permissionRevision, canManageStore, canViewOwnerDashboard, canReadFinancials, loading, signOut, refreshStore, switchStore,
       devPreviewMode, devPreviewEmployeeId, setDevPreview,
     }}>
       {children}

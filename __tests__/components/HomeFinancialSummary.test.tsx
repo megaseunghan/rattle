@@ -1,3 +1,7 @@
+let mockBoardSummary: { unread_count: number; must_confirm: { id: string; title: string; created_at: string }[] } | null = null;
+const mockBoardRefetch = jest.fn().mockResolvedValue(undefined);
+jest.mock('../../lib/hooks/useBoard', () => ({ useBoardSummary: () => ({ summary: mockBoardSummary, refetch: mockBoardRefetch }) }));
+jest.mock('../../lib/components/home/HomePushPrompt', () => ({ HomePushPrompt: () => null }));
 jest.mock('../../lib/components/HomeAttendanceCard', () => ({ HomeAttendanceCard: () => null }));
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { RefreshControl, ScrollView } from 'react-native';

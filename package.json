@@ -11,7 +11,7 @@
     "updates:native": "node scripts/configure-native-updates.cjs",
     "test": "jest",
     "docs:api": "python3 -m http.server 8732 --bind 127.0.0.1 --directory docs/api",
-    "test:sql": "node scripts/validate-operations-sql.mjs && node scripts/validate-release-sql.mjs && node scripts/validate-read-models-sql.mjs && node scripts/validate-pos-read-models.mjs && node scripts/validate-financial-sharing.mjs && node scripts/validate-regular-wages-sql.mjs && node scripts/validate-daily-work-sql.mjs && node scripts/validate-payroll-snapshot-integration.mjs && node scripts/validate-store-soft-delete-sql.mjs && node scripts/validate-rls-auth-initplan-sql.mjs && node scripts/validate-rls-auth-wrapping.mjs && node scripts/validate-store-bootstrap-sql.mjs && node scripts/validate-home-daily-sources-sql.mjs && node scripts/validate-pos-unchanged-sql.mjs && node scripts/validate-qr-attendance-sql.mjs && node scripts/validate-role-model-sql.mjs && node scripts/validate-store-visibility-sql.mjs && node scripts/validate-manager-role-integration-sql.mjs && node scripts/validate-evidence-sql.mjs && node scripts/validate-payroll-v2-sql.mjs && node scripts/validate-join-store-fill-sql.mjs && node scripts/validate-schedule-time-sql.mjs && node scripts/validate-crew-schedule-sql.mjs && node scripts/validate-schedule-edit-sql.mjs && node scripts/validate-manual-sales-write-sql.mjs && node scripts/validate-fixed-expense-schedule-sql.mjs && node scripts/validate-ledger-write-sql.mjs && node scripts/validate-stock-check-recipe-sql.mjs && node scripts/validate-cost-privacy-sql.mjs && node scripts/validate-rls-store-ids-sql.mjs && node scripts/validate-manager-self-pay-guard-sql.mjs && node scripts/validate-store-owner-columns-sql.mjs && node scripts/validate-manager-schedule-device-sql.mjs && node scripts/validate-notify-clean-sql.mjs && node scripts/validate-ledger-permissions-sql.mjs && node scripts/validate-review-requests-db-sql.mjs && node scripts/validate-security-privacy-sql.mjs && node scripts/validate-review-decisions-sql.mjs && node scripts/validate-device-change-approval-sql.mjs && node scripts/validate-review-followup-sql.mjs && node scripts/validate-expense-etc-sql.mjs"
+    "test:sql": "node scripts/validate-operations-sql.mjs && node scripts/validate-release-sql.mjs && node scripts/validate-read-models-sql.mjs && node scripts/validate-pos-read-models.mjs && node scripts/validate-financial-sharing.mjs && node scripts/validate-regular-wages-sql.mjs && node scripts/validate-daily-work-sql.mjs && node scripts/validate-payroll-snapshot-integration.mjs && node scripts/validate-store-soft-delete-sql.mjs && node scripts/validate-rls-auth-initplan-sql.mjs && node scripts/validate-rls-auth-wrapping.mjs && node scripts/validate-store-bootstrap-sql.mjs && node scripts/validate-home-daily-sources-sql.mjs && node scripts/validate-pos-unchanged-sql.mjs && node scripts/validate-qr-attendance-sql.mjs && node scripts/validate-role-model-sql.mjs && node scripts/validate-store-visibility-sql.mjs && node scripts/validate-manager-role-integration-sql.mjs && node scripts/validate-evidence-sql.mjs && node scripts/validate-payroll-v2-sql.mjs && node scripts/validate-join-store-fill-sql.mjs && node scripts/validate-schedule-time-sql.mjs && node scripts/validate-crew-schedule-sql.mjs && node scripts/validate-schedule-edit-sql.mjs && node scripts/validate-manual-sales-write-sql.mjs && node scripts/validate-fixed-expense-schedule-sql.mjs && node scripts/validate-ledger-write-sql.mjs && node scripts/validate-stock-check-recipe-sql.mjs && node scripts/validate-cost-privacy-sql.mjs && node scripts/validate-rls-store-ids-sql.mjs && node scripts/validate-manager-self-pay-guard-sql.mjs && node scripts/validate-store-owner-columns-sql.mjs && node scripts/validate-manager-schedule-device-sql.mjs && node scripts/validate-notify-clean-sql.mjs && node scripts/validate-ledger-permissions-sql.mjs && node scripts/validate-review-requests-db-sql.mjs && node scripts/validate-security-privacy-sql.mjs && node scripts/validate-review-decisions-sql.mjs && node scripts/validate-device-change-approval-sql.mjs && node scripts/validate-review-followup-sql.mjs && node scripts/validate-expense-etc-sql.mjs && node scripts/validate-resigned-member-access-sql.mjs && node scripts/validate-transfer-owner-current-sql.mjs && node scripts/validate-store-board-sql.mjs"
   },
   "jest": {
     "preset": "jest-expo",
@@ -26,7 +26,8 @@
     ],
     "moduleNameMapper": {
       "^@expo/vector-icons$": "<rootDir>/__mocks__/@expo/vector-icons.js",
-      "^@expo/vector-icons/(.*)$": "<rootDir>/__mocks__/@expo/vector-icons.js"
+      "^@expo/vector-icons/(.*)$": "<rootDir>/__mocks__/@expo/vector-icons.js",
+      "^@react-native-kakao/(core|user)$": "<rootDir>/__mocks__/@react-native-kakao/$1.js"
     },
     "modulePathIgnorePatterns": [
       "<rootDir>/.worktrees/"
@@ -40,6 +41,8 @@
     "@noble/hashes": "2.4.0",
     "@react-native-async-storage/async-storage": "^2.2.0",
     "@react-native-community/datetimepicker": "9.1.0",
+    "@react-native-kakao/core": "3.2.0",
+    "@react-native-kakao/user": "3.2.0",
     "@supabase/supabase-js": "^2.99.3",
     "@tanstack/react-query": "^5.104.5",
     "expo": "^57.0.33",
@@ -58,6 +61,7 @@
     "expo-image-picker": "~57.0.21",
     "expo-keep-awake": "~57.0.2",
     "expo-linking": "~57.0.14",
+    "expo-notifications": "~57.0.26",
     "expo-router": "~57.0.31",
     "expo-secure-store": "~57.0.4",
     "expo-splash-screen": "~57.0.11",

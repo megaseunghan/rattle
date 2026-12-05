@@ -1,4 +1,5 @@
 import { getErrorMessage, UserFacingError } from '../../lib/utils/error';
+import { mapMemberApprovalError } from '../../lib/services/memberApprovalErrors';
 
 describe('사용자 오류 문구', () => {
   it('DB 구조와 상세 원문 대신 요청한 안내만 표시한다', () => {
@@ -18,6 +19,11 @@ describe('사용자 오류 문구', () => {
   });
   it('점장 본인 급여·급여 조건 변경 거절은 사장님이 바꾼다고 안내한다', () => {
     expect(getErrorMessage({ code: '42501', message: 'PAYROLL_OWNER_REQUIRED' }, '다시 시도해주세요.')).toBe('점장 본인 급여와 급여 조건은 사장님이 바꿔요.');
+  });
+  it('소유권을 퇴사자·직원 미연결 멤버에게 넘기려 하면 지금 일하는 직원에게만 넘길 수 있다고 안내한다', () => {
+    // transferStoreOwnership은 mapMemberApprovalError를 거쳐 던진다(20261204234000, 기본 SQLSTATE).
+    const thrown = mapMemberApprovalError({ code: 'P0001', message: 'OWNERSHIP_CURRENT_MEMBER_REQUIRED' });
+    expect(getErrorMessage(thrown, '다시 시도해주세요.')).toBe('지금 일하는 직원에게만 넘길 수 있어요. 직원 정보를 확인해주세요.');
   });
   it('알 수 없는 업무 오류도 원문으로 노출하지 않는다', () => {
     expect(getErrorMessage({ code: 'P0001', message: 'unknown payroll database error' }, '다시 시도해주세요.')).toBe('다시 시도해주세요.');

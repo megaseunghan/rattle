@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Keyboard, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { resetToStoreList } from '../../lib/navigation/tabsHome';
 import { Colors } from '../../constants/colors';
 import { Spacing } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
@@ -154,7 +155,7 @@ export default function StoreInfoScreen() {
       if (result.mode === 'scheduled') {
         Alert.alert('매장을 삭제했어요', `${formatRestoreDeadline(result.purgeAfter)}까지 매장 선택 화면에서 되살릴 수 있어요.`);
       }
-      if (screenActive.current && currentUserId.current === target.userId) router.replace('/(auth)/select-store');
+      if (screenActive.current && currentUserId.current === target.userId) resetToStoreList(router);
     } catch (e: unknown) {
       if (currentScope.current === target.scope) Alert.alert('삭제하지 못했어요', getErrorMessage(e));
     } finally {
