@@ -133,7 +133,7 @@ export function AnimatedSplash({ ready, onFinish }: AnimatedSplashProps) {
   const skyR = Math.hypot(cx, cy);
 
   return <Animated.View testID="animated-splash" onLayout={onFirstLayout} style={[styles.overlay, overlayStyle]}
-    accessibilityViewIsModal accessibilityRole="progressbar" accessibilityLabel="Rattle 준비 중">
+    accessible accessibilityViewIsModal accessibilityRole="progressbar" accessibilityLabel="Rattle 준비 중">
     <View style={StyleSheet.absoluteFill} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
       <Animated.View style={[styles.sky, { left: cx - skyR, top: cy - skyR, width: skyR * 2, height: skyR * 2, borderRadius: skyR }, skyStyle]} />
       <Animated.View style={[styles.hill, { width: W, height: W }, backStyle]}>

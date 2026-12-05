@@ -4,6 +4,8 @@ import { AnimatedSplash, SPLASH_TIMELINE_MS } from '../../lib/components/brand/A
 const mockHide = jest.fn(() => Promise.resolve());
 let mockReduced = false;
 let mockFadeCallbacks: Array<(finished: boolean) => void> = [];
+let mockFadeConfigs: Array<{ duration?: number }> = [];
+const mockDelay = jest.fn((_delay: number, value: number) => value);
 jest.mock('expo-router', () => ({ SplashScreen: { hideAsync: () => mockHide() } }));
 jest.mock('react-native-reanimated', () => {
   const React = require('react');
@@ -17,12 +19,12 @@ jest.mock('react-native-reanimated', () => {
     }).current,
     useAnimatedProps: () => ({}), useAnimatedStyle: () => ({}),
     // Only the overlay fade passes a completion callback; timeline steps never do.
-    withTiming: (value: number, _config: unknown, callback?: (finished: boolean) => void) => {
-      if (callback) mockFadeCallbacks.push(callback);
+    withTiming: (value: number, config: { duration?: number }, callback?: (finished: boolean) => void) => {
+      if (callback) { mockFadeCallbacks.push(callback); mockFadeConfigs.push(config); }
       return value;
     },
     withSequence: (...values: number[]) => values[values.length - 1],
-    withDelay: (_delay: number, value: number) => value,
+    withDelay: (delay: number, value: number) => mockDelay(delay, value),
   };
 });
 jest.mock('react-native-worklets', () => ({ scheduleOnRN: (fn: () => void) => fn() }));
@@ -33,7 +35,9 @@ beforeEach(() => {
   jest.useFakeTimers();
   mockReduced = false;
   mockFadeCallbacks = [];
+  mockFadeConfigs = [];
   mockHide.mockClear();
+  mockDelay.mockClear();
 });
 afterEach(() => jest.useRealTimers());
 
@@ -45,11 +49,13 @@ it('첫 장면이 깔리면 네이티브 스플래시를 한 번만 숨기고, �
   fireEvent(overlay, 'layout', layout);
   fireEvent(overlay, 'layout', layout); // 회전 등으로 다시 와도 다시 숨기거나 다시 재생하지 않는다
   expect(mockHide).toHaveBeenCalledTimes(1);
+  expect(mockDelay).toHaveBeenCalledTimes(7); // X3 타임라인 7갈래가 한 번만 시작된다
 
   act(() => { jest.advanceTimersByTime(SPLASH_TIMELINE_MS - 1); });
   expect(mockFadeCallbacks).toHaveLength(0);
   act(() => { jest.advanceTimersByTime(1); });
   expect(mockFadeCallbacks).toHaveLength(1);
+  expect(mockFadeConfigs[0].duration).toBe(350);
   expect(finish).not.toHaveBeenCalled();
   const fade = mockFadeCallbacks[0];
   act(() => { fade(true); fade(true); });
@@ -75,7 +81,10 @@ it('동작 줄이기면 타임라인을 기다리지 않고 준비되는 즉시 
   const finish = jest.fn();
   const view = render(<AnimatedSplash ready onFinish={finish} />);
   fireEvent(view.getByTestId('animated-splash'), 'layout', layout);
+  expect(mockDelay).not.toHaveBeenCalled(); // 타임라인 애니메이션 없음
+  expect(mockHide).toHaveBeenCalledTimes(1);
   expect(mockFadeCallbacks).toHaveLength(1);
+  expect(mockFadeConfigs[0].duration).toBe(200);
   act(() => mockFadeCallbacks[0](true));
   expect(finish).toHaveBeenCalledTimes(1);
 });
