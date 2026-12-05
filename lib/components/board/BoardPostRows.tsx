@@ -6,6 +6,7 @@ import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
 import { BOARD_KIND_LABELS, type BoardPostSummary } from '../../types/board';
 import { BoardChip, BoardKindChip, formatBoardTime } from './boardUi';
+import { boardPhotoSource } from './boardPhotoSource';
 
 function readLabel(post: BoardPostSummary): string {
   if (post.needs_confirm) return '확인이 필요해요';
@@ -51,7 +52,7 @@ export function BoardPostRow({ post, first, photoUrl, onPress }: { post: BoardPo
       </View>
     </View>
     {post.photo_count > 0 && <View style={styles.thumb}>
-      {!!photoUrl && <Image source={{ uri: photoUrl }} style={StyleSheet.absoluteFill} contentFit="cover" transition={120}
+      {!!photoUrl && !!post.first_photo_path && <Image source={boardPhotoSource(post.first_photo_path, photoUrl)} style={StyleSheet.absoluteFill} contentFit="cover" transition={120}
         cachePolicy="memory-disk" recyclingKey={post.first_photo_path ?? post.id} accessible={false} />}
       {post.photo_count > 1 && <View style={styles.thumbCount}><Text style={styles.thumbCountText}>{post.photo_count}</Text></View>}
     </View>}

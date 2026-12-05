@@ -55,7 +55,8 @@ export default function BoardWriteScreen() {
   const editing = !!editId;
   const { store, stores, storeRoles, canManageStore } = useAuth();
   const insets = useSafeAreaInsets();
-  const source = useBoardPost(editId);
+  // 고치기 화면은 글을 '여는' 곳이 아니라 읽음으로 다시 적지 않는다(글 보기에서 이미 적었다).
+  const source = useBoardPost(editId, { markRead: false });
   const { create, update } = useBoardCompose();
   const { scrollRef, focusInput, blurInput, onScroll } = useKeyboardScroll();
   const kinds = canManageStore ? ADMIN_KINDS : STAFF_KINDS;
