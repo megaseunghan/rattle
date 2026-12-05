@@ -177,3 +177,76 @@ test('댓글을 써도 사진 주소는 다시 받지 않는다(사진을 다시
   await waitFor(() => expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(2));
   expect(mockPhotoUrls).toHaveBeenCalledTimes(1);
 });
+
+const detail = { ...post, role: 'employee', is_mine: false, author_name: '사장님', comment_count: 0, comments: [] };
+
+test('댓글을 저장하면 다시 받기를 기다리지 않고 바로 돌아오고, 글 보기에 먼저 보인다', async () => {
+  mockGet.mockResolvedValue(detail);
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).toEqual(detail));
+  // 다시 받기가 끝나지 않아도(느린 연결) 저장은 끝난다.
+  let finishRefetch: (value: unknown) => void = () => undefined;
+  mockGet.mockImplementation(() => new Promise(resolve => { finishRefetch = resolve; }));
+  mockComment.mockResolvedValueOnce(undefined);
+  await act(async () => { await result.current.addComment('c1', '알겠어요', null); });
+  expect(result.current.post?.comments.map(thread => thread.id)).toEqual(['c1']);
+  expect(result.current.post?.comment_count).toBe(1);
+  // 뒤에서 이 글을 다시 받는다. 서버 값이 오면 그 값으로 바뀐다.
+  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+  const fromServer = { ...detail, comment_count: 1, comments: [{ id: 'c1', state: 'visible', author_name: '김직원', body: '알겠어요', replies: [] }] };
+  await act(async () => { finishRefetch(fromServer); });
+  await waitFor(() => expect(result.current.post).toEqual(fromServer));
+});
+
+test('읽음 표시는 글을 처음 열 때만 적고, 쓰기 뒤 다시 받을 때는 적지 않는다', async () => {
+  mockGet.mockResolvedValue(detail);
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).toEqual(detail));
+  expect(mockGet).toHaveBeenLastCalledWith('p1', true);
+  mockComment.mockResolvedValueOnce(undefined);
+  await act(async () => { await result.current.addComment('c1', '네', null); });
+  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+  expect(mockGet).toHaveBeenLastCalledWith('p1', false);
+  await act(async () => { await result.current.refetch(); });
+  expect(mockGet).toHaveBeenLastCalledWith('p1', false);
+});
+
+test('댓글 저장에 실패하면 던지고 화면 값은 바꾸지 않는다(적던 글은 화면이 그대로 둔다)', async () => {
+  mockGet.mockResolvedValue(detail);
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).toEqual(detail));
+  mockComment.mockRejectedValueOnce(new Error('offline'));
+  await expect(act(async () => { await result.current.addComment('c1', '네', null); })).rejects.toThrow('offline');
+  expect(result.current.post).toEqual(detail);
+  expect(mockGet).toHaveBeenCalledTimes(1);
+});
+
+test('저장 뒤 다시 받기에 실패해도 저장된 댓글은 남고 오류 화면으로 바뀌지 않는다', async () => {
+  jest.useFakeTimers();
+  try {
+    mockGet.mockResolvedValue(detail);
+    const { result } = renderHook(() => useBoardPost('p1'));
+    await waitFor(() => expect(result.current.post).toEqual(detail));
+    mockGet.mockRejectedValue(new Error('offline'));
+    mockComment.mockResolvedValueOnce(undefined);
+    await act(async () => { await result.current.addComment('c1', '네', null); });
+    // 한 번 더 조용히 받아 본다.
+    await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+    expect(mockGet).toHaveBeenCalledTimes(3);
+    expect(result.current.error).toBeNull();
+    expect(result.current.post?.comments.map(thread => thread.id)).toEqual(['c1']);
+  } finally { jest.useRealTimers(); }
+});
+
+test('더 보기로 사진이 늘면 이미 받은 사진 주소는 다시 받지 않고 새 사진만 받는다', async () => {
+  const first = renderHook(() => useBoardPhotoUrls(['set/a.jpg']));
+  await waitFor(() => expect(first.result.current).toEqual({ 'set/a.jpg': 'https://signed/a' }));
+  mockPhotoUrls.mockResolvedValueOnce({ 'set/b.jpg': 'https://signed/b' });
+  const more = renderHook(() => useBoardPhotoUrls(['set/a.jpg', 'set/b.jpg']));
+  await waitFor(() => expect(more.result.current).toEqual({ 'set/a.jpg': 'https://signed/a', 'set/b.jpg': 'https://signed/b' }));
+  expect(mockPhotoUrls).toHaveBeenLastCalledWith(['set/b.jpg']);
+  // 모두 받은 사진이면 서버에 묻지 않는다.
+  const same = renderHook(() => useBoardPhotoUrls(['set/b.jpg']));
+  await waitFor(() => expect(same.result.current).toEqual({ 'set/b.jpg': 'https://signed/b' }));
+  expect(mockPhotoUrls).toHaveBeenCalledTimes(2);
+});

@@ -7,6 +7,7 @@ import { Colors } from '../../../constants/colors';
 import { Fonts } from '../../../constants/fonts';
 import { AppIcon } from '../../icons/AppIcon';
 import type { BoardPhoto } from '../../types/board';
+import { boardPhotoSource } from './boardPhotoSource';
 
 interface Props {
   photos: readonly BoardPhoto[];
@@ -21,7 +22,7 @@ export function BoardPhotoStrip({ photos, urls }: Props) {
   const items = photos.map((photo, index) => <Pressable key={photo.id} accessibilityRole="imagebutton"
     accessibilityLabel={`사진 ${index + 1}/${photos.length}, 크게 보기`} onPress={() => setViewing(index)} style={[styles.frame, single && styles.single]}>
     {urls[photo.path]
-      ? <Image source={{ uri: urls[photo.path] }} style={StyleSheet.absoluteFill} contentFit="cover" transition={120} cachePolicy="memory-disk" recyclingKey={photo.path} accessible={false} />
+      ? <Image source={boardPhotoSource(photo.path, urls[photo.path])} style={StyleSheet.absoluteFill} contentFit="cover" transition={120} cachePolicy="memory-disk" recyclingKey={photo.path} accessible={false} />
       : <AppIcon name="image-outline" size={24} color={Colors.gray400} accessible={false} />}
   </Pressable>);
   return <>
@@ -43,7 +44,7 @@ function BoardPhotoViewer({ photos, urls, index, onClose }: Props & { index: num
         contentOffset={{ x: (index ?? 0) * width, y: 0 }} scrollEventThrottle={64}
         onScroll={event => setCurrent(Math.round(event.nativeEvent.contentOffset.x / Math.max(width, 1)))}>
         {photos.map(photo => <View key={photo.id} style={{ width, height }}>
-          {!!urls[photo.path] && <Image source={{ uri: urls[photo.path] }} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory-disk" accessible={false} />}
+          {!!urls[photo.path] && <Image source={boardPhotoSource(photo.path, urls[photo.path])} style={StyleSheet.absoluteFill} contentFit="contain" cachePolicy="memory-disk" accessible={false} />}
         </View>)}
       </ScrollView>}
       <View style={[styles.viewerBar, { top: insets.top }]}>
