@@ -575,7 +575,7 @@ check(laborers.map(r => [r.name, r.gone]), [['가상일용옛', true], ['가상�
   ['(일용근로자)', true]], 'laborer contacts by last work date; name masked only for a laborer without any work or payment record');
 check((await db.query('SELECT memo, weekday_wage, weekend_wage, is_active FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(301), id(302), id(306)]])).rows,
   [{ memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true }, { memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true },
-   { memo: null, weekday_wage: null, weekend_wage: null, is_active: false }], 'laborer with old records keeps memo and wages; 5y without records cleared');
+   { memo: null, weekday_wage: 100000, weekend_wage: 120000, is_active: false }], 'laborer with old records keeps memo and wages; 5y without records: memo cleared, wages kept');
 check((await db.query("SELECT id FROM public.notifications WHERE category <> 'board' ORDER BY id")).rows.map(r => r.id), [id(502), id(503), id(504), id(506), id(520), id(521), id(522), id(523)],
   'notifications 1y, open attendance task and deleted store kept (520 resolved but under 1 year)');
 check(await count('public.personal_info_access_logs'), 2, 'access logs past retain_until deleted (deleted store too)');

@@ -26,7 +26,7 @@
 --        출퇴근 알림('퇴근 기록이 없어요'·'인건비를 확인해주세요')은 문구의 이름을 '(퇴사 직원)'으로 바꾸고 해결 처리한다
 --        (출퇴근 줄이 없는 직원만 해당하므로 대개 남은 알림이 없다).
 --      직원 행 없이 매장에서 빠진 멤버도 빠진 지 5년이면 신청 이름을 비운다(소유자·관리자 행 제외).
---      일용근로자: 이름 → '(일용근로자)', 메모·평일/주말 일당 비움, 비활성(근무·지급 기록이 없는 사람만).
+--      일용근로자: 이름 → '(일용근로자)', 메모 비움, 비활성(근무·지급 기록이 없는 사람만). 평일/주말 일당은 남김(12-05 저녁).
 --      dry-run 개수는 최소값이다(같은 실행에서 멤버 행을 실제로 처리하지 않아 직원 행 가림을 기다리는 것으로 세기 때문).
 --      이 파일 전에 생긴 행은 그 시각을 모르므로 추정하지 않고 적용 시각(retention_settings.legacy_resigned_basis)을 기준으로 쓴다.
 --   ③ 앱 알림 1년, ③-2 지운 게시판 글·댓글 1년(지운 시각부터, 사진 줄·파일은 남김) ④ 개인정보 열람 기록 2년(retain_until 채움) ⑤ 토스 연결 전 가맹점 정보 — 연결·해제되면 바로 비우고, 연결 안 된 채 30일 지나면 삭제
@@ -37,7 +37,7 @@
 --     승인된 매장 멤버 행(사장·관리자 제외), 지운 지 1년 지난 게시판 글·댓글 행(③-2)
 --   비우기 — 퇴사 직원·일용근로자의 연락처·은행·계좌(3년, 이름은 남김), 퇴사 직원·매장에서 빠진 멤버의
 --     매장 멤버 행 휴대폰·이메일(3년), 퇴사 5년 지난 직원·일용근로자(근무·급여 기록 없음)·관리자 멤버의 이름(가림)·
---     일용근로자 메모·일당(비활성)·직원 행 계정 연결(직원 급여 값과 급여 조건 이력은 남김), 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
+--     일용근로자 메모(비활성)·직원 행 계정 연결(직원 급여 값·급여 조건 이력·일용근로자 일당은 남김), 연결·해제된 토스 대기 행의 대표자명·연락처·주소·사업자번호·원본
 --   근무·급여 기록(출퇴근 원장·정정 사슬·급여 스냅샷)은 이 장치가 건드리지 않는다.
 -- 켜고 끄기(운영자, 사용자 승인 뒤). 켜는 때는 처리방침 공개 직전이다(사용자 결정 12-04: 켠 다음 공개 — 꺼진 동안은 '삭제합니다'가 사실이 아님):
 --   켜기:  UPDATE private.retention_settings SET delete_enabled = true, updated_at = now();
@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS private.retention_policies (
 );
 INSERT INTO private.retention_policies(item, keep_for, basis, note) VALUES
   ('staff_contacts', interval '3 years', '직원=퇴사 시각(resigned_at), 직원 행 없는 멤버=빠진 시각(left_at), 대기 신청=신청·재신청 시각(requested_at, 신청서 수정 시각), 모르면 적용 시각. 일용근로자=마지막 근무일', '임시 — 전문가 확인 필요'),
-  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=등록한 날)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 근무·급여 기록이 없는 사람만. 이름 가림·계정 연결 비움(직원 급여 값·조건 이력은 남김, 일용근로자 메모·일당은 비움), 관리자 아닌 멤버 행 삭제, 점장 지정 이력의 계정·멤버 ID 비움, 출퇴근 알림 문구 가림·해결. 관리자 멤버 행이 있으면 staff_contacts(3년)가 먼저 비워야 연결을 끊는다. 전문가 확인 필요'),
+  ('resigned_staff', interval '5 years', '퇴사한 달(일용근로자=등록한 날)이 끝난 날. 퇴사 시각을 모르면 적용 시각', '임시 — 근무·급여 기록이 없는 사람만. 이름 가림·계정 연결 비움(직원 급여 값·조건 이력과 일용근로자 일당은 남김, 일용근로자 메모는 비움), 관리자 아닌 멤버 행 삭제, 점장 지정 이력의 계정·멤버 ID 비움, 출퇴근 알림 문구 가림·해결. 관리자 멤버 행이 있으면 staff_contacts(3년)가 먼저 비워야 연결을 끊는다. 전문가 확인 필요'),
   ('notifications', interval '1 year', '알림을 만든 시각', '임시'),
   ('board_deleted', interval '1 year', '게시판 글·댓글을 지운 시각(deleted_at)', '사용자 결정 12-05 저녁. 글 행과 그 댓글·읽은 기록·게시판 알림(CASCADE)만. 사진 줄·파일은 사진 정리 장치가 맡는다'),
   ('access_logs', interval '2 years', '열람 시각(retain_until에 미리 적음)', '검토 의견 2년 — 전문가 확인 필요'),
@@ -473,14 +473,13 @@ BEGIN
       ||   ' AND NOT EXISTS (SELECT 1 FROM public.stores s WHERE s.id = m.store_id AND s.owner_id = m.user_id))' || live,
       'name = ''(퇴사 직원)'', user_id = NULL', v_dry, v_lim, ct, cd);
     PERFORM private.retention_apply(v_run, 'resigned_staff', 'daily_laborers_identity', 'public.daily_laborers',
-      'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL'
-      || ' OR t.weekday_wage IS NOT NULL OR t.weekend_wage IS NOT NULL)'
+      'SELECT t.ctid AS row_ref FROM public.daily_laborers t WHERE (t.name <> ''(일용근로자)'' OR t.memo IS NOT NULL OR t.is_active)'
       -- 근무·지급 기록은 매장이 있는 동안 남으므로(사용자 결정 12-05) 기록이 하나도 없고 등록한 지 5년 지난 사람만 가린다.
       || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_entries e WHERE e.laborer_id = t.id)'
       || ' AND NOT EXISTS (SELECT 1 FROM public.daily_labor_payments p WHERE p.laborer_id = t.id)'
       || ' AND t.created_at < $1'
-      -- 가린 사람은 활성 명단에서 뺀다.
-      || live, 'name = ''(일용근로자)'', memo = NULL, weekday_wage = NULL, weekend_wage = NULL, is_active = false', v_dry, v_lim, ct, cd);
+      -- 가린 사람은 활성 명단에서 뺀다. 일당은 직원 급여 값처럼 남긴다(사용자 결정 12-05 저녁).
+      || live, 'name = ''(일용근로자)'', memo = NULL, is_active = false', v_dry, v_lim, ct, cd);
   END IF;
 
   -- ③ 앱 알림(삭제). 아직 처리 안 된 출퇴근 알림(할 일)은 남긴다.
