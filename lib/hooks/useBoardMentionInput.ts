@@ -8,7 +8,9 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { NativeSyntheticEvent, TextInputSelectionChangeEventData } from 'react-native';
 import { useBoardMentionCandidates } from './useBoard';
-import { activeMentionQuery, insertMention, resolveMentions, type MentionPick, type ResolvedMention } from '../board/mentions';
+import {
+  activeMentionQuery, dropEditedDuplicates, insertMention, orderedPicks, resolveMentions, type MentionPick, type ResolvedMention,
+} from '../board/mentions';
 import { BOARD_MENTION_MAX, type BoardCommentMention, type BoardMentionCandidate } from '../types/board';
 import type { BoardMentionPickerProps } from '../components/board/BoardMentionPicker';
 
@@ -46,8 +48,10 @@ export function useBoardMentionInput(postId: string, text: string, setText: (nex
     if (next.includes('@')) setTypedAt(true);
     // 커서 이벤트보다 글 바뀜이 먼저 올 수 있다: 끝에서 쓰던 중이면 커서도 끝으로 본다.
     setCursor(current => (current >= text.length ? next.length : Math.min(current, next.length)));
+    // 이름이 같은 사람을 여럿 불렀으면, 지금 건드린 '@이름' 자리의 사람을 뺀다(cursor는 바뀌기 전 커서).
+    setPicked(current => dropEditedDuplicates(text, next, current, cursor) as MentionPick[]);
     setText(next);
-  }, [text, setText]);
+  }, [text, cursor, setText]);
 
   const onSelectionChange = useCallback((event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
     const { start, end } = event.nativeEvent.selection;
@@ -61,13 +65,9 @@ export function useBoardMentionInput(postId: string, text: string, setText: (nex
     setText(next.text);
     setCursor(next.cursor);
     setForced({ start: next.cursor, end: next.cursor });
-    // 이름이 같은 다른 사람을 골랐다가 태그 글자를 지운 경우, 그 사람이 이 '@이름' 자리를 가져가지 않게 뺀다.
-    const stillTagged = new Set(tagged.map(item => item.user_id));
-    setPicked(current => [
-      ...current.filter(item => item.userId !== person.user_id && !(item.name === person.name && !stillTagged.has(item.userId))),
-      { userId: person.user_id, name: person.name },
-    ]);
-  }, [active, text, cursor, setText, tagged]);
+    // 이름이 같은 사람끼리는 글 순서대로 둔다(같은 이름인데 태그가 지워진 사람은 뺀다).
+    setPicked(current => orderedPicks(text, current, { userId: person.user_id, name: person.name }, active.start));
+  }, [active, text, cursor, setText]);
 
   const resolve = useCallback((body: string) => resolveMentions(body, picked), [picked]);
   const reset = useCallback((mentions: readonly BoardCommentMention[] = [], cursorAt = 0) => {

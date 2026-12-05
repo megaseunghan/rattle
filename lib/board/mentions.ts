@@ -73,14 +73,21 @@ function uniquePicks(picked: readonly MentionPick[]): MentionPick[] {
   });
 }
 
+interface LocatedMention extends ResolvedMention {
+  /** '@'의 글 인덱스(UTF-16)와 '@이름' 길이. */
+  index: number;
+  length: number;
+}
+
 /**
  * 고른 사람의 '@이름' 자리를 찾는다(body는 이미 trim한 본문). 이름이 긴 사람부터 잡고, 이미 잡힌 범위와 겹치면 다음 자리로 간다.
  * 앞뒤가 빈칸(또는 글 처음·끝)인 자리를 먼저 고른다('@김민지' 안의 '@김민'보다 '@김민 '을). 못 찾은 사람은 뺀다.
+ * 이름이 같은 사람은 picked 순서대로 앞자리부터 가져간다 — 그래서 picked는 같은 이름끼리 글 순서를 지켜야 한다(orderedPicks).
  */
-export function resolveMentions(body: string, picked: readonly MentionPick[]): ResolvedMention[] {
+function locateMentions(body: string, picked: readonly MentionPick[]): LocatedMention[] {
   const people = uniquePicks(picked).sort((a, b) => codePointLength(b.name) - codePointLength(a.name));
   const taken: { from: number; to: number }[] = [];
-  const found: (ResolvedMention & { index: number })[] = [];
+  const found: LocatedMention[] = [];
   for (const person of people) {
     const token = `@${person.name}`;
     const free = positionsOf(body, token).filter(index => taken.every(range => index + token.length <= range.from || index >= range.to));
@@ -88,12 +95,55 @@ export function resolveMentions(body: string, picked: readonly MentionPick[]): R
     const index = bounded ?? free[0];
     if (index === undefined) continue;
     taken.push({ from: index, to: index + token.length });
-    found.push({ user_id: person.userId, name: person.name, start: codePointLength(body.slice(0, index)), index });
+    found.push({ user_id: person.userId, name: person.name, start: codePointLength(body.slice(0, index)), index, length: token.length });
   }
-  return found
-    .sort((a, b) => a.start - b.start)
-    .slice(0, BOARD_MENTION_MAX)
-    .map(({ user_id, name, start }) => ({ user_id, name, start }));
+  return found.sort((a, b) => a.start - b.start);
+}
+
+export function resolveMentions(body: string, picked: readonly MentionPick[]): ResolvedMention[] {
+  return locateMentions(body, picked).slice(0, BOARD_MENTION_MAX).map(({ user_id, name, start }) => ({ user_id, name, start }));
+}
+
+/** prev → next에서 바뀐 prev 쪽 구간 [from, to). 지운 경우 커서(지우기 전 선택 끝)가 맞으면 그 자리를 믿는다(같은 글이 되풀이될 때 어느 쪽을 지웠는지 가리려고). */
+function changedRange(prev: string, next: string, cursor: number | undefined): [number, number] {
+  const removed = prev.length - next.length;
+  if (removed > 0 && cursor !== undefined && cursor >= removed && cursor <= prev.length
+    && prev.slice(0, cursor - removed) + prev.slice(cursor) === next) return [cursor - removed, cursor];
+  const max = Math.min(prev.length, next.length);
+  let from = 0;
+  while (from < max && prev[from] === next[from]) from += 1;
+  let tail = 0;
+  while (tail < max - from && prev[prev.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
+  return [from, prev.length - tail];
+}
+
+/**
+ * 이름이 같은 사람을 여럿 불렀을 때만: 글이 바뀌며 건드린 '@이름' 자리의 사람을 고른 사람에서 뺀다.
+ * (이름이 같으면 남은 '@이름'이 누구 것인지 글만으로는 알 수 없어, 지운 자리의 사람을 그때 빼 둔다.) 바뀐 것이 없으면 같은 배열을 돌려준다.
+ */
+export function dropEditedDuplicates(prev: string, next: string, picked: readonly MentionPick[], cursor?: number): readonly MentionPick[] {
+  const counts = new Map<string, number>();
+  for (const person of picked) counts.set(person.name, (counts.get(person.name) ?? 0) + 1);
+  if (prev === next || ![...counts.values()].some(count => count > 1)) return picked;
+  const [from, to] = changedRange(prev, next, cursor);
+  const touched = (mention: LocatedMention) => (from === to
+    ? from > mention.index && from < mention.index + mention.length
+    : mention.index < to && mention.index + mention.length > from);
+  const dropped = new Set(locateMentions(prev, picked)
+    .filter(mention => (counts.get(mention.name) ?? 0) > 1 && touched(mention)).map(mention => mention.user_id));
+  return dropped.size ? picked.filter(person => !dropped.has(person.userId)) : picked;
+}
+
+/**
+ * 새로 고른 사람을 넣은 고른 사람 목록. 이름이 같은 사람끼리는 글에 나오는 순서를 지킨다(at = 새 '@'의 글 인덱스).
+ * 같은 이름인데 지금 글에 태그가 남아 있지 않은 사람은 뺀다(그 사람이 새 '@이름' 자리를 가져가지 않게).
+ */
+export function orderedPicks(text: string, picked: readonly MentionPick[], person: MentionPick, at: number): MentionPick[] {
+  const located = new Map(locateMentions(text, picked).map(mention => [mention.user_id, mention.index]));
+  const others = picked.filter(item => item.userId !== person.userId && item.name !== person.name);
+  const twins = picked.filter(item => item.userId !== person.userId && item.name === person.name && located.has(item.userId));
+  const before = twins.filter(item => (located.get(item.userId) ?? 0) < at);
+  return [...others, ...before, person, ...twins.filter(item => !before.includes(item))];
 }
 
 /** 본문을 태그 조각과 보통 조각으로 나눈다(코드 포인트 기준). 본문과 맞지 않거나 겹치는 태그는 무시한다. */

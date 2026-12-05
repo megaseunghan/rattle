@@ -105,7 +105,8 @@ export async function createBoardComment(
 
 /**
  * 댓글 고치기. 태그가 없으면 p_mentions 칸을 보내지 않는다(태그 기능 전 서버에서도 그대로 된다).
- * 그때 서버는 본문에서 '@이름' 자리가 사라진 태그만 뗀다 — 고칠 때 남은 태그는 늘 mentions에 들어 있으므로 결과가 같다.
+ * 그때 서버는 본문에서 '@이름' 자리가 사라진 태그만 뗀다 — 고칠 때 남은 사람 태그는 늘 mentions에 들어 있으므로 알림은 같다
+ * (다른 태그 없이 '@탈퇴한 사용자'만 남은 댓글은 그 색 표시가 그대로 남는다).
  */
 export async function updateBoardComment(commentId: string, body: string, mentions: readonly BoardMentionInput[] = []): Promise<void> {
   await call<null>('update_board_comment', {

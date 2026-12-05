@@ -152,3 +152,31 @@ describe('filterMentionCandidates — 사람 고르기 목록 좁히기', () => 
     expect(filterMentionCandidates(people, '', ['u1', 'u4']).map(person => person.user_id)).toEqual(['u2', 'u3']);
   });
 });
+
+describe('이름이 같은 사람 태그 추적', () => {
+  const a = { userId: 'a', name: '김민지' };
+  const b = { userId: 'b', name: '김민지' };
+  const { dropEditedDuplicates, orderedPicks } = jest.requireActual('../../lib/board/mentions') as typeof import('../../lib/board/mentions');
+
+  test('이름이 겹치지 않으면 고른 사람을 그대로 둔다(같은 배열)', () => {
+    const picked = [a, { userId: 'c', name: '박' }];
+    expect(dropEditedDuplicates('@김민지 @박 ', '@김민 @박 ', picked, 4)).toBe(picked);
+  });
+
+  test('이름이 같은 두 사람 중 건드린 자리의 사람만 뺀다', () => {
+    expect(dropEditedDuplicates('@김민지 @김민지 ', '@김민 @김민지 ', [a, b], 4)).toEqual([b]);
+    expect(dropEditedDuplicates('@김민지 @김민지 ', '@김민지 @김민 ', [a, b], 9)).toEqual([a]);
+  });
+
+  test('태그 바로 뒤에 글자를 붙이거나 태그 밖을 고치면 아무도 빼지 않는다', () => {
+    const picked = [a, b];
+    expect(dropEditedDuplicates('@김민지 @김민지 ', '@김민지 @김민지 안녕', picked, 10)).toBe(picked);
+    expect(dropEditedDuplicates('@김민지 @김민지 ', '@김민지님 @김민지 ', picked, 4)).toBe(picked);
+  });
+
+  test('새로 고른 사람은 같은 이름끼리 글 순서에 맞는 자리에 넣고, 태그가 지워진 같은 이름 사람은 뺀다', () => {
+    expect(orderedPicks('@김민지 ', [a], b, 5).map(item => item.userId)).toEqual(['a', 'b']);
+    expect(orderedPicks('안녕 @김민지 ', [a], b, 0).map(item => item.userId)).toEqual(['b', 'a']);
+    expect(orderedPicks('안녕 ', [a], b, 3).map(item => item.userId)).toEqual(['b']);
+  });
+});
