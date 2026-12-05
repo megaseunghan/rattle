@@ -249,9 +249,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
   FROM public.payroll_daily_work w WHERE w.employee_id = p_employee_id AND w.status = 'approved';
 $$;
 
--- 변경 전후 비교: 바뀐 날짜 중 '한 번이라도 정산한 달'의 승인 세전 합계가 준 달이 있으면 reduced.
--- 바뀐 날짜가 든 주의 주휴가 정산된 명세에 걸려 있고(weekly_rest_month_locked) 근무 분이 준 경우도 reduced(달 넘는 주).
--- 전·후 값은 그 달들(없으면 바뀐 날짜 전체)의 바뀐 날짜 합계, work_date는 그중 가장 이른 날짜.
+-- 변경 전후 비교: 바뀐 날짜 중 '한 번이라도 정산한 달'의 승인 세전 합계가 준 달이 있으면 reduced(달 단위).
+-- 주휴가 정산된 명세에 걸린 주(weekly_rest_month_locked, 그 주 일요일이 든 달)에서 근무 분이 줄었거나 근무가 있던 날이 0이 되면
+-- 그것도 reduced(주 단위, 한 번만 계산). 근무 날짜가 주 경계를 넘어 옮겨 가는 정정(같은 달 안)도 잡는다.
+-- 전·후 값은 세전이 준 정산된 달들(없으면 바뀐 날짜 전체)의 바뀐 날짜 합계, work_date는 그중 가장 이른 날짜.
 CREATE OR REPLACE FUNCTION private.pay_reduction_diff(p_employee_id uuid, p_before jsonb, p_after jsonb)
 RETURNS TABLE(reduced boolean, work_date date, before_minutes integer, after_minutes integer, before_gross numeric, after_gross numeric)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
@@ -262,13 +263,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
     FROM (SELECT jsonb_object_keys(p_before) AS k UNION SELECT jsonb_object_keys(p_after)) keys
     WHERE p_before->k IS DISTINCT FROM p_after->k),
   months AS (
-    -- 그 달이 정산된 적 있고 세전이 줄었거나, 바뀐 날짜가 든 주의 주휴가 정산된 명세(다음 달일 수 있음)에 걸려 있고 근무 분이 줄었으면 감액.
-    SELECT c.ym, (sum(c.ag) < sum(c.bg) AND private.payroll_settled_once(p_employee_id, c.ym))
-      OR (sum(c.am) < sum(c.bm) AND bool_or(private.weekly_rest_month_locked(p_employee_id, c.d))) AS cut FROM changed c GROUP BY c.ym),
+    SELECT c.ym, sum(c.ag) < sum(c.bg) AND private.payroll_settled_once(p_employee_id, c.ym) AS cut FROM changed c GROUP BY c.ym),
+  week_cut AS (
+    SELECT EXISTS (SELECT 1 FROM changed c2 GROUP BY private.week_monday(c2.d)
+      HAVING bool_or(private.weekly_rest_month_locked(p_employee_id, c2.d))
+         AND (sum(c2.am) < sum(c2.bm) OR bool_or(c2.bm > 0 AND c2.am = 0))) AS cut),
   picked AS (
     SELECT c.* FROM changed c JOIN months m ON m.ym = c.ym
     WHERE m.cut OR NOT EXISTS (SELECT 1 FROM months x WHERE x.cut))
-  SELECT coalesce((SELECT bool_or(m.cut) FROM months m), false), min(p.d), sum(p.bm)::integer, sum(p.am)::integer, sum(p.bg), sum(p.ag)
+  SELECT coalesce((SELECT bool_or(m.cut) FROM months m), false) OR (SELECT w.cut FROM week_cut w),
+    min(p.d), sum(p.bm)::integer, sum(p.am)::integer, sum(p.bg), sum(p.ag)
   FROM picked p;
 $$;
 

@@ -116,6 +116,9 @@ check((await rows(`SELECT is_working FROM public.employee_schedule_history WHERE
 // 신청 승인(같은 트랜잭션에서 근무표를 쓰고 신청을 approved로) → 'request'. 다른 트랜잭션의 편집은 'edit' 그대로.
 const req = id(300);
 await db.query(`INSERT INTO public.schedule_requests(id, store_id, employee_id, days) VALUES ($1, $2, $3, '[]')`, [req, store, e.part]);
+// 승인 표시는 '같은 트랜잭션 시각(now())의 줄'로 찾는다. PGlite의 시계는 밀리초 단위라 앞의 편집과 같은 시각이 될 수 있어
+// (실제 Postgres는 마이크로초), 앞 편집과 시각이 겹치지 않게 잠깐 쉰다.
+await new Promise(resolve => setTimeout(resolve, 5));
 await db.transaction(async tx => {
   await tx.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [u.manager]);
   await tx.query(`INSERT INTO public.employee_schedules(store_id, employee_id, day_of_week, is_working, start_time, end_time)

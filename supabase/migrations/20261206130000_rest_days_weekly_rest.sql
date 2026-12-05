@@ -241,6 +241,7 @@ $$;
 -- 그 날짜가 든 주(월~일)의 주휴가 정산된 적 있는 명세에 걸려 있는지: 그 주 일요일이 든 달 명세가 한 번이라도 정산됐고,
 -- 지금 더해 둔 주휴나 마지막 정산 때 주휴(settled_weekly_rest_pay)가 0보다 크다. 다시 넣기로 주휴 확인이 풀려도 참이다.
 -- 그 주 주휴 계산을 낮출 수 있는 쓰기(무단결근 답·휴게 다시 빼기·마감 뒤 출퇴근 감액 판정)가 같이 쓴다.
+-- 직전 4주 평균에 미치는 영향(다음 주들의 주휴)은 달 순서대로 정산한다는 전제로 보지 않는다.
 CREATE OR REPLACE FUNCTION private.weekly_rest_month_locked(p_employee_id uuid, p_date date) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
   SELECT EXISTS (SELECT 1 FROM public.payroll p WHERE p.employee_id = p_employee_id

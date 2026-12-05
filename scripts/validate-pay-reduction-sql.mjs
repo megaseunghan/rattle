@@ -167,6 +167,46 @@ export async function validatePayReduction(ctx) {
   } finally { await db.exec(def); }
   check('request stays pending after the raised error', (await q('SELECT status FROM pay_reduction_confirmations WHERE id=$1', [sent6.confirmation_id]))[0].status, 'pending');
 
+  // ── 달 넘는 주(주 단위 판정): 9/30(수)은 9월(정산 안 함)이지만 그 주(9/28~10/4) 일요일 10/4는 10월 명세에 귀속 ──
+  // 10월 명세를 정산하고 그 주휴가 정산된 것처럼 settled_weekly_rest_pay를 둔다(가짜 자료, 트리거를 잠시 꺼서 넣음).
+  // 휴게 규칙(4시간 이상 30분)을 켜 둔다: 10~16시 = 360분 − 30분 = 330분.
+  const PR3 = id(9855);
+  await employee(PR3, S, 'QA-pr-week', 'part_time');
+  await db.query("INSERT INTO store_break_rules(store_id,pay_type,effective_from,enabled,min4_minutes,min8_minutes) VALUES($1,'hourly','2026-06-01',true,30,60)", [S]);
+  for (const d of ['2026-09-30', '2026-10-05']) { await manual(users.owner, PR3, 'clock_in', at(d, '01:00')); await manual(users.owner, PR3, 'clock_out', at(d, '07:00')); }
+  await applyAndSettle(PR3);
+  await db.exec('ALTER TABLE payroll DISABLE TRIGGER USER');
+  await db.query("UPDATE payroll SET settled_weekly_rest_pay=35310 WHERE employee_id=$1 AND year_month='2026-10'", [PR3]);
+  await db.exec('ALTER TABLE payroll ENABLE TRIGGER USER');
+  check('9/30: September never settled, but its week is locked by October',
+    (await q("SELECT private.payroll_settled_once($1,'2026-09') s, private.weekly_rest_month_locked($1,'2026-09-30') l", [PR3]))[0], { s: false, l: true });
+  // 휴게 다시 빼기: 9월 명세는 정산한 적 없지만 그 주 주휴가 정산된 10월 명세에 걸려 있어 막는다. 휴게 빼지 않기(늘어남)는 된다.
+  const waive = (w) => kit.as(users.owner, 'SELECT set_daily_break_waived($1,$2,$3)', [PR3, '2026-09-30', w]);
+  await waive(true);
+  check('waiving the break (increase) applies: 330 → 360분', (await daily(PR3, '2026-09-30')).m, 360);
+  await rejects('un-waiving in a week locked by the next month is refused', 'PAYROLL_SETTLED_REDUCTION', () => waive(false));
+  check('refused un-waive keeps 360분', (await daily(PR3, '2026-09-30')).m, 360);
+  // 근무가 줄어드는 정정(9/30 퇴근 16시 → 14시): 9월은 정산한 적 없지만 잠긴 주라 confirm_required.
+  const wk = await review(users.owner, await correction(PR3, '2026-09-30', '05:00', users.owner));
+  check('reduction in a week locked by the next month needs confirmation', [wk.status, wk.work_date, wk.before_minutes, wk.after_minutes, (await daily(PR3, '2026-09-30')).m],
+    ['confirm_required', '2026-09-30', 360, 240, 360]);
+  // 잠기지 않은 주(11/2, 일요일 11/8 — 11월 명세 없음)만 줄어드는 정정은 바로 반영(오탐 없음): 330 → 210분(14시 퇴근, 휴게 30분).
+  await manual(users.owner, PR3, 'clock_in', at('2026-11-02', '01:00')); await manual(users.owner, PR3, 'clock_out', at('2026-11-02', '07:00'));
+  const nov = await review(users.owner, await correction(PR3, '2026-11-02', '05:00', users.owner));
+  check('reduction only in an unlocked week applies directly', [nov.status, (await daily(PR3, '2026-11-02')).m], ['applied', 210]);
+  // 주 경계를 넘어 옮겨 가는 정정(같은 달, 분·세전 합계 그대로): 잠긴 주(9/28~10/4)의 10/4 근무가 10/5로 → reduced.
+  const diff = async (before, after) => (await q('SELECT * FROM private.pay_reduction_diff($1,$2::jsonb,$3::jsonb)', [PR3, JSON.stringify(before), JSON.stringify(after)]))[0];
+  const day360 = { m: 360, g: 64200 };
+  const moved = await diff({ '2026-10-04': day360 }, { '2026-10-05': day360 });
+  check('work moved out of a locked week across the week boundary is a reduction', [moved.reduced, moved.before_minutes, moved.after_minutes], [true, 360, 360]);
+  // 잠긴 주는 늘고(9/30 360 → 420분) 잠기지 않은 주만 줄면(11/2 360 → 240분, 11월 정산 안 함) reduced가 아니다.
+  const mixed = await diff({ '2026-09-30': day360, '2026-11-02': day360 }, { '2026-09-30': { m: 420, g: 74900 }, '2026-11-02': { m: 240, g: 42800 } });
+  check('locked week grows, unlocked week shrinks: not a reduction', mixed.reduced, false);
+  // 잠긴 주 안에서 분 합계는 같아도 근무가 있던 날이 0이 되면 reduced(9/30 → 10/2로 옮김, 같은 주).
+  check('a worked day dropping to 0 inside a locked week is a reduction',
+    (await diff({ '2026-09-30': day360 }, { '2026-10-02': day360 })).reduced, true);
+  await db.query('DELETE FROM store_break_rules WHERE store_id=$1', [S]);
+
   // ── 권한: 관리자가 아니면 v2 함수도 예전과 같은 오류 ──
   await rejects('staff cannot record manual attendance', 'ATTENDANCE_ADMIN_REQUIRED', () => manual(users.part, PR1, 'clock_in', at('2026-10-09', '01:00')));
   console.log(`PASS pay reduction: ${kit.checks} checks (QA-20261206-ABSENCE-RULES, local PGlite, no remote).`);
