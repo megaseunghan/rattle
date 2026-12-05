@@ -18,9 +18,13 @@ export async function getBoardPhotoUrls(paths: readonly string[]): Promise<Recor
   return urls;
 }
 
+/**
+ * 잡아 둔 자리에 사진을 올린다. 서버에는 저장됐는데 응답을 못 받은 경우 같은 자리에 다시 올리므로 덮어쓰기를 허용한다
+ * (서버 정책은 아직 글에 붙지 않은 본인 사진만 덮어쓰게 한다).
+ */
 export async function uploadBoardPhotoBytes(path: string, bytes: ArrayBuffer): Promise<void> {
   const { error } = await supabase.storage.from(BOARD_PHOTO_BUCKET).upload(path, bytes, {
-    contentType: 'image/jpeg', cacheControl: '3600', upsert: false,
+    contentType: 'image/jpeg', cacheControl: '3600', upsert: true,
   });
   if (error) throw error;
 }

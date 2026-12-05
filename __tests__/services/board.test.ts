@@ -112,10 +112,10 @@ test('사진 주소는 한 번에 받고, 받지 못한 사진은 뺀다', async
   expect(mockSign).not.toHaveBeenCalled();
 });
 
-test('사진 올리기는 덮어쓰지 않고, 실패하면 던진다. 지우기 실패는 false로 알린다', async () => {
+test('사진 올리기는 같은 자리에 다시 올릴 수 있고(응답 유실 뒤 재시도), 실패하면 던진다. 지우기 실패는 false로 알린다', async () => {
   mockUpload.mockResolvedValueOnce({ error: null });
   await uploadBoardPhotoBytes('set/a.jpg', new ArrayBuffer(4));
-  expect(mockUpload).toHaveBeenCalledWith('set/a.jpg', expect.any(ArrayBuffer), { contentType: 'image/jpeg', cacheControl: '3600', upsert: false });
+  expect(mockUpload).toHaveBeenCalledWith('set/a.jpg', expect.any(ArrayBuffer), { contentType: 'image/jpeg', cacheControl: '3600', upsert: true });
   mockUpload.mockResolvedValueOnce({ error: new Error('denied') });
   await expect(uploadBoardPhotoBytes('set/a.jpg', new ArrayBuffer(4))).rejects.toThrow('denied');
   mockRemove.mockResolvedValueOnce({ error: new Error('denied') });

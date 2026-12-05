@@ -87,6 +87,7 @@ export default function BoardWriteScreen() {
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm(previous => ({ ...previous, [key]: value }));
   const title = form.title.trim();
+  const lockedScope = editing && !!source.post && !source.post.is_mine;
   const dirty = editing
     ? !!original.current && JSON.stringify(form) !== JSON.stringify(original.current)
     : title.length > 0 || form.body.trim().length > 0 || photoUris.length > 0;
@@ -156,7 +157,9 @@ export default function BoardWriteScreen() {
           <BoardSwitchRow label="댓글 허용" value={form.allowComments} onChange={value => set('allowComments', value)} disabled={saving} />
         </BoardCard>}
         {form.kind === 'suggest' && <BoardCard>
-          <BoardSwitchRow first label="사장·점장만 보기" description="끄면 매장 사람 모두가 볼 수 있어요" value={form.adminOnly} onChange={value => set('adminOnly', value)} disabled={saving} />
+          {/* 남의 글(떠난 사람의 글)을 고치는 사장은 공개 범위를 바꾸지 못한다. 서버도 원래 값을 지킨다. */}
+          <BoardSwitchRow first label="사장·점장만 보기" description={lockedScope ? '글쓴이가 정한 대로 둬요' : '끄면 매장 사람 모두가 볼 수 있어요'}
+            value={form.adminOnly} onChange={value => set('adminOnly', value)} disabled={saving || lockedScope} />
         </BoardCard>}
         {editing && source.post && source.post.photo_count > 0 && <Text style={styles.editNote}>사진 {source.post.photo_count}장은 그대로 있어요.</Text>}
       </ScrollView>

@@ -41,7 +41,7 @@ const ACTION_MESSAGES: Readonly<Record<string, string>> = {
   BOARD_COMMENT_NOT_FOUND: '지웠거나 볼 수 없는 댓글이에요.',
   BOARD_INVALID: '적은 내용을 다시 확인해 주세요.',
   BOARD_COMMENTS_CLOSED: '댓글을 달 수 없는 글이에요.',
-  BOARD_PHOTO_LIMIT: '사진은 10장까지 올릴 수 있어요.',
+  BOARD_PHOTO_LIMIT: '사진은 한 번에 10장까지 올릴 수 있어요. 방금 여러 장을 올렸다면 잠시 뒤에 다시 시도해 주세요.',
 
   '로그인이 필요합니다': '다시 로그인해주세요.',
   '사업자번호 10자리를 입력해주세요': '사업자번호 10자리를 입력해주세요.',

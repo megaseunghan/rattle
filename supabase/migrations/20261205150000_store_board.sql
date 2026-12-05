@@ -296,10 +296,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
         'id', c.id, 'state', 'visible', 'author_id', c.author_id, 'author_name', c.author_name, 'author_role', c.author_role,
         'body', c.body, 'mention_name', c.mention_name, 'created_at', c.created_at, 'edited_at', c.edited_at,
         'hidden', c.hidden_at IS NOT NULL, 'is_mine', COALESCE(c.author_id = p_uid, false),
-        'can_edit', private.board_can_remove(p.store_id, c.author_id, p_uid, p_role),
-        'can_delete', private.board_can_remove(p.store_id, c.author_id, p_uid, p_role),
+        'can_edit', x.can_rm, 'can_delete', x.can_rm,
         'can_hide', p_role IN ('owner', 'manager')) AS j
-    FROM public.board_comments c WHERE c.post_id = p.id),
+    FROM public.board_comments c
+    -- 권한 판정은 댓글마다 한 번만 한다(OFFSET 0: 식이 두 번 펼쳐지지 않게).
+    CROSS JOIN LATERAL (SELECT private.board_can_remove(p.store_id, c.author_id, p_uid, p_role) AS can_rm OFFSET 0) x
+    WHERE c.post_id = p.id),
   replies AS (
     SELECT c.parent_id, jsonb_agg(c.j ORDER BY c.created_at, c.id) AS items
     FROM c WHERE c.parent_id IS NOT NULL AND c.shown GROUP BY c.parent_id)
@@ -558,7 +560,9 @@ BEGIN
   RETURN jsonb_build_object('post_ids', v_out, 'reused', false);
 END $$;
 
--- 글 고치기: 글쓴이 본인만. 종류와 사진은 바꾸지 않는다. 받는 사람이 좁아지면 못 보게 된 사람의 알림을 치운다.
+-- 글 고치기: 글쓴이 본인, 글쓴이가 매장을 떠났거나 탈퇴했으면 사장. 종류와 사진은 바꾸지 않는다.
+-- 남의 글을 고치는 사장은 건의의 '사장·점장만 보기'를 바꾸지 못한다(떠난 사람이 비공개로 쓴 글이 공개되지 않게).
+-- 받는 사람이 좁아지면 못 보게 된 사람의 알림을 치운다.
 CREATE OR REPLACE FUNCTION public.update_board_post(
   p_post_id uuid, p_title text, p_body text, p_audience text DEFAULT 'all', p_is_pinned boolean DEFAULT false,
   p_must_confirm boolean DEFAULT false, p_admin_only boolean DEFAULT false, p_allow_comments boolean DEFAULT true)
@@ -566,6 +570,8 @@ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pub
 DECLARE v_uid uuid := auth.uid(); p public.board_posts; v_role text;
   v_title text := btrim(COALESCE(p_title, '')); v_body text := btrim(COALESCE(p_body, '')); v_notice boolean;
 BEGIN
+  -- 글 한 건의 지우기·숨기기·고치기와 댓글 쓰기를 줄 세운다(행 잠금 대신 써서 탈퇴 처리와 서로 기다리지 않게 한다).
+  PERFORM pg_advisory_xact_lock(hashtextextended('board_post_row:' || p_post_id::text, 0));
   SELECT * INTO p FROM public.board_posts WHERE id = p_post_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   v_role := private.board_role_of(p.store_id, v_uid);
@@ -580,7 +586,7 @@ BEGIN
   UPDATE public.board_posts SET title = v_title, body = v_body,
     audience = CASE WHEN v_notice THEN COALESCE(p_audience, 'all') ELSE 'all' END,
     is_pinned = v_notice AND COALESCE(p_is_pinned, false), must_confirm = v_notice AND COALESCE(p_must_confirm, false),
-    admin_only = (kind = 'suggest' AND COALESCE(p_admin_only, false)),
+    admin_only = CASE WHEN author_id IS NOT DISTINCT FROM v_uid THEN (kind = 'suggest' AND COALESCE(p_admin_only, false)) ELSE admin_only END,
     allow_comments = NOT v_notice OR COALESCE(p_allow_comments, true), edited_at = now()
   WHERE id = p.id RETURNING * INTO p;
   PERFORM private.board_prune_notifications(p);
@@ -591,6 +597,8 @@ CREATE OR REPLACE FUNCTION public.delete_board_post(p_post_id uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE v_uid uuid := auth.uid(); p public.board_posts; v_role text; v_paths jsonb := '[]'::jsonb;
 BEGIN
+  -- 글 한 건의 지우기·숨기기·고치기와 댓글 쓰기를 줄 세운다(행 잠금 대신 써서 탈퇴 처리와 서로 기다리지 않게 한다).
+  PERFORM pg_advisory_xact_lock(hashtextextended('board_post_row:' || p_post_id::text, 0));
   SELECT * INTO p FROM public.board_posts WHERE id = p_post_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   v_role := private.board_role_of(p.store_id, v_uid);
@@ -613,6 +621,8 @@ CREATE OR REPLACE FUNCTION public.set_board_post_hidden(p_post_id uuid, p_hidden
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE v_uid uuid := auth.uid(); p public.board_posts; v_role text;
 BEGIN
+  -- 글 한 건의 지우기·숨기기·고치기와 댓글 쓰기를 줄 세운다(행 잠금 대신 써서 탈퇴 처리와 서로 기다리지 않게 한다).
+  PERFORM pg_advisory_xact_lock(hashtextextended('board_post_row:' || p_post_id::text, 0));
   SELECT * INTO p FROM public.board_posts WHERE id = p_post_id FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   v_role := private.board_role_of(p.store_id, v_uid);
@@ -633,7 +643,9 @@ DECLARE v_uid uuid := auth.uid(); p public.board_posts; v_role text; v_body text
   t public.board_comments; c public.board_comments; v_target uuid; v_name text;
 BEGIN
   -- 댓글을 쓰는 동안 글이 지워지거나 숨겨지지 않게 잡아 둔다(지운 글로 알림·푸시가 나가지 않게).
-  SELECT * INTO p FROM public.board_posts WHERE id = p_post_id FOR SHARE;
+  -- 행을 잠그지 않고 글 단위 잠금을 함께 쓰는 쪽으로 잡는다: 행 잠금은 탈퇴 처리(글쓴이 비우기)와 서로 기다리게 된다.
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('board_post_row:' || p_post_id::text, 0));
+  SELECT * INTO p FROM public.board_posts WHERE id = p_post_id;
   IF NOT FOUND THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;
   v_role := private.board_role_of(p.store_id, v_uid);
   IF NOT private.board_post_visible(p, v_uid, v_role) THEN RAISE EXCEPTION 'BOARD_POST_NOT_FOUND' USING ERRCODE = 'P0002'; END IF;

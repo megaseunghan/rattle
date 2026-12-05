@@ -246,6 +246,7 @@ try {
   check('지운 글을 다시 지우면 없음', await rpc(u.part, 'delete_board_post($1)', [chatter]), 'BOARD_POST_NOT_FOUND');
   const [leaverPost] = await post(u.leaver, { kind: 'change', title: '떠날 사람의 글' });
   const leaverComment = await comment(u.leaver, changePost, '떠날 사람의 댓글');
+  const [leaverSecret] = await post(u.leaver, { kind: 'suggest', title: '떠날 사람의 비공개 건의', adminOnly: true });
   await db.query('UPDATE employees SET is_active=false WHERE store_id=$1 AND user_id=$2', [s.main, u.leaver]);
   check('퇴사하면 못 들어옴', await list(u.leaver), 'BOARD_ACCESS_DENIED');
   check('퇴사자 글: 이름 그대로', (await get(u.staff, leaverPost)).author_name, '직원-leaver');
@@ -256,6 +257,9 @@ try {
   check('퇴사자 글: 점장·직원은 못 고침', [await rpc(u.manager, `update_board_post($1,'바꿈','','all',false,false,false,true)`, [leaverPost]), await rpc(u.staff, `update_board_post($1,'바꿈','','all',false,false,false,true)`, [leaverPost])], ['BOARD_FORBIDDEN', 'BOARD_FORBIDDEN']);
   check('퇴사자 글: 사장이 고침(이름은 그대로)', [await rpc(u.owner, `update_board_post($1,'떠난 사람의 글(고침)','','all',false,false,false,true)`, [leaverPost]), await one('SELECT title, author_name FROM board_posts WHERE id=$1', [leaverPost])],
     ['', { title: '떠난 사람의 글(고침)', author_name: '직원-leaver' }]);
+  check('퇴사자의 비공개 건의: 사장이 고쳐도 공개로 바뀌지 않음', [await rpc(u.owner, `update_board_post($1,'떠날 사람의 비공개 건의(고침)','','all',false,false,false,true)`, [leaverSecret]),
+    await one('SELECT title, admin_only FROM board_posts WHERE id=$1', [leaverSecret]), await get(u.staff, leaverSecret)],
+    ['', { title: '떠날 사람의 비공개 건의(고침)', admin_only: true }, 'BOARD_POST_NOT_FOUND']);
   check('퇴사자 댓글: 점장은 못 고치고 사장은 고침', [await rpc(u.manager, `update_board_comment($1,'바꿈')`, [leaverComment]), await rpc(u.owner, `update_board_comment($1,'떠난 사람의 댓글(고침)')`, [leaverComment])], ['BOARD_FORBIDDEN', '']);
   check('퇴사자는 공지 받는 사람에서 빠짐', (await rpc(u.owner, 'get_board_post_readers($1)', [partNotice])).map(r => r.name), ['직원-part', '직원-part2']);
   await db.query('DELETE FROM auth.users WHERE id=$1', [u.leaver]);

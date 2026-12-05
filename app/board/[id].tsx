@@ -12,6 +12,7 @@ import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
 import { useBoardPhotoUrls, useBoardPost } from '../../lib/hooks/useBoard';
+import { useConfirmLeave } from '../../lib/hooks/useConfirmLeave';
 import { getErrorMessage } from '../../lib/utils/error';
 import { Button, EmptyState } from '../../lib/components/ui';
 import { GrayNotice } from '../../lib/components/notifications/GrayNotice';
@@ -57,6 +58,8 @@ export default function BoardPostScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [menu, setMenu] = useState<'post' | BoardVisibleComment | null>(null);
   const [readersOpen, setReadersOpen] = useState(false);
+  // 적던 댓글이 있으면 나가기 전에 묻는다.
+  useConfirmLeave(draft.editing ? text.trim() !== draft.editing.body : text.trim().length > 0, { blockLeave: sending });
 
   async function run(action: () => Promise<void>, failure: string, after?: () => void) {
     if (busy) return;
@@ -87,9 +90,15 @@ export default function BoardPostScreen() {
       }] : []),
     ];
   }
+  function startEdit(comment: BoardVisibleComment) {
+    const begin = () => { setDraft({ replyTo: null, editing: comment }); setText(comment.body); setTimeout(() => input.current?.focus(), 0); };
+    // 적던 새 댓글이 있으면 덮기 전에 묻는다.
+    if (!text.trim() || draft.editing?.id === comment.id) { begin(); return; }
+    Alert.alert('적던 댓글을 지우고 고칠까요?', undefined, [{ text: '취소', style: 'cancel' }, { text: '고치기', onPress: begin }]);
+  }
   function commentMenu(comment: BoardVisibleComment): BoardMenuItem[] {
     return [
-      ...(comment.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => { setDraft({ replyTo: null, editing: comment }); setText(comment.body); input.current?.focus(); }) }] : []),
+      ...(comment.can_edit ? [{ key: 'edit', label: '고치기', onPress: () => afterMenu(() => startEdit(comment)) }] : []),
       ...(comment.can_hide ? [{
         key: 'hide', label: comment.hidden ? '되돌리기' : '숨기기',
         onPress: () => afterMenu(() => { void run(() => board.setCommentHidden(comment.id, !comment.hidden), comment.hidden ? '되돌리지 못했어요. 다시 시도해 주세요.' : '숨기지 못했어요. 다시 시도해 주세요.'); }),
@@ -154,7 +163,7 @@ export default function BoardPostScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { void onRefresh(); }} tintColor={Colors.primary} />}>
         {body}
       </ScrollView>
-      {!!post?.can_comment && <BoardCommentBar ref={input} value={text} onChangeText={setText} mode={mode} sending={sending} bottomInset={insets.bottom}
+      {(!!post?.can_comment || !!draft.editing) && <BoardCommentBar ref={input} value={text} onChangeText={setText} mode={mode} sending={sending} bottomInset={insets.bottom}
         onCancelMode={() => { if (draft.editing) setText(''); setDraft(NO_DRAFT); }} onSend={() => { void send(); }} />}
     </KeyboardAvoidingView>
     <BoardMenuSheet visible={menu !== null && menuItems.length > 0} items={menuItems} onClose={() => setMenu(null)} />

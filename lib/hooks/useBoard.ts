@@ -3,10 +3,11 @@
  * 쓰기 뒤에는 이 매장의 게시판·알림 캐시를 버리고 다시 받는다(cancel → invalidate).
  */
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { useAuth } from '../contexts/AuthContext';
+import { usePreviewWriteGuard } from './usePreviewWriteGuard';
 import { invalidateStoreData, queryClient, queryKeys, useQueryScope } from '../query';
 import {
   confirmBoardPost, createBoardComment, deleteBoardComment, deleteBoardPost, getBoardPost, getBoardPostReaders, getBoardSummary,
@@ -16,6 +17,8 @@ import { getBoardPhotoUrls, removeBoardPhotos } from '../services/boardPhotos';
 import type { BoardFilter, BoardPage, BoardPostDetail, BoardReader, BoardSummary } from '../types/board';
 
 const BOARD_DOMAIN = 'board';
+/** 사진 서명 주소는 글·댓글을 쓸 때마다 다시 받지 않게 따로 둔다(주소가 바뀌면 사진을 다시 내려받는다). */
+const BOARD_PHOTO_DOMAIN = 'board-photo';
 /** 화면에 다시 들어올 때 이 시간 안이면 다시 받지 않는다. */
 const BOARD_STALE_MS = 30_000;
 /** 서명 주소(1시간)보다 짧게. */
@@ -113,9 +116,11 @@ export function useBoardSummary(active = true): { summary: BoardSummary | null; 
 export function useBoardPhotoUrls(paths: readonly string[]): Record<string, string> {
   const { scope, storeId, ready } = useBoardScope();
   const sorted = useMemo(() => [...new Set(paths.filter(Boolean))].sort(), [paths]);
-  const key = useMemo(() => queryKeys.store(scope, storeId, BOARD_DOMAIN, 'photo-urls', sorted.join(',')), [scope, storeId, sorted]);
+  const key = useMemo(() => queryKeys.store(scope, storeId, BOARD_PHOTO_DOMAIN, 'urls', sorted.join(',')), [scope, storeId, sorted]);
   const query = useQuery({
     queryKey: key, queryFn: () => getBoardPhotoUrls(sorted), enabled: ready && sorted.length > 0, staleTime: PHOTO_URL_STALE_MS,
+    // 목록을 더 받아 사진이 늘어도 이미 보이던 사진이 비지 않게 한다.
+    placeholderData: keepPreviousData,
   }, queryClient);
   return query.data ?? EMPTY_URLS;
 }
@@ -140,36 +145,41 @@ export function useBoardPost(postId: string) {
   const { refetch: refetchQuery } = query;
   const refetch = useCallback(async () => { if (enabled) await refetchQuery(); }, [enabled, refetchQuery]);
 
+  // 역할 미리보기 중에는 남의 화면을 보는 것이라 쓰지 않는다(실제 내 이름으로 글·댓글·확인이 나간다).
+  const { assertCanWrite } = usePreviewWriteGuard();
   /** 쓰기 뒤: 목록·요약·알림 배지를 버리고, 이 글은 바로 다시 받는다. */
   const settle = useCallback(async () => {
     await invalidateBoard(storeId);
   }, [storeId]);
 
   const confirm = useCallback(async () => {
+    assertCanWrite();
     const confirmedAt = await confirmBoardPost(postId);
     await queryClient.cancelQueries({ queryKey: key, exact: true });
     queryClient.setQueryData<BoardPostDetail>(key, post => post && { ...post, confirmed_at: confirmedAt, needs_confirm: false });
     await settle();
-  }, [postId, key, settle]);
-  const setHidden = useCallback(async (hidden: boolean) => { await setBoardPostHidden(postId, hidden); await settle(); }, [postId, settle]);
+  }, [postId, key, settle, assertCanWrite]);
+  const setHidden = useCallback(async (hidden: boolean) => { assertCanWrite(); await setBoardPostHidden(postId, hidden); await settle(); }, [postId, settle, assertCanWrite]);
   /** 글을 지운다. 이 글의 캐시는 지우고(다시 받으면 '없는 글'이 된다) 목록만 다시 받는다. */
   const remove = useCallback(async () => {
+    assertCanWrite();
     const paths = await deleteBoardPost(postId);
     // 사진 파일 정리는 덤이다. 실패해도 그 파일은 아무도 읽을 수 없다.
     void removeBoardPhotos(paths);
     await queryClient.cancelQueries({ queryKey: key, exact: true });
     queryClient.removeQueries({ queryKey: key, exact: true });
     await settle();
-  }, [postId, key, settle]);
+  }, [postId, key, settle, assertCanWrite]);
 
   const addComment = useCallback(async (commentId: string, body: string, replyTo: string | null) => {
+    assertCanWrite();
     await createBoardComment(commentId, postId, body, replyTo);
     void requestBoardPush({ commentId });
     await settle();
-  }, [postId, settle]);
-  const editComment = useCallback(async (commentId: string, body: string) => { await updateBoardComment(commentId, body); await settle(); }, [settle]);
-  const removeComment = useCallback(async (commentId: string) => { await deleteBoardComment(commentId); await settle(); }, [settle]);
-  const setCommentHidden = useCallback(async (commentId: string, hidden: boolean) => { await setBoardCommentHidden(commentId, hidden); await settle(); }, [settle]);
+  }, [postId, settle, assertCanWrite]);
+  const editComment = useCallback(async (commentId: string, body: string) => { assertCanWrite(); await updateBoardComment(commentId, body); await settle(); }, [settle, assertCanWrite]);
+  const removeComment = useCallback(async (commentId: string) => { assertCanWrite(); await deleteBoardComment(commentId); await settle(); }, [settle, assertCanWrite]);
+  const setCommentHidden = useCallback(async (commentId: string, hidden: boolean) => { assertCanWrite(); await setBoardCommentHidden(commentId, hidden); await settle(); }, [settle, assertCanWrite]);
 
   return {
     post: enabled ? query.data ?? null : null,

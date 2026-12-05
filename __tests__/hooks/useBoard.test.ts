@@ -1,15 +1,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { notifyManager } from '@tanstack/react-query';
-import { useBoardList, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
+import { useBoardList, useBoardPhotoUrls, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
 import { clearQueryData } from '../../lib/query/client';
 
 const mockList = jest.fn(), mockSummary = jest.fn(), mockGet = jest.fn(), mockConfirm = jest.fn(), mockComment = jest.fn(), mockPush = jest.fn();
-const mockDelete = jest.fn(), mockRemovePhotos = jest.fn();
+const mockDelete = jest.fn(), mockRemovePhotos = jest.fn(), mockPhotoUrls = jest.fn();
+let mockPreview = 'self';
 let mockStore: { id: string } | null = { id: 'store-1' };
 jest.mock('expo-router', () => ({ useFocusEffect: (callback: () => void | (() => void)) => {
   const React = require('react'); React.useEffect(callback, [callback]);
 } }));
-jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: mockStore, user: { id: 'u' }, realRole: 'member', currentRole: 'member', devPreviewMode: 'self', canReadFinancials: false, canManageStore: false, storeRole: 'employee' }) }));
+jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => ({ store: mockStore, user: { id: 'u' }, realRole: 'member', currentRole: 'member', devPreviewMode: mockPreview, canReadFinancials: false, canManageStore: false, storeRole: 'employee' }) }));
 jest.mock('../../lib/services/board', () => ({
   listBoardPosts: (...args: unknown[]) => mockList(...args),
   getBoardSummary: (...args: unknown[]) => mockSummary(...args),
@@ -20,7 +21,7 @@ jest.mock('../../lib/services/board', () => ({
   deleteBoardPost: (...args: unknown[]) => mockDelete(...args),
   getBoardPostReaders: jest.fn(), setBoardPostHidden: jest.fn(), updateBoardComment: jest.fn(), deleteBoardComment: jest.fn(), setBoardCommentHidden: jest.fn(),
 }));
-jest.mock('../../lib/services/boardPhotos', () => ({ getBoardPhotoUrls: jest.fn().mockResolvedValue({}), removeBoardPhotos: (...args: unknown[]) => mockRemovePhotos(...args) }));
+jest.mock('../../lib/services/boardPhotos', () => ({ getBoardPhotoUrls: (...args: unknown[]) => mockPhotoUrls(...args), removeBoardPhotos: (...args: unknown[]) => mockRemovePhotos(...args) }));
 
 const row = (id: string, createdAt: string) => ({ id, created_at: createdAt, title: id });
 const pageOf = (ids: string[], hasMore: boolean) => ({ pinned: [], posts: ids.map((id, index) => row(id, `2026-12-05T0${9 - index}:00:00Z`)), has_more: hasMore, role: 'employee' });
@@ -30,7 +31,8 @@ beforeAll(() => { notifyManager.setNotifyFunction(callback => { act(() => callba
 afterAll(() => { notifyManager.setNotifyFunction(callback => callback()); });
 beforeEach(async () => {
   await act(async () => { await clearQueryData(); });
-  jest.clearAllMocks(); mockStore = { id: 'store-1' };
+  jest.clearAllMocks(); mockStore = { id: 'store-1' }; mockPreview = 'self';
+  mockPhotoUrls.mockResolvedValue({ 'set/a.jpg': 'https://signed/a' });
   mockList.mockResolvedValue(pageOf(['a', 'b'], true));
   mockSummary.mockResolvedValue({ unread_count: 2, must_confirm: [] });
   mockGet.mockResolvedValue(post);
@@ -149,4 +151,29 @@ test('글을 지우면 사진 파일을 치우고 이 글의 캐시를 남기지
   const reopened = renderHook(() => useBoardPost('p1'));
   await waitFor(() => expect(reopened.result.current.error).not.toBeNull());
   expect(reopened.result.current.post).toBeNull();
+});
+
+test('역할 미리보기 중에는 확인·댓글·숨기기·지우기를 서버에 보내지 않는다', async () => {
+  mockPreview = 'part_time';
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).toEqual(post));
+  await expect(act(async () => { await result.current.confirm(); })).rejects.toThrow();
+  await expect(act(async () => { await result.current.addComment('c1', '댓글', null); })).rejects.toThrow();
+  await expect(act(async () => { await result.current.remove(); })).rejects.toThrow();
+  expect(mockConfirm).not.toHaveBeenCalled();
+  expect(mockComment).not.toHaveBeenCalled();
+  expect(mockDelete).not.toHaveBeenCalled();
+  expect(mockPush).not.toHaveBeenCalled();
+});
+
+test('댓글을 써도 사진 주소는 다시 받지 않는다(사진을 다시 내려받지 않게)', async () => {
+  const paths = ['set/a.jpg'];
+  const photos = renderHook(() => useBoardPhotoUrls(paths));
+  await waitFor(() => expect(photos.result.current).toEqual({ 'set/a.jpg': 'https://signed/a' }));
+  const view = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(view.result.current.post).toEqual(post));
+  mockComment.mockResolvedValue(undefined);
+  await act(async () => { await view.result.current.addComment('c1', '댓글', null); });
+  await waitFor(() => expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(2));
+  expect(mockPhotoUrls).toHaveBeenCalledTimes(1);
 });

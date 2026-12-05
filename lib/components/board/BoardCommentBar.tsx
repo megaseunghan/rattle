@@ -45,10 +45,10 @@ export const BoardCommentBar = forwardRef<TextInput, Props>(function BoardCommen
 
 const styles = StyleSheet.create({
   bar: { backgroundColor: Colors.white, borderTopWidth: 1, borderTopColor: Colors.homeBorder, paddingTop: 8, paddingLeft: 16, paddingRight: 8 },
-  mode: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 4, paddingBottom: 4 },
+  mode: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 4 },
   modeText: { flex: 1, minWidth: 0, fontFamily: Fonts.wantedRegular, fontSize: 13, color: Colors.gray500 },
   modeName: { fontFamily: Fonts.wantedSemiBold, color: Colors.gray700 },
-  cancel: { width: 44, height: 36, alignItems: 'center', justifyContent: 'center' },
+  cancel: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'flex-end', gap: 4 },
   input: {
     flex: 1, minHeight: 44, maxHeight: 120, borderRadius: 22, backgroundColor: Colors.gray100, paddingHorizontal: 16, paddingTop: 11, paddingBottom: 11,

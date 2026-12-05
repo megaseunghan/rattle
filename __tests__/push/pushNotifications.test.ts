@@ -25,6 +25,7 @@ const mockNotifications = {
   setNotificationChannelAsync: jest.fn(),
   addNotificationResponseReceivedListener: jest.fn(),
   getLastNotificationResponse: jest.fn(),
+  unregisterForNotificationsAsync: jest.fn(),
 };
 
 // jest-expo가 모듈을 다시 불러올 때 찾는 값(TurboModuleRegistry)까지만 채운다.
@@ -79,6 +80,7 @@ beforeEach(() => {
   mockNotifications.setNotificationChannelAsync.mockReset().mockResolvedValue(null);
   mockNotifications.addNotificationResponseReceivedListener.mockReset().mockReturnValue({ remove: mockRemoveListener });
   mockNotifications.getLastNotificationResponse.mockReset().mockReturnValue(null);
+  mockNotifications.unregisterForNotificationsAsync.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => { jest.useRealTimers(); });
 
@@ -246,9 +248,23 @@ describe('토큰 해제', () => {
     expect(mockStored.has(TOKEN_KEY)).toBe(false);
   });
 
-  it('서버 해제가 실패해도 던지지 않고 기억을 지운다', async () => {
+  it('서버 해제가 실패하면 기기 토큰을 못 쓰게 만들고(이전 계정 알림이 계속 오지 않게) 기억을 지운다', async () => {
     mockStored.set(TOKEN_KEY, TOKEN);
     mockUnregister.mockRejectedValue(new Error('network'));
+    await expect(loadPush().releasePushToken()).resolves.toBeUndefined();
+    expect(mockNotifications.unregisterForNotificationsAsync).toHaveBeenCalledTimes(1);
+    expect(mockStored.has(TOKEN_KEY)).toBe(false);
+  });
+
+  it('서버 해제에 성공하면 기기 토큰은 그대로 둔다. 기기 쪽 무효화가 실패해도 던지지 않는다', async () => {
+    mockStored.set(TOKEN_KEY, TOKEN);
+    mockUnregister.mockResolvedValue(undefined);
+    await loadPush().releasePushToken();
+    expect(mockNotifications.unregisterForNotificationsAsync).not.toHaveBeenCalled();
+
+    mockStored.set(TOKEN_KEY, TOKEN);
+    mockUnregister.mockRejectedValue(new Error('network'));
+    mockNotifications.unregisterForNotificationsAsync.mockRejectedValue(new Error('native'));
     await expect(loadPush().releasePushToken()).resolves.toBeUndefined();
     expect(mockStored.has(TOKEN_KEY)).toBe(false);
   });
