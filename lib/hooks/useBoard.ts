@@ -16,7 +16,7 @@ import {
   listBoardPosts, requestBoardPush, setBoardCommentHidden, setBoardPostHidden, updateBoardComment,
 } from '../services/board';
 import { getBoardPhotoUrls, removeBoardPhotos } from '../services/boardPhotos';
-import type { BoardFilter, BoardPage, BoardPostDetail, BoardReader, BoardSummary } from '../types/board';
+import type { BoardFilter, BoardPage, BoardPostDetail, BoardPostInput, BoardReader, BoardSummary } from '../types/board';
 
 const BOARD_DOMAIN = 'board';
 /** 사진 서명 주소는 글·댓글을 쓸 때마다 다시 받지 않게 따로 둔다(주소가 바뀌면 사진을 다시 내려받는다). */
@@ -24,7 +24,7 @@ const BOARD_PHOTO_DOMAIN = 'board-photo';
 /** 화면에 다시 들어올 때 이 시간 안이면 다시 받지 않는다. */
 const BOARD_STALE_MS = 30_000;
 /** 서명 주소(1시간)보다 짧게. */
-const PHOTO_URL_STALE_MS = 30 * 60_000;
+export const PHOTO_URL_STALE_MS = 30 * 60_000;
 
 /** 첫 쪽을 새로 받을 때마다 바뀌는 표식. 늦게 온 '더 보기' 응답을 새 목록에 붙이지 않는다. */
 type ListData = BoardPage & { generation: number };
@@ -129,18 +129,36 @@ export function useBoardSummary(active = true): { summary: BoardSummary | null; 
   return { summary: enabled && !query.isError ? query.data ?? null : null, refetch };
 }
 
+/** 서명 주소와 그 주소를 서버에서 받은 시각. 다른 조회에서 빌려 와도 받은 시각은 그대로 둔다(만료를 정확히 따지려고). */
+type PhotoUrlEntry = { url: string; fetchedAt: number };
+type PhotoUrlData = Record<string, PhotoUrlEntry>;
+
 /**
- * 같은 계정·매장에서 이미 받아 둔, 아직 쓸 만한 서명 주소(경로 → 주소).
+ * 같은 계정·매장에서 이미 받아 둔, 아직 쓸 만한(받은 지 30분 안 — 유효 1시간) 서명 주소.
  * '더 보기'로 사진이 늘거나 다른 화면이 같은 사진을 보여 줄 때 받은 주소를 다시 받지 않는다.
  */
-function knownPhotoUrls(scope: string, storeId: string): Record<string, string> {
-  const fresh = Date.now() - PHOTO_URL_STALE_MS;
-  const known: Record<string, string> = {};
+function knownPhotoUrls(scope: string, storeId: string, now: number): PhotoUrlData {
+  const known: PhotoUrlData = {};
   for (const query of queryClient.getQueryCache().findAll({ queryKey: queryKeys.store(scope, storeId, BOARD_PHOTO_DOMAIN, 'urls') })) {
-    const data = query.state.data as Record<string, string> | undefined;
-    if (data && query.state.dataUpdatedAt > fresh) Object.assign(known, data);
+    const data = query.state.data as PhotoUrlData | undefined;
+    for (const [path, entry] of Object.entries(data ?? {})) {
+      if (now - entry.fetchedAt >= PHOTO_URL_STALE_MS) continue;
+      if (!known[path] || known[path].fetchedAt < entry.fetchedAt) known[path] = entry;
+    }
   }
   return known;
+}
+
+function toUrlMap(data: PhotoUrlData): Record<string, string> {
+  const urls: Record<string, string> = {};
+  for (const [path, entry] of Object.entries(data)) urls[path] = entry.url;
+  return urls;
+}
+
+/** 가장 먼저 받은 주소가 30분이 되면 이 조회도 오래된 것으로 본다. */
+function photoUrlsStaleTime(query: { state: { data?: PhotoUrlData } }): number {
+  const times = Object.values(query.state.data ?? {}).map(entry => entry.fetchedAt);
+  return times.length ? Math.max(0, Math.min(...times) + PHOTO_URL_STALE_MS - Date.now()) : 0;
 }
 
 /** 사진 경로 → 서명 주소. 못 받은 사진은 빠진다. 이미 받은 주소는 다시 받지 않고 없는 것만 받는다. */
@@ -148,19 +166,20 @@ export function useBoardPhotoUrls(paths: readonly string[]): Record<string, stri
   const { scope, storeId, ready } = useBoardScope();
   const sorted = useMemo(() => [...new Set(paths.filter(Boolean))].sort(), [paths]);
   const key = useMemo(() => queryKeys.store(scope, storeId, BOARD_PHOTO_DOMAIN, 'urls', sorted.join(',')), [scope, storeId, sorted]);
-  const loadUrls = useCallback(async (): Promise<Record<string, string>> => {
-    const known = knownPhotoUrls(scope, storeId);
+  const loadUrls = useCallback(async (): Promise<PhotoUrlData> => {
+    const known = knownPhotoUrls(scope, storeId, Date.now());
     const missing = sorted.filter(path => !known[path]);
+    const fetchedAt = Date.now();
     const fetched = missing.length ? await getBoardPhotoUrls(missing) : {};
-    const urls: Record<string, string> = {};
+    const data: PhotoUrlData = {};
     for (const path of sorted) {
-      const url = fetched[path] ?? known[path];
-      if (url) urls[path] = url;
+      if (fetched[path]) data[path] = { url: fetched[path], fetchedAt };
+      else if (known[path]) data[path] = known[path];
     }
-    return urls;
+    return data;
   }, [scope, storeId, sorted]);
   const query = useQuery({
-    queryKey: key, queryFn: loadUrls, enabled: ready && sorted.length > 0, staleTime: PHOTO_URL_STALE_MS,
+    queryKey: key, queryFn: loadUrls, enabled: ready && sorted.length > 0, staleTime: photoUrlsStaleTime, select: toUrlMap,
     // 목록을 더 받아 사진이 늘어도 이미 보이던 사진이 비지 않게 한다.
     placeholderData: keepPreviousData,
   }, queryClient);
@@ -169,10 +188,29 @@ export function useBoardPhotoUrls(paths: readonly string[]): Record<string, stri
 const EMPTY_URLS: Record<string, string> = {};
 
 /**
+ * 글을 고친 뒤: 글 보기 캐시에 고친 값을 먼저 넣는다(돌아갔을 때 고치기 전 글이 보이지 않게).
+ * 떠 있는 이 글 받기는 먼저 멈춘다(늦게 온 옛 응답이 덮지 않게). 서버 값은 뒤에서 다시 받아 맞춘다.
+ */
+export async function applyBoardPostEdit(scope: string, storeId: string, postId: string, input: Omit<BoardPostInput, 'kind'>): Promise<void> {
+  const key = queryKeys.store(scope, storeId, BOARD_DOMAIN, 'post', postId);
+  await queryClient.cancelQueries({ queryKey: key, exact: true });
+  queryClient.setQueryData<BoardPostDetail>(key, post => post && {
+    ...post, title: input.title, body: input.body, audience: input.audience, is_pinned: input.isPinned, must_confirm: input.mustConfirm,
+    admin_only: input.adminOnly, allow_comments: input.allowComments, edited_at: new Date().toISOString(),
+    can_comment: input.allowComments && !post.hidden, needs_confirm: input.mustConfirm && post.needs_confirm,
+  });
+}
+
+interface BoardPostOptions {
+  /** 글을 열 때 읽음으로 적을지. 글 고치기 화면처럼 글을 '여는' 게 아닌 곳은 끈다. */
+  markRead?: boolean;
+}
+
+/**
  * S58 글 보기. 쓰기 함수는 저장에 실패하면 던진다(화면이 안내를 띄우고 적던 글은 그대로 둔다).
  * 저장에 성공하면 화면 값을 먼저 바꾸고 바로 돌아온다. 목록·요약·알림 배지와 이 글은 뒤에서 다시 받는다.
  */
-export function useBoardPost(postId: string) {
+export function useBoardPost(postId: string, { markRead: markOnOpen = true }: BoardPostOptions = {}) {
   const { scope, storeId, ready } = useBoardScope();
   const { user } = useAuth();
   const userId = user?.id ?? '';
@@ -183,7 +221,7 @@ export function useBoardPost(postId: string) {
   const markedRead = useRef<string | null>(null);
   // 화면에 머무는 동안은 자동으로 다시 받지 않는다(댓글을 쓰는 중에 목록이 바뀌지 않게). 쓰기 뒤와 당겨서 새로고침에서만 받는다.
   const loadPost = useCallback(async () => {
-    const markRead = markedRead.current !== keyId;
+    const markRead = markOnOpen && markedRead.current !== keyId;
     const post = await getBoardPost(postId, markRead);
     if (markRead) {
       markedRead.current = keyId;
@@ -194,7 +232,7 @@ export function useBoardPost(postId: string) {
       void invalidateStoreData(storeId, ['notifications']).catch(() => undefined);
     }
     return post;
-  }, [postId, scope, storeId, keyId]);
+  }, [postId, scope, storeId, keyId, markOnOpen]);
   const query = useQuery({
     queryKey: key, queryFn: loadPost, enabled, staleTime: BOARD_STALE_MS, refetchOnWindowFocus: false,
     // 쓰기 뒤 뒤에서 다시 받다 실패하면 한 번 더 조용히 받아 본다(화면은 저장된 대로 둔다).
@@ -226,8 +264,8 @@ export function useBoardPost(postId: string) {
   const setHidden = useCallback(async (hidden: boolean) => {
     assertCanWrite();
     await setBoardPostHidden(postId, hidden);
-    // 숨긴 글에는 댓글을 달 수 없다(서버 판정은 다시 받은 값으로 맞춰진다).
-    await settle(post => ({ ...post, hidden, can_comment: hidden ? false : post.can_comment }));
+    // 숨긴 글에는 댓글을 달 수 없다(서버 기준: 댓글 허용이고 숨기지 않은 글). 다시 받은 값으로 맞춰진다.
+    await settle(post => ({ ...post, hidden, can_comment: !hidden && post.allow_comments }));
   }, [postId, settle, assertCanWrite]);
   /** 글을 지운다. 이 글의 캐시는 지우고(다시 받으면 '없는 글'이 된다) 목록은 뒤에서 다시 받는다. */
   const remove = useCallback(async () => {

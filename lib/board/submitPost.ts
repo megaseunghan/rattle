@@ -33,8 +33,10 @@ export interface BoardSubmitArgs {
 
 /** 한 번에 줄이고 올리는 사진 수. 휴대폰 메모리와 연결을 생각해 셋까지만. */
 export const BOARD_PHOTO_CONCURRENCY = 3;
-/** 올리기가 끊기면 그 사진만 한 번 더 올려 본다(같은 자리에 덮어쓴다). */
+/** 올리기가 끊기면 잠깐 쉬었다가 그 사진만 한 번 더 올려 본다(같은 자리에 덮어쓴다). */
 const UPLOAD_ATTEMPTS = 2;
+export const BOARD_PHOTO_RETRY_DELAY_MS = 600;
+const wait = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms); });
 
 async function uploadOne(uri: string, path: string, index: number): Promise<void> {
   let bytes: ArrayBuffer;
@@ -45,7 +47,10 @@ async function uploadOne(uri: string, path: string, index: number): Promise<void
   }
   for (let attempt = 1; ; attempt += 1) {
     try { await uploadBoardPhotoBytes(path, bytes); return; }
-    catch { if (attempt >= UPLOAD_ATTEMPTS) throw new UserFacingError('사진을 올리지 못했어요. 연결을 확인하고 다시 시도해 주세요.'); }
+    catch {
+      if (attempt >= UPLOAD_ATTEMPTS) throw new UserFacingError('사진을 올리지 못했어요. 연결을 확인하고 다시 시도해 주세요.');
+      await wait(BOARD_PHOTO_RETRY_DELAY_MS);
+    }
   }
 }
 

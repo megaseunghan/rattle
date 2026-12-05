@@ -10,11 +10,13 @@ import { newBoardSubmitSession, submitBoardPost } from '../board/submitPost';
 import { updateBoardPost } from '../services/board';
 import { UserFacingError } from '../utils/error';
 import type { BoardPostInput } from '../types/board';
-import { refreshBoardInBackground } from './useBoard';
+import { useQueryScope } from '../query';
+import { applyBoardPostEdit, refreshBoardInBackground } from './useBoard';
 
 export function useBoardCompose() {
   const { user, store } = useAuth();
   const storeId = store?.id ?? '';
+  const queryScope = useQueryScope();
   // 화면이 살아 있는 동안 같은 요청 ID를 쓴다: 응답을 못 받아 다시 눌러도 글이 두 번 올라가지 않는다.
   const session = useRef(newBoardSubmitSession(randomUUID().toLowerCase()));
   // 글쓰기를 연 뒤 매장·계정이 바뀌었거나(휴대폰 알림을 눌러 다른 매장으로 간 경우 등) 역할 미리보기 중이면 올리지 않는다.
@@ -40,8 +42,9 @@ export function useBoardCompose() {
   const update = useCallback(async (postId: string, input: Omit<BoardPostInput, 'kind'>): Promise<void> => {
     assertSameScope();
     await updateBoardPost(postId, input);
+    await applyBoardPostEdit(queryScope, storeId, postId, input);
     refreshBoardInBackground([storeId]);
-  }, [storeId, assertSameScope]);
+  }, [storeId, queryScope, assertSameScope]);
 
   return { create, update };
 }

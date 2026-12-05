@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { notifyManager } from '@tanstack/react-query';
-import { useBoardList, useBoardPhotoUrls, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
+import { PHOTO_URL_STALE_MS, applyBoardPostEdit, useBoardList, useBoardPhotoUrls, useBoardPost, useBoardSummary } from '../../lib/hooks/useBoard';
+import { queryClient, queryKeys } from '../../lib/query/client';
 import { clearQueryData } from '../../lib/query/client';
 
 const mockList = jest.fn(), mockSummary = jest.fn(), mockGet = jest.fn(), mockConfirm = jest.fn(), mockComment = jest.fn(), mockPush = jest.fn();
-const mockDelete = jest.fn(), mockRemovePhotos = jest.fn(), mockPhotoUrls = jest.fn();
+const mockDelete = jest.fn(), mockRemovePhotos = jest.fn(), mockPhotoUrls = jest.fn(), mockHide = jest.fn();
 let mockPreview = 'self';
 let mockStore: { id: string } | null = { id: 'store-1' };
 jest.mock('expo-router', () => ({ useFocusEffect: (callback: () => void | (() => void)) => {
@@ -19,7 +20,7 @@ jest.mock('../../lib/services/board', () => ({
   createBoardComment: (...args: unknown[]) => mockComment(...args),
   requestBoardPush: (...args: unknown[]) => mockPush(...args),
   deleteBoardPost: (...args: unknown[]) => mockDelete(...args),
-  getBoardPostReaders: jest.fn(), setBoardPostHidden: jest.fn(), updateBoardComment: jest.fn(), deleteBoardComment: jest.fn(), setBoardCommentHidden: jest.fn(),
+  getBoardPostReaders: jest.fn(), setBoardPostHidden: (...args: unknown[]) => mockHide(...args), updateBoardComment: jest.fn(), deleteBoardComment: jest.fn(), setBoardCommentHidden: jest.fn(),
 }));
 jest.mock('../../lib/services/boardPhotos', () => ({ getBoardPhotoUrls: (...args: unknown[]) => mockPhotoUrls(...args), removeBoardPhotos: (...args: unknown[]) => mockRemovePhotos(...args) }));
 
@@ -188,8 +189,9 @@ test('댓글을 저장하면 다시 받기를 기다리지 않고 바로 돌아�
   let finishRefetch: (value: unknown) => void = () => undefined;
   mockGet.mockImplementation(() => new Promise(resolve => { finishRefetch = resolve; }));
   mockComment.mockResolvedValueOnce(undefined);
+  // 다시 받기(mockGet)가 아직 끝나지 않았는데 저장 함수가 끝났다 = 기다리지 않는다.
   await act(async () => { await result.current.addComment('c1', '알겠어요', null); });
-  expect(result.current.post?.comments.map(thread => thread.id)).toEqual(['c1']);
+  await waitFor(() => expect(result.current.post?.comments.map(thread => thread.id)).toEqual(['c1']));
   expect(result.current.post?.comment_count).toBe(1);
   // 뒤에서 이 글을 다시 받는다. 서버 값이 오면 그 값으로 바뀐다.
   await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
@@ -249,4 +251,75 @@ test('더 보기로 사진이 늘면 이미 받은 사진 주소는 다시 받�
   const same = renderHook(() => useBoardPhotoUrls(['set/b.jpg']));
   await waitFor(() => expect(same.result.current).toEqual({ 'set/b.jpg': 'https://signed/b' }));
   expect(mockPhotoUrls).toHaveBeenCalledTimes(2);
+});
+
+test('앞 댓글의 다시 받기가 늦게 와도 방금 올린 댓글을 덮지 않는다', async () => {
+  mockGet.mockResolvedValue(detail);
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).toEqual(detail));
+  // 댓글 1 뒤의 다시 받기는 옛 값(댓글 1만)을 늦게 돌려준다.
+  let finishStale: (value: unknown) => void = () => undefined;
+  mockGet.mockImplementationOnce(() => new Promise(resolve => { finishStale = resolve; }));
+  mockComment.mockResolvedValue(undefined);
+  await act(async () => { await result.current.addComment('c1', '하나', null); });
+  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+  const both = { ...detail, comment_count: 2, comments: ['c1', 'c2'].map(id => ({ id, state: 'visible', body: id, replies: [] })) };
+  mockGet.mockResolvedValue(both);
+  await act(async () => { await result.current.addComment('c2', '둘', null); });
+  await waitFor(() => expect(result.current.post).toEqual(both));
+  await act(async () => { finishStale({ ...detail, comment_count: 1, comments: [{ id: 'c1', state: 'visible', body: 'c1', replies: [] }] }); });
+  await act(async () => { await Promise.resolve(); });
+  expect(result.current.post).toEqual(both);
+});
+
+test('숨긴 글을 되돌리면 댓글 허용 글은 바로 댓글을 달 수 있다', async () => {
+  const hiddenPost = { ...detail, hidden: true, allow_comments: true, can_comment: false };
+  mockGet.mockResolvedValue(hiddenPost);
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).toEqual(hiddenPost));
+  mockGet.mockImplementation(() => new Promise(() => undefined));
+  mockHide.mockResolvedValue(undefined);
+  await act(async () => { await result.current.setHidden(false); });
+  await waitFor(() => expect(result.current.post).toEqual(expect.objectContaining({ hidden: false, can_comment: true })));
+});
+
+test('고치기 화면처럼 읽음 표시를 끈 곳은 글을 받아도 읽음으로 적지 않는다', async () => {
+  mockGet.mockResolvedValue(detail);
+  const { result } = renderHook(() => useBoardPost('p1', { markRead: false }));
+  await waitFor(() => expect(result.current.post).toEqual(detail));
+  expect(mockGet).toHaveBeenCalledWith('p1', false);
+});
+
+test('글을 고치면 글 보기 캐시에 고친 값이 먼저 들어간다', async () => {
+  mockGet.mockResolvedValue({ ...detail, allow_comments: true, can_comment: true, hidden: false });
+  const { result } = renderHook(() => useBoardPost('p1'));
+  await waitFor(() => expect(result.current.post).not.toBeNull());
+  const scope = queryClient.getQueryCache().findAll({ queryKey: ['rattle'] }).find(query => query.queryKey[3] === 'board' && query.queryKey[4] === 'post')!.queryKey[1] as string;
+  await act(async () => {
+    await applyBoardPostEdit(scope, 'store-1', 'p1', { title: '고친 제목', body: '고친 본문', audience: 'all', isPinned: true, mustConfirm: false, adminOnly: false, allowComments: false });
+  });
+  await waitFor(() => expect(result.current.post).toEqual(expect.objectContaining({ title: '고친 제목', body: '고친 본문', is_pinned: true, allow_comments: false, can_comment: false, needs_confirm: false })));
+  expect(result.current.post?.edited_at).toEqual(expect.any(String));
+  expect(queryClient.getQueryData(queryKeys.store(scope, 'store-1', 'board', 'post', 'p1'))).toEqual(result.current.post);
+});
+
+test('빌려 온 사진 주소는 처음 받은 시각으로 만료를 따진다(30분이 지나면 다시 받는다)', async () => {
+  const start = Date.now();
+  let now = start;
+  const clock = jest.spyOn(Date, 'now').mockImplementation(() => now);
+  try {
+    mockPhotoUrls.mockImplementation(async (paths: string[]) => Object.fromEntries(paths.map(path => [path, `https://signed/${path}@${now}`])));
+    const a = renderHook(() => useBoardPhotoUrls(['set/a.jpg']));
+    await waitFor(() => expect(a.result.current['set/a.jpg']).toBe(`https://signed/set/a.jpg@${start}`));
+    now = start + 25 * 60_000;
+    const b = renderHook(() => useBoardPhotoUrls(['set/a.jpg', 'set/b.jpg']));
+    await waitFor(() => expect(Object.keys(b.result.current)).toHaveLength(2));
+    expect(mockPhotoUrls).toHaveBeenLastCalledWith(['set/b.jpg']);
+    now = start + PHOTO_URL_STALE_MS + 20 * 60_000;
+    const c = renderHook(() => useBoardPhotoUrls(['set/a.jpg', 'set/b.jpg', 'set/c.jpg']));
+    await waitFor(() => expect(Object.keys(c.result.current)).toHaveLength(3));
+    // a는 50분 전에 받은 주소라 빌리지 않고 다시 받는다. b는 25분 전이라 빌린다.
+    expect(mockPhotoUrls).toHaveBeenLastCalledWith(['set/a.jpg', 'set/c.jpg']);
+    expect(c.result.current['set/b.jpg']).toBe(`https://signed/set/b.jpg@${start + 25 * 60_000}`);
+  } finally { clock.mockRestore(); }
 });
