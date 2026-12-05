@@ -27,15 +27,17 @@ interface PhotoCardProps {
   busy: boolean;
   onPick: (source: 'library' | 'camera') => void;
   onRemove: (uri: string) => void;
+  /** 최대 장수. 기본은 게시판 10장(FAQ는 5장). */
+  max?: number;
 }
 
-export function BoardPhotoCard({ uris, busy, onPick, onRemove }: PhotoCardProps) {
-  const full = uris.length >= BOARD_PHOTO_MAX;
+export function BoardPhotoCard({ uris, busy, onPick, onRemove, max = BOARD_PHOTO_MAX }: PhotoCardProps) {
+  const full = uris.length >= max;
   const disabled = busy || full;
   return <BoardCard style={styles.photoCard}>
     <View style={styles.photoHead}>
       <Text style={styles.photoTitle}>사진</Text>
-      <Text style={styles.photoCount} accessibilityLabel={`사진 ${uris.length}장, 최대 ${BOARD_PHOTO_MAX}장`}>{uris.length} / {BOARD_PHOTO_MAX}</Text>
+      <Text style={styles.photoCount} accessibilityLabel={`사진 ${uris.length}장, 최대 ${max}장`}>{uris.length} / {max}</Text>
     </View>
     <View style={styles.sources}>
       {(['library', 'camera'] as const).map(source => <Pressable key={source} accessibilityRole="button" disabled={disabled}
