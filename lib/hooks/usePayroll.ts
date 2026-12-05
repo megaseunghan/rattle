@@ -18,6 +18,19 @@ import { Employee, Payroll } from '../../types';
 import { getWageHistory } from '../services/wageHistory';
 import { buildRegularWageSnapshot, regularSnapshotGross, regularSnapshotNonTaxable } from '../utils/regularWages';
 import { probationDayFactor } from '../services/payroll';
+import { getDeductedDates } from '../services/payrollClose';
+
+/** 공제 날짜가 그 달 재직 날짜에 없으면(입사 전·퇴사 뒤) 계산을 멈추고 다시 확인하게 한다. */
+function buildSnapshotWithDeductions(employee: Employee, history: Parameters<typeof buildRegularWageSnapshot>[1], yearMonth: string, deductedDates: string[]) {
+  try {
+    return buildRegularWageSnapshot(employee, history, yearMonth, probationDayFactor(employee), deductedDates.length ? { deductedDates } : undefined);
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('INVALID_DEDUCTED_DATE')) {
+      throw new UserFacingError('근무하지 않는 날에 공제가 있어요. 급여 마감에서 쉰 날 답을 다시 확인해 주세요.');
+    }
+    throw error;
+  }
+}
 
 type PayrollKey = readonly unknown[];
 
@@ -62,9 +75,11 @@ export function usePayroll(yearMonth: string, active = false) {
     setCalculating(employee.id);
     try {
       // Recalculation is explicit; the stored timeline never follows later employee edits.
-      const history = await getWageHistory(employee.id);
+      // 쉰 날 답에서 '하루치 빼기'를 고른 날(deduct_pay)은 그 날짜를 스냅샷에서 공제한다(docs/intent/결원-대타-주휴-인건비.md).
+      // 직전 달 고용보험 가입 여부(calculatePayroll의 coveredLastMonth)는 2027 규칙 값이 아직 비어 있어 연결하지 않는다.
+      const [history, deductedDates] = await Promise.all([getWageHistory(employee.id), getDeductedDates(employee.id, yearMonth)]);
       if (currentKey.current !== key) throw new UserFacingError('선택한 매장과 권한을 다시 확인해주세요.');
-      const snapshot = buildRegularWageSnapshot(employee, history, yearMonth, probationDayFactor(employee));
+      const snapshot = buildSnapshotWithDeductions(employee, history, yearMonth, deductedDates);
       const result = { ...await calculatePayroll({ ...employee, non_taxable: regularSnapshotNonTaxable(snapshot) }, undefined, yearMonth, regularSnapshotGross(snapshot)), regular_wage_snapshot: snapshot };
       if (currentKey.current !== key) throw new UserFacingError('선택한 매장과 권한을 다시 확인해주세요.');
       const saved = await upsertPayroll(store.id, employee.id, yearMonth, result);

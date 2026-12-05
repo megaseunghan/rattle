@@ -2,7 +2,7 @@
  * S22 급여 마감 화면의 순수 계산(의도 docs/intent/급여-마감-화면.md).
  * 화면 상태(단계·합계·빠진 것)와 공제 항목 표시 규칙만 둔다. 서버 호출과 금액 계산식은 lib/services/payroll.ts가 맡는다.
  */
-import type { Employee, Payroll } from '../../types';
+import type { AnsweredRestDay, Employee, EmploymentType, Payroll, PayrollCloseGaps } from '../../types';
 import { deductionMode, type DeductionMode } from './incomeType';
 import type { PayrollDeductions } from '../services/payroll';
 
@@ -53,12 +53,31 @@ export function editedKeys(saved: PayrollDeductions, expected: PayrollDeductions
 }
 
 export interface CloseRow { employee: Employee; payroll: Payroll }
-export interface GapRow { employee: Employee; kind: 'regular_slip' | 'part_minutes' }
+
+/** 명세가 없거나(정규직) 근무시간이 빈(파트타이머) 사람. */
+export interface SlipGapRow { kind: 'regular_slip' | 'part_minutes'; employee: Employee }
+/** 퇴근을 안 찍은 날(파트타이머). 채우기 전에는 정산할 수 없다. */
+export interface OpenPunchGapRow { kind: 'open_punch'; employee: Employee; work_date: string; clock_in_at: string; punch_id: string }
+/** 근무표에 있는데 기록이 없는 날. 답하기 전에는 정산할 수 없다. */
+export interface RestDayGapRow { kind: 'rest_day'; employee: Employee; work_date: string; start_time: string | null; end_time: string | null }
+/** 한 사람의 빠진 것(모든 줄에 employee가 있다). */
+export type GapRow = SlipGapRow | OpenPunchGapRow | RestDayGapRow;
+/** 근무표에 있던 사람이 모두 기록이 없는 날: 한 줄로 묶어 한 번만 답한다. 한 사람이 아니라 employee 대신 employees가 있다. */
+export interface StoreClosedGapRow { kind: 'store_closed_day'; work_date: string; employees: Employee[] }
+/** 급여 마감 1단계의 모든 줄. */
+export type CloseGapRow = GapRow | StoreClosedGapRow;
+
+/** 그 달에 재직한 날이 있는지: 재직자, 또는 마지막 근무일이 그 달 1일 이후인 퇴사자. 마지막 근무일이 없는 예전 퇴사자는 보지 않는다. */
+function employedInMonth(employee: Employee, yearMonth: string): boolean {
+  if (employee.resigned_on != null) return employee.resigned_on >= `${yearMonth}-01`;
+  return employee.is_active;
+}
 
 /**
- * 빠진 것: 명세가 없는 재직자(정규직은 명세 작성, 파트타이머는 근무시간 입력) + 근무 분이 비어 있는 파트타이머 명세.
- * 0분은 입력 완료로 본다. 퇴사자는 명세가 없어도 빠진 것으로 보지 않는다.
+ * 빠진 것: 그 달에 재직한 날이 있는데 명세가 없는 사람(정규직은 명세 작성, 파트타이머는 근무시간 입력) + 근무 분이 비어 있는 파트타이머 명세.
+ * 0분은 입력 완료로 본다. 마지막 근무일이 그 달 전이거나 없는 퇴사자는 명세가 없어도 빠진 것으로 보지 않는다.
  * 작성 행은 빠진 것이 아닌 명세만 둔다(근무 분이 빈 명세의 금액은 합계에 넣지 않는다).
+ * 서버가 찾는 빠진 것(퇴근 없는 날·쉰 날)은 serverCloseGapRows로 따로 만든다.
  */
 export function splitCloseRows(employees: Employee[], payrolls: Payroll[], yearMonth: string): { rows: CloseRow[]; gaps: GapRow[] } {
   const monthPayrolls = payrolls.filter(p => p.year_month === yearMonth);
@@ -68,21 +87,109 @@ export function splitCloseRows(employees: Employee[], payrolls: Payroll[], yearM
   for (const employee of employees) {
     const payroll = byEmployee.get(employee.id);
     const isPart = employee.employment_type === 'part_time';
+    const employed = employedInMonth(employee, yearMonth);
     if (!payroll) {
-      if (employee.is_active) gaps.push({ employee, kind: isPart ? 'part_minutes' : 'regular_slip' });
+      if (employed) gaps.push({ employee, kind: isPart ? 'part_minutes' : 'regular_slip' });
       continue;
     }
-    // 기존 getPayrollSettlementGaps와 같이 근무 분 미입력도 재직자만 빠진 것으로 본다(퇴사자 명세는 정산을 막지 않는다).
-    if (isPart && employee.is_active && payroll.worked_minutes == null) { gaps.push({ employee, kind: 'part_minutes' }); continue; }
+    // 근무 분 미입력도 그 달 재직한 사람만 빠진 것으로 본다(예전 퇴사자 명세는 정산을 막지 않는다).
+    if (isPart && employed && payroll.worked_minutes == null) { gaps.push({ employee, kind: 'part_minutes' }); continue; }
     rows.push({ employee, payroll });
   }
   return { rows, gaps };
 }
 
+export interface ServerCloseGapResult {
+  /** 퇴근 없는 날 → 매장이 쉰 날·쉰 날(날짜순) */
+  rows: CloseGapRow[];
+  /** 이미 답한 쉰 날('바꾸기'용) */
+  answered: (AnsweredRestDay & { employee: Employee })[];
+  /** 직원 목록에 없어 줄로 만들지 못한 사람(숨기지 않고 화면이 다시 불러오게 한다) */
+  unknownEmployeeIds: string[];
+}
+
+const dayKey = (employeeId: string, date: string) => `${employeeId}:${date}`;
+const GAP_ORDER: Record<CloseGapRow['kind'], number> = { regular_slip: 0, part_minutes: 0, open_punch: 1, store_closed_day: 2, rest_day: 2 };
+function gapSortKey(gap: CloseGapRow): string {
+  const sub = gap.kind === 'store_closed_day' ? '0' : `1${gap.employee.name}`;
+  return `${GAP_ORDER[gap.kind]}|${'work_date' in gap ? gap.work_date : ''}|${sub}`;
+}
+
+/**
+ * get_payroll_close_gaps 결과를 1단계 줄로 바꾼다.
+ * - 퇴근 없는 날은 파트타이머만(정규직은 출퇴근이 급여에 쓰이지 않아 정산을 막지 않는다).
+ * - 매장이 쉰 날 후보는 한 줄로 묶고, 그날 그 사람들의 쉰 날 줄은 따로 만들지 않는다.
+ * - 이미 답한 날은 쉰 날 줄에서 뺀다.
+ */
+export function serverCloseGapRows(gaps: PayrollCloseGaps, employees: readonly Employee[]): ServerCloseGapResult {
+  const byId = new Map(employees.map(e => [e.id, e]));
+  const unknown = new Set<string>();
+  const find = (id: string): Employee | null => { const e = byId.get(id); if (!e) unknown.add(id); return e ?? null; };
+  const rows: CloseGapRow[] = [];
+  for (const punch of gaps.open_punches) {
+    const employee = find(punch.employee_id);
+    if (employee?.employment_type === 'part_time') {
+      rows.push({ kind: 'open_punch', employee, work_date: punch.work_date, clock_in_at: punch.clock_in_at, punch_id: punch.punch_id });
+    }
+  }
+  const folded = new Set<string>();
+  for (const candidate of gaps.store_closed_candidates) {
+    const members = candidate.employee_ids.map(find).filter((e): e is Employee => e !== null);
+    candidate.employee_ids.forEach(id => folded.add(dayKey(id, candidate.work_date)));
+    if (members.length > 0) rows.push({ kind: 'store_closed_day', work_date: candidate.work_date, employees: members });
+  }
+  const answeredKeys = new Set(gaps.answered.map(a => dayKey(a.employee_id, a.work_date)));
+  for (const day of gaps.rest_days) {
+    const key = dayKey(day.employee_id, day.work_date);
+    if (folded.has(key) || answeredKeys.has(key)) continue;
+    const employee = find(day.employee_id);
+    if (employee) rows.push({ kind: 'rest_day', employee, work_date: day.work_date, start_time: day.start_time, end_time: day.end_time });
+  }
+  const answered = gaps.answered.flatMap(a => { const employee = find(a.employee_id); return employee ? [{ ...a, employee }] : []; });
+  return { rows: [...rows].sort((a, b) => gapSortKey(a).localeCompare(gapSortKey(b))), answered, unknownEmployeeIds: [...unknown].sort() };
+}
+
+/** 1단계 전체 줄: 명세가 빠진 사람 다음에 서버가 찾은 줄. */
+export function mergeCloseGaps(slipGaps: readonly GapRow[], serverRows: readonly CloseGapRow[]): CloseGapRow[] {
+  return [...slipGaps, ...serverRows];
+}
+
+/** 목록 key: 한 사람에게 여러 날이 있어도 겹치지 않는다. */
+export function closeGapKey(gap: CloseGapRow): string {
+  if (gap.kind === 'store_closed_day') return `store_closed_day:${gap.work_date}`;
+  if (gap.kind === 'open_punch') return `open_punch:${gap.punch_id}`;
+  if (gap.kind === 'rest_day') return `rest_day:${gap.employee.id}:${gap.work_date}`;
+  return `${gap.kind}:${gap.employee.id}`;
+}
+
+export interface CloseGapSummary {
+  total: number;
+  slips: number;
+  openPunches: number;
+  restDays: number;
+  storeClosedDays: number;
+  /** 서버가 정산을 막는 줄(퇴근 없는 날·답 안 한 쉰 날·매장이 쉰 날) */
+  settleBlocking: number;
+}
+
+export function closeGapSummary(gaps: readonly CloseGapRow[]): CloseGapSummary {
+  const count = (kinds: CloseGapRow['kind'][]) => gaps.filter(g => kinds.includes(g.kind)).length;
+  const openPunches = count(['open_punch']);
+  const restDays = count(['rest_day']);
+  const storeClosedDays = count(['store_closed_day']);
+  return { total: gaps.length, slips: count(['regular_slip', 'part_minutes']), openPunches, restDays, storeClosedDays,
+    settleBlocking: openPunches + restDays + storeClosedDays };
+}
+
+/** '승인한 결근'의 기본 유급 여부: 파트타이머 무급, 정규직 유급('바꾸기'에서만 반대로). */
+export function restDayDefaultPaid(employmentType: EmploymentType): boolean {
+  return employmentType !== 'part_time';
+}
+
 export type CloseStep = 1 | 2 | 3 | 'done';
 
 /** 빠진 것이 있으면 1단계, 모두 정산했으면 완료, 아니면 고른 단계(기본 2, 일부만 정산된 달은 3). */
-export function currentStep(rows: CloseRow[], gaps: GapRow[], chosen: 2 | 3 | null): CloseStep {
+export function currentStep(rows: CloseRow[], gaps: readonly CloseGapRow[], chosen: 2 | 3 | null): CloseStep {
   if (gaps.length > 0) return 1;
   if (rows.length > 0 && rows.every(r => r.payroll.is_settled)) return 'done';
   if (chosen) return chosen;

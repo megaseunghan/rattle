@@ -8,7 +8,7 @@ import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import type { AppNotification } from '../../types';
 import { AppIcon } from '../icons/AppIcon';
-const categories = { attendance: '출퇴근', stock: '재고', sales: '매출', members: '매장 참여', board: '게시판' };
+const categories = { attendance: '출퇴근', stock: '재고', sales: '매출', members: '매장 참여', board: '게시판', schedule: '근무' };
 /** S20 소식 줄 아이콘(확정 시안 2026-12-03): 종류마다 한 가지 모양·색. */
 type IconName = Parameters<typeof AppIcon>[0]['name'];
 function iconOf(item: Pick<AppNotification, 'category' | 'type'>): { name: IconName; bg: string; fg: string } {

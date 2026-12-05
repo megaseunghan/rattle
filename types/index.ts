@@ -347,6 +347,12 @@ export interface Employee {
   dependents: number;
   is_active: boolean;
   created_at: string;
+  /** 수습 조건: 계약이 1년 이상인지. null·없음 = 답하지 않음(서버 적용 전에는 칸이 없다) */
+  probation_contract_1y?: boolean | null;
+  /** 수습 조건: 설거지·주방 보조 같은 단순 업무만 하는지. null·없음 = 답하지 않음 */
+  probation_simple_labor?: boolean | null;
+  /** 마지막 근무일('YYYY-MM-DD'). 퇴사 처리한 시각(resigned_at)과 뜻이 다르다 */
+  resigned_on?: string | null;
 }
 
 // 급여 이력 (effective_date 기준 시급/월급 변경 보존)
@@ -392,6 +398,21 @@ export interface Payroll {
   updated_at?: string;
   updated_by?: string | null;
   created_at: string;
+  // ↓ 결원·대타·주휴(docs/intent/결원-대타-주휴-인건비.md). 서버 적용 전에는 칸이 없으므로 모두 선택 칸이다.
+  /** 사장님이 확인해서 더한 주휴수당. null = 아직 더하지 않음(0원과 다르다) */
+  weekly_rest_pay?: number | null;
+  /** 더할 때의 주별 내역 */
+  weekly_rest_snapshot?: WeeklyRestWeek[] | null;
+  weekly_rest_confirmed_by?: string | null;
+  weekly_rest_confirmed_at?: string | null;
+  /** 서버 계산과 다른 금액으로 고쳐서 더했는지 */
+  weekly_rest_edited?: boolean;
+  /** 유급으로 승인한 결근 금액(파트타이머) */
+  paid_absence_pay?: number;
+  /** 명세를 만든 때의 그 달 날짜별 예외(대타·결근·공제) 복사본 */
+  absence_snapshot?: AbsenceSnapshotEntry[] | null;
+  /** 처음 정산한 때. 정산이 풀려도 남는다('마감한 달' 판정용) */
+  first_settled_at?: string | null;
 }
 
 export interface DailyWorkSnapshot {
@@ -402,6 +423,10 @@ export interface DailyWorkSnapshot {
   applied_hourly_wage: number;
   gross: number;
   status: 'pending' | 'approved' | 'rejected';
+  /** 찍힌 분(휴게를 빼기 전). 휴게 설정 전 기록은 없다 */
+  raw_minutes?: number | null;
+  /** 휴게 규칙으로 뺀 분. worked_minutes = raw_minutes − break_minutes */
+  break_minutes?: number;
 }
 export interface DailyWorkRecord extends DailyWorkSnapshot {
   store_id: string;
@@ -411,6 +436,215 @@ export interface DailyWorkRecord extends DailyWorkSnapshot {
   reviewed_by: string | null;
   review_note: string | null;
   updated_at: string;
+  /** '휴게 못 줬어요'를 누른 날 */
+  break_waived?: boolean;
+}
+
+// ─── 결원·대타·주휴 서버 함수 계약(docs/intent/결원-대타-주휴-인건비.md) ─────────────
+/** 날짜별 근무표 예외 종류: 대타로 쉼 / 대타 근무 / 승인한 결근 / 무단결근 / 매장이 쉰 날 */
+export type ScheduleDayExceptionKind = 'cover_out' | 'cover_in' | 'absence_approved' | 'absence_unexcused' | 'store_closed';
+
+/** get_store_day_exceptions 한 줄. 동료에게는 cover_out·cover_in만 온다. */
+export interface ScheduleDayException {
+  employee_id: string;
+  employee_name: string;
+  work_date: string;
+  kind: ScheduleDayExceptionKind;
+  start_time: string | null;   // 'HH:mm:ss' (답한 때의 근무표 복사)
+  end_time: string | null;
+  counterpart_name: string | null;
+}
+
+/** payroll.absence_snapshot 한 줄: 명세를 만든 때의 예외 복사본 */
+export interface AbsenceSnapshotEntry {
+  id: string;
+  employee_id: string;
+  work_date: string;
+  kind: ScheduleDayExceptionKind;
+  is_paid: boolean | null;
+  deduct_pay: boolean;
+  deduct_amount: number | null;
+  start_time: string | null;
+  end_time: string | null;
+}
+
+export type ShiftCoverStatus = 'open' | 'accepted' | 'cancelled' | 'expired';
+
+/** get_my_shift_cover_state.mine: 내가 낸 대타 요청 */
+export interface MyShiftCoverRequest {
+  id: string;
+  work_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  status: ShiftCoverStatus;
+  accepted_by_name: string | null;
+}
+
+/** get_my_shift_cover_state.open_for_me: 내가 받을 수 있는 대타 요청 */
+export interface OpenShiftCoverRequest {
+  id: string;
+  work_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  requester_name: string;
+}
+
+export interface ShiftCoverState {
+  mine: MyShiftCoverRequest[];
+  open_for_me: OpenShiftCoverRequest[];
+}
+
+/** accept_shift_cover 결과 */
+export interface ShiftCoverAcceptResult {
+  request_id: string;
+  work_date: string;
+  start_time: string | null;
+  end_time: string | null;
+  requester_name: string;
+}
+
+export type BreakPayType = 'hourly' | 'monthly';
+
+/** get_store_break_rules 한 줄(지금 적용되는 것만). 분은 0~180 */
+export interface StoreBreakRule {
+  pay_type: BreakPayType;
+  enabled: boolean;
+  min4_minutes: number;
+  min8_minutes: number;
+  effective_from: string;
+}
+
+export interface PayrollCloseOpenPunch {
+  employee_id: string;
+  work_date: string;
+  clock_in_at: string;
+  punch_id: string;
+}
+
+export interface PayrollCloseRestDay {
+  employee_id: string;
+  work_date: string;
+  start_time: string | null;
+  end_time: string | null;
+}
+
+export interface PayrollCloseStoreClosedCandidate {
+  work_date: string;
+  employee_ids: string[];
+}
+
+/** 쉰 날에 할 수 있는 답(매장이 쉰 날은 answer_store_closed_day로 따로 답한다) */
+export type RestDayAnswerKind = 'absence_approved' | 'absence_unexcused';
+
+/** get_payroll_close_gaps.answered: 이미 답한 쉰 날 */
+export interface AnsweredRestDay {
+  id: string;
+  employee_id: string;
+  work_date: string;
+  kind: RestDayAnswerKind | 'store_closed';
+  is_paid: boolean | null;
+  deduct_pay: boolean;
+  deduct_amount: number | null;
+  start_time: string | null;
+  end_time: string | null;
+}
+
+/** get_payroll_close_gaps 결과 */
+export interface PayrollCloseGaps {
+  open_punches: PayrollCloseOpenPunch[];
+  rest_days: PayrollCloseRestDay[];
+  store_closed_candidates: PayrollCloseStoreClosedCandidate[];
+  answered: AnsweredRestDay[];
+}
+
+/** answer_rest_day 결과 */
+export interface RestDayAnswer {
+  id: string;
+  kind: RestDayAnswerKind;
+  is_paid: boolean | null;
+  deduct_pay: boolean;
+  deduct_amount: number | null;
+}
+
+/** 주휴 '약속한 시간'을 어디서 가져왔는지: 근무표 / 직원 정보의 주 근무시간 / 실제 근무 */
+export type WeeklyRestBasis = 'schedule' | 'contract' | 'actual';
+/** 주휴 결과 이유 */
+export type WeeklyRestReason = 'ok' | 'under_15h' | 'unexcused_absence' | 'no_work' | 'left_before_week_end' | 'included_in_wage';
+
+/** 주휴 주별 내역(서버 계산) */
+export interface WeeklyRestWeek {
+  week_start: string;
+  week_end: string;
+  promised_minutes: number;
+  basis: WeeklyRestBasis;
+  reason: WeeklyRestReason;
+  hourly_wage: number | null;
+  amount: number;
+}
+
+/** get_weekly_rest_estimates 한 사람 */
+export interface WeeklyRestEstimate {
+  employee_id: string;
+  /** 그 달 명세. 없으면 더할 수 없다 */
+  payroll_id: string | null;
+  total: number;
+  confirmed: boolean;
+  confirmed_amount: number | null;
+  edited: boolean;
+  weeks: WeeklyRestWeek[];
+}
+
+/** get_payroll_close_notices 결과. 5인 이상 안내·상시 근로자는 해당할 때만 온다(아니면 null) */
+export interface PayrollCloseNotices {
+  five_or_more: null | {
+    holiday_scheduled: { count: number; names: string[] };
+    over_promised_weeks: { count: number; items: { name: string; week_start: string; week_end: string }[] };
+    long_or_night_days: { count: number };
+  };
+  headcount: null | {
+    setting: HeadcountClass | null;
+    store_avg: number | null;
+    /** 사장님에게만 온다(점장이면 null) */
+    owner_total_avg: number | null;
+    owner_store_count: number | null;
+  };
+}
+
+/** get_headcount_reference 결과 */
+export interface HeadcountReference {
+  store_avg: number | null;
+  owner_total_avg: number | null;
+  owner_store_count: number | null;
+}
+
+export type PayReductionStatus = 'pending' | 'confirmed' | 'declined' | 'admin_recorded' | 'cancelled';
+
+/** get_pay_reduction_requests 한 줄: 마감한 달 급여가 줄어드는 정정의 직원 확인 */
+export interface PayReductionRequest {
+  id: string;
+  employee_id: string;
+  employee_name: string;
+  work_date: string;
+  before_minutes: number;
+  after_minutes: number;
+  before_gross: number;
+  after_gross: number;
+  reason: string | null;
+  status: PayReductionStatus;
+  requested_at: string;
+  is_mine: boolean;
+}
+
+/** review_attendance_correction_v2 / record_manual_attendance_v2 결과 */
+export interface AttendanceChangeResult {
+  /** applied = 바로 반영 / confirm_required = 직원 확인이 필요해 아무것도 바꾸지 않음 / confirm_sent = 확인 요청을 보냄 */
+  status: 'applied' | 'confirm_required' | 'confirm_sent';
+  applied_punch_id: string | null;
+  confirmation_id: string | null;
+  before_minutes: number | null;
+  after_minutes: number | null;
+  before_gross: number | null;
+  after_gross: number | null;
 }
 export interface DailyWorkHistory {
   id: string;
@@ -571,7 +805,13 @@ export interface ManualSale {
 }
 
 // 알림 센터 (화면 38/52)
-export type NotificationCategory = 'attendance' | 'stock' | 'sales' | 'members' | 'board';
+export type NotificationCategory = 'attendance' | 'stock' | 'sales' | 'members' | 'board' | 'schedule';
+
+/**
+ * category 'schedule' 알림 종류: 대타를 구해요 / 대타를 수락했어요 / 대타가 정해졌어요(사장·점장) /
+ * 급여 정정을 확인해 주세요(직원) / 동의하지 않았어요(사장·점장)
+ */
+export type ScheduleNotificationType = 'cover_requested' | 'cover_accepted' | 'cover_filled' | 'pay_change_requested' | 'pay_change_declined';
 
 export interface HomeAlert {
   key: string;

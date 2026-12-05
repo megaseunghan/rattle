@@ -216,7 +216,9 @@ await db.exec('DROP TRIGGER "A_early" ON public.payroll');
 // 점장 직접 되돌리기 우회로가 될 수 있으므로, 목록이 바뀌면 이 가드를 다시 검토하고 여기를 고친다.
 const PAYROLL_WRITERS = {'20261016_manual_work_minutes.sql':2,'20261019_payroll_submissions.sql':1,'20261027011000_daily_work_snapshots.sql':3,
   '20261117170000_manager_rpc_policy.sql':3,'20261118120000_qr_attendance_daily_work.sql':1,'20261118140000_attendance_auto_apply.sql':1,
-  '20261119130000_attendance_kind_corrections.sql':1};
+  '20261119130000_attendance_kind_corrections.sql':1,
+  // 휴게: 일별 근무 자동 반영 재정의의 정산 해제 1문(기존과 같음). '휴게 못 줬어요'는 사장·본인 아닌 점장만 불러 점장 본인 우회로가 아니다.
+  '20261206120000_break_rules.sql':1};
 const writers = {};
 for (const name of (await readdir(dir)).filter(name => name.endsWith('.sql')).sort()) {
   const text = await migration(name);

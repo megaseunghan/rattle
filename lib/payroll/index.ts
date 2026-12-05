@@ -7,3 +7,5 @@ export * from './dailyWorker';
 export * from './minimumWage';
 export * from './weeklyRest';
 export * from './employerEstimate';
+export * from './duration';
+export * from './breakRule';

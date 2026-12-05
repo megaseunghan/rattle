@@ -7,7 +7,8 @@ import {
 
 const tables: RateTables = {
   insurance: [{ version: 'T-v1', from: '2026-01-01', to: '2026-12-31', pensionEmployee: 0.0475,
-    healthEmployee: 0.03595, longTermCareOfHealth: 0.1314, employmentEmployee: 0.009, sources: [] }],
+    healthEmployee: 0.03595, longTermCareOfHealth: 0.1314, employmentEmployee: 0.009,
+    employmentRule: { kind: 'weekly_minutes', min: 900 }, sources: [] }],
   pensionBounds: [
     { from: '2025-07-01', to: '2026-06-30', min: 400_000, max: 6_370_000, sources: [] },
     { from: '2026-07-01', to: '2027-06-30', min: 410_000, max: 6_590_000, sources: [] },

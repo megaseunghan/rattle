@@ -7,6 +7,10 @@ import { supabase } from '../supabase';
 import { STORE_ACCESS_CACHE_DOMAINS } from './storeAccess';
 import { invalidateCachedStore } from './cacheInvalidation';
 import { attendancePreflight, AttendanceCallOptions, AttendanceResult, executeAttendance } from './attendanceTransport';
+import type { AttendanceChangeResult } from '../../types';
+import type { CorrectionReviewV2Args, ManualAttendanceV2Args } from '../types/payrollAbsence';
+import { isFunctionMissing } from './absenceRpc';
+import { ATTENDANCE_CHANGE_DOMAINS } from '../query/absenceKeys';
 
 /** 훅은 queryKeys.store(scope, storeId, domain, ...)의 domain에 이 값을 쓴다. 비밀값은 키/캐시에 넣지 않는다. */
 export const ATTENDANCE_CACHE_DOMAINS = {
@@ -69,6 +73,44 @@ export const requestAttendanceCorrection = (args: AttendanceRpcArgs<'request_att
 /** 승인 시 출근·짝 퇴근 2개가 대체될 수 있다. 요청·이력·직원 기간 목록을 함께 재조회하며 한 행만 낙관 갱신하지 않는다. */
 export const reviewAttendanceCorrection = (args: AttendanceRpcArgs<'review_attendance_correction'>, options?: AttendanceCallOptions) => authRpc('review_attendance_correction', args, options);
 export const cancelAttendanceCorrection = (args: AttendanceRpcArgs<'cancel_attendance_correction'>, options?: AttendanceCallOptions) => authRpc('cancel_attendance_correction', args, options);
+
+// ─── v2: 마감한 달 급여가 줄면 직원 확인(20261206140000 예정, docs/intent/결원-대타-주휴-인건비.md 「마감 뒤 정정」) ───
+/** not_ready: 서버에 v2가 아직 없어 아무것도 바뀌지 않았다(기존 v1 함수는 그대로 쓸 수 있다). */
+export type AttendanceChangeV2Result = AttendanceResult<AttendanceChangeResult> | { status: 'not_ready' };
+const CHANGE_STATUSES = new Set(['applied', 'confirm_required', 'confirm_sent']);
+function validChange(data: unknown): boolean {
+  const value = data as Partial<AttendanceChangeResult> | null;
+  return !!value && typeof value === 'object' && CHANGE_STATUSES.has(String(value.status));
+}
+type RpcResponse = { data: unknown; error: unknown };
+type RpcBuilder = PromiseLike<RpcResponse> & { abortSignal?: (signal: AbortSignal) => PromiseLike<RpcResponse> };
+/** 서버에 함수가 없음(PGRST202)을 알아채되, 시간 초과·취소 때 요청을 끊을 수 있게 abortSignal은 그대로 넘긴다. */
+function tapMissing(name: string, args: Record<string, unknown>, onMissing: () => void) {
+  const builder = supabase.rpc(name, args) as unknown as RpcBuilder;
+  const tap = (response: RpcResponse) => { if (isFunctionMissing(response.error)) onMissing(); return response; };
+  const request: RpcBuilder = { then: (ok, fail) => builder.then(tap).then(ok, fail) };
+  if (builder.abortSignal) request.abortSignal = signal => builder.abortSignal!(signal).then(tap);
+  return request as never;
+}
+async function changeRpc(name: string, args: Record<string, unknown>, storeId: string | undefined, options?: AttendanceCallOptions): Promise<AttendanceChangeV2Result> {
+  let missing = false;
+  const result = await executeAttendance<AttendanceChangeResult>(() => tapMissing(name, args, () => { missing = true; }), options, validChange);
+  if (missing) return { status: 'not_ready' };
+  // confirm_required는 아무것도 바꾸지 않았다(전·후만 알려 준다).
+  if (result.status !== 'success' || result.data.status === 'confirm_required') return result;
+  try {
+    await invalidateCachedStore(storeId, [...ATTENDANCE_CHANGE_DOMAINS]);
+    return result;
+  } catch {
+    return { ...result, refreshRequired: true };
+  }
+}
+/** 관리자 출퇴근 기록(v2). 마감한 달 감액이면 confirm_required(p_send_confirm=false) 또는 confirm_sent(true). */
+export const recordManualAttendanceV2 = (args: ManualAttendanceV2Args, options?: AttendanceCallOptions) =>
+  changeRpc('record_manual_attendance_v2', args, args.p_store_id, options);
+/** 정정 승인·반려(v2). 결과 모양은 recordManualAttendanceV2와 같다. */
+export const reviewAttendanceCorrectionV2 = (args: CorrectionReviewV2Args, options?: AttendanceCallOptions) =>
+  changeRpc('review_attendance_correction_v2', args, undefined, options);
 
 const PUNCH_COLUMNS = 'id,event_order,store_id,employee_id,kind,punched_at,work_date,source,is_void,supersedes_id,scanner_id,device_id,flags,note,created_by,created_at';
 const EMPLOYEE_COLUMNS = 'employee:employees!employee_id(id,name)';

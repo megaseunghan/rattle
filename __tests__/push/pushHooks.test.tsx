@@ -8,7 +8,7 @@ const mockConfigure = jest.fn(), mockSync = jest.fn(), mockGet = jest.fn(), mock
 const mockUnsubscribe = jest.fn();
 let mockOnTap: ((data: unknown) => void) | null = null;
 const mockShouldShow = jest.fn(), mockDismiss = jest.fn();
-const mockPush = jest.fn(), mockSwitchStore = jest.fn();
+const mockPush = jest.fn(), mockNavigate = jest.fn(), mockSwitchStore = jest.fn();
 let mockSegments: string[] = ['(tabs)'];
 let mockAuth: Record<string, unknown> = {};
 jest.mock('../../lib/push/pushNotifications', () => ({
@@ -22,7 +22,7 @@ jest.mock('../../lib/push/pushPrompt', () => ({
   shouldShowPushPrompt: (userId: string) => mockShouldShow(userId),
   dismissPushPrompt: (userId: string) => mockDismiss(userId),
 }));
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }), useSegments: () => mockSegments }));
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, navigate: mockNavigate }), useSegments: () => mockSegments }));
 jest.mock('../../lib/contexts/AuthContext', () => ({ useAuth: () => mockAuth }));
 
 const STORE_A = { id: 'store-a' }, STORE_B = { id: 'store-b' };
@@ -35,7 +35,7 @@ const spyOpenSettings = () => { const spy = jest.spyOn(Linking, 'openSettings');
 
 beforeEach(() => {
   mockOnTap = null; mockSegments = ['(tabs)']; mockAuth = signedIn();
-  for (const mock of [mockConfigure, mockUnsubscribe, mockPush]) mock.mockReset();
+  for (const mock of [mockConfigure, mockUnsubscribe, mockPush, mockNavigate]) mock.mockReset();
   mockSync.mockReset().mockResolvedValue(true);
   mockGet.mockReset().mockResolvedValue('undetermined');
   mockRequest.mockReset().mockResolvedValue('granted');
@@ -78,6 +78,16 @@ describe('usePushSetup', () => {
     renderHook(() => usePushSetup());
     act(() => mockOnTap?.(tap('store-b')));
     await waitFor(() => expect(order).toEqual(['switch', 'push']));
+    expect(mockSwitchStore).toHaveBeenCalledWith('store-b');
+  });
+
+  it('직원 근무 알림(대타·급여 정정 확인)은 내 근무 탭으로, 사장·점장 근무 알림은 알림 화면으로 간다', async () => {
+    const schedule = (kind: string, storeId = 'store-a') => ({ type: 'schedule', kind, storeId, coverRequestId: null, payReductionId: null });
+    renderHook(() => usePushSetup());
+    act(() => mockOnTap?.(schedule('cover_requested')));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith({ pathname: '/(tabs)', params: { targetTab: 'work', homeScope: 'store' } }));
+    act(() => mockOnTap?.(schedule('cover_filled', 'store-b')));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/notifications'));
     expect(mockSwitchStore).toHaveBeenCalledWith('store-b');
   });
 

@@ -2,8 +2,8 @@ import { invalidateCachedStore } from './cacheInvalidation';
 import { UserFacingError } from '../utils/error';
 import { supabase } from '../supabase';
 import { Employee, Payroll, PayrollWorkHistory } from '../../types';
-import { deductionMode, employeeInsurance, floorTo, freelancerWithholding, insuranceRatesFor, missingStandardMessage,
-  monthProbationFactor, PayrollStandardMissingError, probationFactorOn, type ProbationEmployee } from '../payroll';
+import { deductionMode, employeeInsuranceFor, employmentInsuranceApplies, floorTo, freelancerWithholding, insuranceRatesFor, missingStandardMessage,
+  monthProbationFactor, PayrollStandardMissingError, probationFactorOn, type ConfirmedInsuranceRates, type ProbationEmployee } from '../payroll';
 import { calculateHourlyGross, parseWorkedMinutes } from '../utils/workMinutes';
 
 export interface PayrollDeductions {
@@ -82,8 +82,22 @@ function result(calculation_version: string, gross: number, parts: Partial<Calcu
   return { ...row, net_pay: Math.max(0, gross - deductions) } as CalculatedPayroll;
 }
 
+export interface CalculatePayrollOptions {
+  /** 직전 달 명세에 고용보험이 있었는지(월 보수 기준 규칙에서 '한 번 적용되면 유지' 판정용). 모르면 넘기지 않는다 */
+  coveredLastMonth?: boolean;
+}
+
+/** 고용보험 적용 여부. 판단할 자료가 없으면 추정하지 않고 계산을 멈춘다. */
+function employmentAppliesFor(employee: Employee, rates: ConfirmedInsuranceRates, yearMonth: string, taxableBase: number, options: CalculatePayrollOptions): boolean {
+  const applies = employmentInsuranceApplies(rates.employmentRule, employee,
+    { yearMonth, monthlyPay: taxableBase, coveredLastMonth: options.coveredLastMonth });
+  if (applies === null) throw new UserFacingError('지난달 고용보험 여부를 확인하지 못해 계산할 수 없어요. 다시 불러온 뒤 시도해 주세요.');
+  return applies;
+}
+
 // ─── 급여 계산 (예상값) ───────────────────────────────────
-export async function calculatePayroll(employee: Employee, work?: { minutes: number; hourlyWage: number }, yearMonth = new Date().toISOString().slice(0, 7), grossOverride?: number): Promise<CalculatedPayroll> {
+export async function calculatePayroll(employee: Employee, work?: { minutes: number; hourlyWage: number }, yearMonth = new Date().toISOString().slice(0, 7), grossOverride?: number,
+  options: CalculatePayrollOptions = {}): Promise<CalculatedPayroll> {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(yearMonth)) throw new UserFacingError('대상 월을 확인해주세요.');
   const year = Number(yearMonth.slice(0, 4));
   if (grossOverride !== undefined && (!Number.isSafeInteger(grossOverride) || grossOverride < 0)) {
@@ -109,7 +123,8 @@ export async function calculatePayroll(employee: Employee, work?: { minutes: num
   }
 
   const taxableBase = Math.max(0, gross - employee.non_taxable);
-  const insurance = mode === 'insured' ? employeeInsurance(taxableBase, rates, pensionBounds) : {};
+  const employmentApplies = employmentAppliesFor(employee, rates, yearMonth, taxableBase, options);
+  const insurance = employeeInsuranceFor(mode, employmentApplies, taxableBase, rates, pensionBounds);
   const incomeTax = await lookupIncomeTax(taxableBase, employee.dependents, year);
   return result(version, gross, { taxable_base: taxableBase, ...insurance,
     income_tax: incomeTax, local_income_tax: floorTo(incomeTax * 0.1, 10) });

@@ -15,6 +15,8 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import * as SecureStore from 'expo-secure-store';
 import { registerPushToken, unregisterPushToken, type PushPlatform } from '../services/pushTokens';
+import type { ScheduleNotificationType } from '../../types';
+import { isScheduleNotificationType } from '../services/notifications';
 
 type NotificationsModule = typeof import('expo-notifications');
 type NativePermissions = Awaited<ReturnType<NotificationsModule['getPermissionsAsync']>>;
@@ -22,11 +24,20 @@ type NotificationResponse = Parameters<Parameters<NotificationsModule['addNotifi
 
 export type PushPermission = 'granted' | 'denied' | 'undetermined' | 'unavailable';
 export interface BoardPushData { type: 'board'; storeId: string; postId: string | null; commentId: string | null }
+/** 서버(`supabase/functions/schedule-push/handler.ts`)가 보내는 대타·급여 정정 알림 data. kind는 알림 종류(ScheduleNotificationType). */
+export interface SchedulePushData {
+  type: 'schedule'; kind: ScheduleNotificationType; storeId: string; coverRequestId: string | null; payReductionId: string | null;
+}
+/** 눌렀을 때 넘기는 알림 data(게시판·근무). */
+export type PushTapData = BoardPushData | SchedulePushData;
 
 /** 서버(`supabase/functions/board-push/handler.ts`의 BOARD_PUSH_CHANNEL)가 보내는 Android 채널 ID와 같아야 한다. */
 export const BOARD_PUSH_CHANNEL = 'board';
 /** Android 시스템 설정의 알림 종류 목록에 보이는 이름이다. */
 export const BOARD_PUSH_CHANNEL_NAME = '게시판';
+/** 서버(`supabase/functions/schedule-push/handler.ts`의 SCHEDULE_PUSH_CHANNEL)가 보내는 Android 채널 ID와 같아야 한다. */
+export const SCHEDULE_PUSH_CHANNEL = 'schedule';
+export const SCHEDULE_PUSH_CHANNEL_NAME = '근무';
 /**
  * `expo-notifications`(와 그것이 쓰는 `expo-application`)가 불러올 때 바로 찾는 네이티브 모듈 중 대표 이름.
  * 하나라도 없으면 푸시 모듈이 없는 설치본으로 보고 JS를 불러오지 않는다.
@@ -84,6 +95,9 @@ function ensureChannel(notifications: NotificationsModule): Promise<void> {
     const pending = Promise.resolve()
       .then(() => notifications.setNotificationChannelAsync(BOARD_PUSH_CHANNEL, {
         name: BOARD_PUSH_CHANNEL_NAME, importance: notifications.AndroidImportance.HIGH,
+      }))
+      .then(() => notifications.setNotificationChannelAsync(SCHEDULE_PUSH_CHANNEL, {
+        name: SCHEDULE_PUSH_CHANNEL_NAME, importance: notifications.AndroidImportance.HIGH,
       }))
       .then(() => undefined, () => { if (channelReady === pending) channelReady = null; });
     channelReady = pending;
@@ -189,7 +203,7 @@ export async function releasePushToken(): Promise<void> {
 }
 
 let configured = false;
-/** 앱이 켜져 있을 때 온 알림을 배너로 보여 주게 하고, Android 채널 'board'를 만든다. 여러 번 불러도 한 번만. 던지지 않는다. */
+/** 앱이 켜져 있을 때 온 알림을 배너로 보여 주게 하고, Android 채널 'board'·'schedule'을 만든다. 여러 번 불러도 한 번만. 던지지 않는다. */
 export function configurePushHandling(): void {
   if (configured) return;
   try {
@@ -217,12 +231,27 @@ export function parseBoardPushData(data: unknown): BoardPushData | null {
   return { type: 'board', storeId, postId: postId ?? null, commentId: commentId ?? null };
 }
 
+/** 서버가 보낸 근무 푸시 모양(`{ type: 'schedule', kind, storeId, coverRequestId, payReductionId }`)만 통과시킨다. */
+export function parseSchedulePushData(data: unknown): SchedulePushData | null {
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return null;
+  const { type, kind, storeId, coverRequestId, payReductionId } = data as Record<string, unknown>;
+  if (type !== 'schedule' || !isScheduleNotificationType(kind)) return null;
+  if (typeof storeId !== 'string' || !UUID.test(storeId) || !isNullableId(coverRequestId) || !isNullableId(payReductionId)) return null;
+  return { type: 'schedule', kind, storeId,
+    coverRequestId: coverRequestId ?? null, payReductionId: payReductionId ?? null };
+}
+
+/** 눌린 알림 data를 게시판·근무 모양 중 하나로. 둘 다 아니면 null. */
+export function parsePushTapData(data: unknown): PushTapData | null {
+  return parseBoardPushData(data) ?? parseSchedulePushData(data);
+}
+
 const LAST_TAP_KEY = 'push.tap.last';
 /** 앱을 켠 알림은 '마지막으로 누른 알림'과 이벤트 양쪽으로 올 수 있어, 같은 알림은 한 번만 넘긴다. */
 let lastTappedId: string | null = null;
 
-/** 알림을 눌렀을 때(앱이 꺼져 있다가 눌러 켠 경우 포함). 해제 함수를 돌려준다. data가 게시판 모양이 아니면 부르지 않는다. */
-export function subscribePushTaps(onTap: (data: BoardPushData) => void): () => void {
+/** 알림을 눌렀을 때(앱이 꺼져 있다가 눌러 켠 경우 포함). 해제 함수를 돌려준다. data가 게시판·근무 모양이 아니면 부르지 않는다. */
+export function subscribePushTaps(onTap: (data: PushTapData) => void): () => void {
   let active = true;
   let remove: (() => void) | null = null;
   try {
@@ -233,7 +262,7 @@ export function subscribePushTaps(onTap: (data: BoardPushData) => void): () => v
         if (!active || !response || response.actionIdentifier !== notifications.DEFAULT_ACTION_IDENTIFIER) return;
         const request = response.notification.request;
         if (request.identifier === lastTappedId) return;
-        const data = parseBoardPushData(request.content.data);
+        const data = parsePushTapData(request.content.data);
         if (!data) return;
         lastTappedId = request.identifier;
         void SecureStore.setItemAsync(LAST_TAP_KEY, request.identifier).catch(() => { /* 기억하지 못해도 이동은 한다. */ });

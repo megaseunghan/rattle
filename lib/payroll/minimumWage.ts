@@ -1,3 +1,5 @@
+import { probationMinimumWageFloor, type ProbationConditions } from './probation';
+
 /** 최저임금 비교(저장 때 회색 안내만, 막지 않음). */
 export const STANDARD_WEEKLY_MINUTES = 40 * 60;
 const WEEKS_PER_MONTH = 365 / 7 / 12;
@@ -46,5 +48,13 @@ export function isBelowMinimumWage(input: MinimumWageInput, minimumHourly: numbe
  */
 export function isBelowProbationFloor(input: MinimumWageInput, minimumHourly: number, floor = 0.9): boolean {
   return isBelowMinimumWage(input, minimumHourly * floor);
+}
+
+/**
+ * 직원의 수습 조건으로 하한을 정해 비교한다: 계약 1년 이상 · 단순 업무 아님이면 90%, 그 밖(미답 포함)은 100%.
+ * input은 수습 비율을 적용한 뒤의 시급·월급이다.
+ */
+export function isBelowProbationMinimum(input: MinimumWageInput, minimumHourly: number, employee: ProbationConditions): boolean {
+  return isBelowProbationFloor(input, minimumHourly, probationMinimumWageFloor(employee));
 }
 

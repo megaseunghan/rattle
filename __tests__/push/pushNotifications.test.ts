@@ -195,7 +195,7 @@ describe('토큰 등록', () => {
     mockNotifications.setNotificationChannelAsync.mockImplementation(async () => { order.push('channel'); return null; });
     mockNotifications.getExpoPushTokenAsync.mockImplementation(async () => { order.push('token'); return { type: 'expo', data: TOKEN }; });
     expect(await loadPush().syncPushToken()).toBe(true);
-    expect(order).toEqual(['channel', 'token']);
+    expect(order).toEqual(['channel', 'channel', 'token']);
     expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledWith('board', expect.objectContaining({ importance: 6 }));
     expect(mockRegister).toHaveBeenCalledWith(TOKEN, 'android');
   });
@@ -352,14 +352,15 @@ describe('알림 표시 준비', () => {
     expect(mockNotifications.setNotificationChannelAsync).not.toHaveBeenCalled();
   });
 
-  it('Android는 서버가 보내는 채널 board를 만든다', async () => {
+  it('Android는 서버가 보내는 채널 board·schedule을 만든다', async () => {
     mockOS = 'android';
     const push = loadPush();
     push.configurePushHandling();
     push.configurePushHandling();
     await flush();
-    expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledTimes(1);
+    expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledTimes(2);
     expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledWith('board', { name: push.BOARD_PUSH_CHANNEL_NAME, importance: 6 });
+    expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledWith('schedule', { name: push.SCHEDULE_PUSH_CHANNEL_NAME, importance: 6 });
   });
 
   it('채널을 만들지 못해도 던지지 않고 다음에 다시 시도한다', async () => {
@@ -369,7 +370,8 @@ describe('알림 표시 준비', () => {
     expect(() => push.configurePushHandling()).not.toThrow();
     await flush();
     expect(await push.syncPushToken()).toBe(true);
-    expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledTimes(2);
+    // 처음 board에서 실패(1번) → 다시 board·schedule(2번)
+    expect(mockNotifications.setNotificationChannelAsync).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -386,6 +388,17 @@ describe('알림 누름', () => {
     expect(mockRemoveListener).toHaveBeenCalledTimes(1);
     listener()(tapOf('n2', boardData));
     expect(onTap).toHaveBeenCalledTimes(1);
+  });
+
+  it('근무(대타·급여 정정) 알림은 정해진 모양만 넘긴다', () => {
+    const onTap = jest.fn();
+    loadPush().subscribePushTaps(onTap);
+    const scheduleData = { type: 'schedule', kind: 'cover_requested', storeId: STORE_ID, coverRequestId: STORE_ID, payReductionId: null };
+    listener()(tapOf('s1', scheduleData));
+    listener()(tapOf('s2', { ...scheduleData, kind: 'something_else' }));
+    listener()(tapOf('s3', { ...scheduleData, storeId: 'not-a-uuid' }));
+    expect(onTap).toHaveBeenCalledTimes(1);
+    expect(onTap).toHaveBeenCalledWith(scheduleData);
   });
 
   it('게시판 모양이 아닌 알림과 버튼 동작은 넘기지 않는다', () => {
