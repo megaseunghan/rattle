@@ -21,8 +21,8 @@ interface Options {
   payrolls: readonly Payroll[];
   canChange: (employee: Employee) => boolean;
   guardWrite: () => boolean;
-  /** 이미 있는 명세를 revision 조건으로 다시 계산한다(usePayroll.recalculate). 새로 만드는 calculate는 쓰지 않는다(중복으로 실패). */
-  recalculate: (employee: Employee, previous: Payroll) => Promise<Payroll>;
+  /** 최신 명세를 읽어 revision 조건으로 다시 계산한다(usePayroll.recalculateLatest). 새로 만드는 calculate는 쓰지 않는다(중복으로 실패). */
+  recalculateLatest: (employee: Employee, payrollId?: string) => Promise<Payroll | null>;
   refetchPayrolls: () => Promise<unknown>;
   /** 근무시간 패널 열기 */
   openWork: (employee: Employee) => void;
@@ -35,10 +35,8 @@ export function useCloseFlows(o: Options) {
   const restBusy = useRef(false);
   const reapply = useDailyReapply({ yearMonth: o.yearMonth, payrolls: o.payrolls, canChange: o.canChange,
     onApplied: o.refetchPayrolls, onRestReleased: () => refetchRest.current() });
-  const slipOf = (employee: Employee) => o.payrolls.find(p => p.employee_id === employee.id && p.year_month === o.yearMonth) ?? null;
-  const recalcRegular = (employee: Employee) => { const slip = slipOf(employee); return slip ? o.recalculate(employee, slip) : null; };
   const gap = useCloseGapFlow({ yearMonth: o.yearMonth, scope: o.scope, active: o.active, slipGaps: o.slipGaps, employees: o.employees,
-    canChange: o.canChange, guardWrite: () => !restBusy.current && o.guardWrite(), recalcRegular, slipOf, refetchPayrolls: o.refetchPayrolls,
+    canChange: o.canChange, guardWrite: () => !restBusy.current && o.guardWrite(), recalcLatest: o.recalculateLatest, refetchPayrolls: o.refetchPayrolls,
     reapplyPart: reapply.many, reapplyForced: reapply.forced, reapplyWanted: reapply.wants, openWork: o.openWork });
   const rest = useWeeklyRestFlow({ yearMonth: o.yearMonth, scope: o.scope, active: o.active, rows: o.rows, answered: gap.answered,
     canChange: o.canChange, guardWrite: () => gap.busy === null && o.guardWrite(), reapplyOne: reapply.one });

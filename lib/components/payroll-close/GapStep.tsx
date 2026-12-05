@@ -8,7 +8,7 @@ import { closeGapKey, type GapRow, type RestDayGapRow, type StoreClosedGapRow } 
 import { ErrorMessage } from '../ErrorMessage';
 import { Skeleton } from '../skeleton';
 import { hhmm, reapplyKey, restItemKey, type AnsweredPerson, type GapSections, type ReapplyRow, type RestItem } from './closeGapModel';
-import { AnsweredClosedRow, AnsweredRow, employmentLabel, NeedsReapplyRow, OpenPunchRow, RestGapRow, StoreClosedRow, type RowNotice } from './GapRows';
+import { AnsweredClosedRow, AnsweredRow, employmentLabel, NeedsReapplyRow, OpenPunchRow, RestGapRow, StoreClosedRow, TYPE_CHANGED, type RowNotice } from './GapRows';
 import { ActionText, Chip, GrayNote, StepCard } from './parts';
 import type { RecordTarget } from './RecordFill';
 
@@ -111,8 +111,11 @@ function SlipRow({ gap, divider, slipBusyId, canChange, onFill }: { gap: GapRow;
 
 function ReapplyItem({ row, divider, ...props }: { row: ReapplyRow; divider: boolean } & GapStepProps) {
   const key = reapplyKey(row.employee.id);
-  return <NeedsReapplyRow row={row} divider={divider} canFix={props.canChange(row.employee)} busy={props.busy === `${key}:0`}
-    disabled={props.busy !== null} notice={props.notices[key]} onFix={() => props.onReapply(row)} />;
+  const allowed = props.canChange(row.employee);
+  // 파트타이머 명세인데 지금 파트타이머가 아니면(고용 형태 변경) 다시 넣기·근무시간 모두 소용없다. 안내만 두고 막는 건수에는 넣는다.
+  const typeChanged = row.kind === 'daily' && row.employee.employment_type !== 'part_time';
+  return <NeedsReapplyRow row={row} divider={divider} canFix={allowed && !typeChanged} busy={props.busy === `${key}:0`}
+    disabled={props.busy !== null} notice={props.notices[key]} onFix={() => props.onReapply(row)} hint={allowed ? TYPE_CHANGED : undefined} />;
 }
 
 function RestItemRow({ item, divider, ...props }: { item: RestItem; divider: boolean } & GapStepProps) {

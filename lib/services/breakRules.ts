@@ -6,7 +6,8 @@ import type { BreakPayType, StoreBreakRule } from '../../types';
 import { UserFacingError } from '../utils/error';
 import { callReadRpc, callWriteRpc, type ErrorTable } from './absenceRpc';
 
-const SETTLED_REDUCTION = '정산을 마친 달이라 급여가 줄어드는 변경은 직원 확인이 필요해요.';
+// set_daily_break_waived가 정산한 적 있는 달에 휴게를 다시 뺄 때 거절한다. 이 길에는 직원 확인을 요청하는 단계가 없다.
+const SETTLED_REDUCTION = '정산을 마친 달이라 급여가 줄어드는 쪽으로는 바꿀 수 없어요.';
 
 export const BREAK_RULE_ERROR_MESSAGES: ErrorTable = {
   STORE_ACCESS_DENIED: '이 매장의 휴게 기준을 볼 수 없어요. 매장을 다시 골라 주세요.',

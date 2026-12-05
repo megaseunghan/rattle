@@ -31,10 +31,11 @@ export interface GapFlowOptions {
   employees: readonly Employee[];
   canChange: (employee: Employee) => boolean;
   guardWrite: () => boolean;
-  /** 정규직 명세가 있으면 그 명세를 다시 계산하는 약속(recalculate), 없으면 null */
-  recalcRegular: (employee: Employee) => Promise<unknown> | null;
-  /** 화면이 가진 그 사람의 그 달 명세 */
-  slipOf: (employee: Employee) => Payroll | null;
+  /**
+   * 정규직 명세를 최신 revision으로 다시 계산한다(usePayroll.recalculateLatest). 명세가 없으면 null.
+   * payrollId를 주면 그 명세가 아니거나 이미 정산됐을 때도 null(오래된 줄로 정산을 풀지 않는다).
+   */
+  recalcLatest: (employee: Employee, payrollId?: string) => Promise<Payroll | null>;
   refetchPayrolls: () => Promise<unknown>;
   /** 명세가 있는 파트타이머를 일별 근무로 다시 넣는다(쉰 날 답·기록 뒤) */
   reapplyPart: (employees: readonly Employee[]) => Promise<ReapplyOutcome>;
@@ -86,9 +87,8 @@ async function reloadPayrolls(o: GapFlowOptions): Promise<void> {
 /** 정규직: 하루치 공제가 바뀌었고 명세가 있으면 다시 계산한다. 실패하면 문구, 아니면 null. revision 충돌이면 목록을 다시 받는다. */
 async function recalcNotice(o: GapFlowOptions, t: SaveTarget, input: RestDayAnswerInput): Promise<RowNotice | null> {
   if ((input.deduct ?? false) === t.previousDeduct) return null;
-  const recalc = o.recalcRegular(t.employee);
-  if (!recalc) return null;
-  try { await recalc; return null; } catch (error) {
+  // 답 저장으로 서버가 정산을 풀며 revision을 올렸을 수 있다. 화면이 들고 있던 명세가 아니라 최신 명세로 다시 계산한다.
+  try { await o.recalcLatest(t.employee); return null; } catch (error) {
     if (!(error instanceof PayrollRevisionConflictError)) return { text: RECALC_FAILED, tone: 'error' };
     await reloadPayrolls(o);
     return { text: RECALC_CONFLICT, tone: 'error' };
@@ -104,12 +104,13 @@ async function fixDaily(o: GapFlowOptions, row: ReapplyRow): Promise<RowNotice |
     action: { label: '근무시간 보기', onPress: () => o.openWork(row.employee) } };
 }
 
-/** 정규직 줄: 화면이 가진 명세가 그 줄의 명세이고 정산 전일 때만 다시 계산한다(오래된 줄로 정산을 풀지 않는다). */
+/** 정규직 줄: 최신 명세가 그 줄의 명세이고 정산 전일 때만 다시 계산한다(오래된 줄로 정산을 풀지 않는다). */
 async function fixRegular(o: GapFlowOptions, row: ReapplyRow): Promise<RowNotice | null> {
-  const slip = o.slipOf(row.employee);
-  const recalc = slip && slip.id === row.payrollId && !slip.is_settled ? o.recalcRegular(row.employee) : null;
-  if (!recalc) { await reloadPayrolls(o); return STALE; }
-  try { await recalc; return null; } catch (error) {
+  try {
+    if (await o.recalcLatest(row.employee, row.payrollId)) return null;
+    await reloadPayrolls(o);
+    return STALE;
+  } catch (error) {
     if (!(error instanceof PayrollRevisionConflictError)) return { text: `명세를 다시 만들지 못했어요. ${getErrorMessage(error, '다시 시도해 주세요.')}`, tone: 'error' };
     await reloadPayrolls(o);
     return { text: FIX_CONFLICT, tone: 'error' };

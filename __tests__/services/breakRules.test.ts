@@ -44,7 +44,7 @@ test("'휴게 못 줬어요': 인자·정산한 달 감액 막기·서버 적용
   await setDailyBreakWaived('e', '2027-01-04', true);
   expect(mockRpc).toHaveBeenCalledWith('set_daily_break_waived', { p_employee_id: 'e', p_work_date: '2027-01-04', p_waived: true });
   mockRpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'PAYROLL_SETTLED_REDUCTION' } });
-  await expect(setDailyBreakWaived('e', '2027-01-04', false)).rejects.toThrow('정산을 마친 달이라 급여가 줄어드는 변경은 직원 확인이 필요해요.');
+  await expect(setDailyBreakWaived('e', '2027-01-04', false)).rejects.toThrow('정산을 마친 달이라 급여가 줄어드는 쪽으로는 바꿀 수 없어요.');
   mockRpc.mockResolvedValueOnce({ data: null, error: { code: 'PGRST202', message: 'x' } });
   await expect(setDailyBreakWaived('e', '2027-01-04', true)).rejects.toThrow(NOT_READY_MESSAGE);
 });

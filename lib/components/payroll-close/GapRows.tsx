@@ -20,6 +20,7 @@ export interface RowNotice { text: string; tone: 'error' | 'info'; action?: { la
 export const OWNER_ANSWERS = '본인 쉰 날은 사장님이 확인해요';
 export const OWNER_RECORDS = '본인 출퇴근 기록은 사장님이 넣어요';
 export const OWNER_SLIP = '본인 명세는 사장님이 확인해요';
+export const TYPE_CHANGED = '고용 형태가 바뀐 직원이에요. 인건비에서 이 달 명세를 확인해 주세요.';
 
 function NameLine({ employee, chips = [] }: { employee: Employee; chips?: ReactNode[] }) {
   return (
@@ -124,10 +125,14 @@ const REAPPLY_COPY: Record<ReapplyRow['kind'], { sub: string; action: string }> 
   regular: { sub: '쉰 날이나 마지막 근무일이 바뀌었어요', action: '명세 다시 만들기' },
 };
 
-interface NeedsReapplyRowProps { row: ReapplyRow; divider: boolean; canFix: boolean; busy: boolean; disabled: boolean; notice?: RowNotice | null; onFix: () => void }
+interface NeedsReapplyRowProps {
+  row: ReapplyRow; divider: boolean; canFix: boolean; busy: boolean; disabled: boolean; notice?: RowNotice | null; onFix: () => void;
+  /** 버튼 대신 보일 안내(점장 본인 줄·고용 형태가 바뀐 직원) */
+  hint?: string;
+}
 
 /** 명세를 넣은 뒤 근무·쉰 날 답·마지막 근무일이 바뀐 사람. 파트타이머는 급여에 다시 넣기, 정규직은 명세 다시 만들기. */
-export function NeedsReapplyRow({ row, divider, canFix, busy, disabled, notice, onFix }: NeedsReapplyRowProps) {
+export function NeedsReapplyRow({ row, divider, canFix, busy, disabled, notice, onFix, hint = OWNER_SLIP }: NeedsReapplyRowProps) {
   const copy = REAPPLY_COPY[row.kind];
   return (
     <View style={[s.row, divider && s.border]}>
@@ -135,7 +140,7 @@ export function NeedsReapplyRow({ row, divider, canFix, busy, disabled, notice, 
         <View style={s.left}>
           <NameLine employee={row.employee} />
           <Text style={s.sub}>{copy.sub}</Text>
-          {!canFix && <Text style={s.hint}>{OWNER_SLIP}</Text>}
+          {!canFix && <Text style={s.hint}>{hint}</Text>}
         </View>
         {canFix && <ActionText label={busy ? '넣는 중' : copy.action} disabled={disabled} onPress={onFix}
           accessibilityLabel={`${row.employee.name} ${copy.action}`} />}

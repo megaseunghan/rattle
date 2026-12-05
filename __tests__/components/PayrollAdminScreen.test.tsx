@@ -236,3 +236,39 @@ it('점장 화면의 정산 전 확인할 것은 사장님이 처리할 점장 �
   expect(ownerCount).toBe(3);
   expect(screen.queryByRole('button', { name: /^정산 전 확인할 것/ })).toBeNull();
 });
+
+describe('정규직 명세의 자동 계산값 다시', () => {
+  const regularPayroll = { id: 'rp', store_id: 's', employee_id: 'r', year_month: '2026-11', gross: 3_000_000, taxable_base: 3_000_000,
+    national_pension: 0, health_insurance: 0, long_term_care: 0, employment_insurance: 0, income_tax: 0, local_income_tax: 0, withholding_tax: 0,
+    net_pay: 3_000_000, is_settled: false, revision: 3, regular_wage_snapshot: { version: 1 } } as unknown as Payroll;
+  const setup = (payroll: Payroll) => {
+    const calculate = jest.fn().mockResolvedValue(payroll), recalculate = jest.fn().mockResolvedValue(payroll);
+    mocked('../../lib/hooks/usePayroll', 'usePayroll').mockReturnValue({ payrolls: [partPayroll, payroll], loading: false, error: null, calculating: null,
+      savingDeductions: null, refetch: jest.fn(), calculate, recalculate, saveWork: jest.fn(), saveDeductions: jest.fn(), remove: jest.fn() });
+    renderScreen();
+    fireEvent.press(screen.getByLabelText(/^오민재,/));
+    fireEvent.press(screen.getByLabelText(/^11월 급여 명세/));
+    dismissSheets();
+    return { calculate, recalculate };
+  };
+
+  it('명세가 있으면 새로 만들지 않고 그 명세를 다시 계산한다', async () => {
+    const { calculate, recalculate } = setup(regularPayroll);
+    await act(async () => { fireEvent.press(screen.getByText('자동 계산값 다시')); });
+    expect(recalculate).toHaveBeenCalledWith(regular, regularPayroll);
+    expect(calculate).not.toHaveBeenCalled();
+  });
+
+  it('정산된 명세는 정산이 풀린다고 묻고, 확인해야 다시 계산한다', async () => {
+    const alert = jest.spyOn(require('react-native').Alert, 'alert').mockImplementation(() => {});
+    const settled = { ...regularPayroll, is_settled: true } as Payroll;
+    const { recalculate } = setup(settled);
+    fireEvent.press(screen.getByText('자동 계산값 다시'));
+    expect(recalculate).not.toHaveBeenCalled();
+    const [title, , buttons] = alert.mock.calls.at(-1) as [string, string, { text: string; onPress?: () => void }[]];
+    expect(title).toBe('다시 계산할까요?');
+    await act(async () => { buttons.find(b => b.text === '다시 계산하기')?.onPress?.(); });
+    expect(recalculate).toHaveBeenCalledWith(regular, settled);
+    alert.mockRestore();
+  });
+});

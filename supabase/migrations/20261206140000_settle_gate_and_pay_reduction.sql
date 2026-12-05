@@ -10,7 +10,8 @@
 --   20261204233000_resigned_member_access.sql(private.is_current_store_member).
 -- 바꾸는 것:
 --   1) payroll 정산 막기 트리거 y_payroll_settle_gate: is_settled가 false→true(또는 정산된 채로 넣기)일 때만 본다.
---      PAYROLL_SETTLE_OPEN_PUNCH(그 달 오늘 전 날짜의 퇴근 없는 출근, 파트타이머만), PAYROLL_SETTLE_REST_DAY_PENDING(답 안 한 쉰 날).
+--      PAYROLL_SETTLE_OPEN_PUNCH(그 달 오늘 전 날짜의 퇴근 없는 출근, 파트타이머만), PAYROLL_SETTLE_REST_DAY_PENDING(답 안 한 쉰 날),
+--      WEEKLY_REST_CHANGED(정산한 달을 다시 정산할 때 주휴가 least(마지막 정산 때 주휴, 지금 계산)보다 낮음).
 --      정산을 푸는 쪽(true→false)과 금액 저장은 영향 없다. 이름은 점장 본인 급여 판정 트리거(a_…) 뒤에 온다.
 --   2) pay_reduction_confirmations(서버 전용 표, 클라이언트 권한 없음 — 읽기는 get_pay_reduction_requests).
 --   3) review_attendance_correction_v2·record_manual_attendance_v2: 변경을 안쪽 트랜잭션에서 실제로 적용해 보고, 한 번이라도 정산한
@@ -38,6 +39,7 @@ BEGIN;
 SET LOCAL lock_timeout = '5s';
 
 -- ── 1. 정산 막기 ───────────────────────────────────────────────────────
+-- 퇴근 없는 출근(PAYROLL_SETTLE_OPEN_PUNCH)·답 안 한 쉰 날(PAYROLL_SETTLE_REST_DAY_PENDING)·정산한 달 주휴 하한(WEEKLY_REST_CHANGED).
 CREATE OR REPLACE FUNCTION private.payroll_settle_gate_on(p_payroll public.payroll, p_today date) RETURNS void
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
 DECLARE b record;
@@ -50,6 +52,13 @@ BEGIN
   IF EXISTS (SELECT 1 FROM private.rest_day_candidates(p_payroll.store_id, b.month_from, b.month_to, p_today) c
       WHERE c.employee_id = p_payroll.employee_id) THEN
     RAISE EXCEPTION 'PAYROLL_SETTLE_REST_DAY_PENDING' USING ERRCODE = '55000';
+  END IF;
+  -- 정산한 달을 다시 정산할 때 주휴가 하한(least(마지막 정산 때 주휴, 지금 계산))보다 낮으면 막는다. 다시 넣기로 주휴 확인이
+  -- 풀린 채(또는 낮게) 다시 정산해 급여가 줄지 않게. 코드는 앱이 주휴 확인 단계로 보내는 WEEKLY_REST_CHANGED.
+  -- settled_weekly_rest_pay는 z_payroll_server_fill이 이 트리거 뒤에 새 값으로 바꾸므로 여기서는 지난 정산 값이다.
+  IF coalesce(p_payroll.settled_weekly_rest_pay, 0) > 0
+     AND coalesce(p_payroll.weekly_rest_pay, 0) < private.weekly_rest_floor(p_payroll, p_today) THEN
+    RAISE EXCEPTION 'WEEKLY_REST_CHANGED' USING ERRCODE = '55000';
   END IF;
 END $$;
 

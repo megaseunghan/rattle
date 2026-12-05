@@ -15,7 +15,8 @@
 --      직원 수정 길(RLS·트리거)은 그대로다. 점장 본인 직원 행은 기존 가드가 연락처·계좌 밖의 칸을 막으므로 이 칸도 사장만 바꾼다.
 --      다시 채용(is_active false→true)하면 resigned_on을 비운다(BEFORE UPDATE OF is_active 트리거).
 --   2) payroll: weekly_rest_pay(NULL=아직 안 더함, 0원과 다르다)·weekly_rest_snapshot(더할 때의 서버 주별 계산)·
---      weekly_rest_confirmed_by/_at·weekly_rest_edited·paid_absence_pay(기본 0)·absence_snapshot·first_settled_at.
+--      weekly_rest_confirmed_by/_at·weekly_rest_edited·paid_absence_pay(기본 0)·absence_snapshot·first_settled_at·
+--      settled_weekly_rest_pay(정산 완료로 바뀔 때마다 그때의 주휴, 없으면 0. 기존 줄은 백필하지 않음 = 하한 없음).
 --      이 칸들은 서버 함수만 쓴다(앱 직접 쓰기 거절 PAYROLL_SERVER_OWNED). first_settled_at은 처음 정산 완료될 때 채우고 비우지 않는다.
 --      백필: 지금 정산된 줄은 settled_at으로, 정산됐다가 풀린 줄은 급여 변경 이력(payroll_work_history, 20261016부터 남음)의
 --      첫 정산 기록으로 채운다. 이력이 생기기 전에 정산했다가 풀린 달은 알 수 없어 비어 있다(이 백필 문장만 payroll 트리거를 잠시 끈다).
@@ -85,6 +86,7 @@ ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS weekly_rest_edited boolean N
 ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS paid_absence_pay numeric(12,0) NOT NULL DEFAULT 0;
 ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS absence_snapshot jsonb;
 ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS first_settled_at timestamptz;
+ALTER TABLE public.payroll ADD COLUMN IF NOT EXISTS settled_weekly_rest_pay numeric(12,0) CHECK (settled_weekly_rest_pay >= 0);
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'payroll_absence_rest_shape' AND conrelid = 'public.payroll'::regclass) THEN
@@ -104,6 +106,7 @@ COMMENT ON COLUMN public.payroll.weekly_rest_snapshot IS '더할 때의 서버 �
 COMMENT ON COLUMN public.payroll.paid_absence_pay IS '유급으로 승인한 결근 금액(파트타이머). gross에 들어 있다';
 COMMENT ON COLUMN public.payroll.absence_snapshot IS '명세를 만든 때의 그 달 날짜별 예외 복사(적용 시작일 이후만). 없으면 NULL';
 COMMENT ON COLUMN public.payroll.first_settled_at IS '처음 정산 완료된 때. 정산이 풀려도 남는다(마감한 달 판정)';
+COMMENT ON COLUMN public.payroll.settled_weekly_rest_pay IS '마지막으로 정산 완료될 때의 주휴(없으면 0). 주휴 하한 기준. NULL=이 칸이 생기기 전 정산(하한 없음)';
 
 -- ── 2. 작은 도우미(private, 클라이언트가 직접 부르지 못한다) ────────────────
 CREATE OR REPLACE FUNCTION private.week_monday(p_date date) RETURNS date
@@ -354,6 +357,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, priva
   FROM private.month_bounds(p_payroll.year_month) b;
 $$;
 
+-- 정산한 달 주휴 하한 = least(마지막 정산 때 주휴, 지금 서버 계산 합계). 정산한 적 없거나 이 칸이 생기기 전 정산이면 0.
+-- confirm_weekly_rest(줄이기·풀기)와 정산 막기(140000, 주휴 없이·낮게 다시 정산)가 같은 기준을 쓴다.
+CREATE OR REPLACE FUNCTION private.weekly_rest_floor(p_payroll public.payroll, p_today date) RETURNS numeric
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
+  SELECT CASE WHEN coalesce(p_payroll.settled_weekly_rest_pay, 0) <= 0 THEN 0
+    ELSE least(p_payroll.settled_weekly_rest_pay, (SELECT coalesce(sum((w->>'amount')::numeric), 0)
+      FROM private.month_bounds(p_payroll.year_month) b,
+        jsonb_array_elements(private.weekly_rest_for_period(p_payroll.employee_id, b.month_from, b.month_to, p_today)) w)) END;
+$$;
+
 -- ── 5. 명세 검증·쓰기 ─────────────────────────────────────────────────
 -- 파트타이머 명세를 지금 정산하면 DAILY_WORK_REVIEW_REQUIRED로 막히는지(= '월 급여에 다시 반영' 필요).
 -- 아래 검증 트리거와 빠진 것 목록(needs_reapply)이 같은 함수를 쓴다. 주휴만 바뀐 것(WEEKLY_REST_CHANGED)은 넣지 않는다.
@@ -534,13 +547,14 @@ BEGIN
   IF TG_OP = 'INSERT' THEN
     IF NEW.weekly_rest_pay IS NOT NULL OR NEW.weekly_rest_snapshot IS NOT NULL OR NEW.weekly_rest_confirmed_by IS NOT NULL
       OR NEW.weekly_rest_confirmed_at IS NOT NULL OR NEW.weekly_rest_edited OR NEW.paid_absence_pay <> 0
-      OR NEW.absence_snapshot IS NOT NULL OR NEW.first_settled_at IS NOT NULL THEN
+      OR NEW.absence_snapshot IS NOT NULL OR NEW.first_settled_at IS NOT NULL OR NEW.settled_weekly_rest_pay IS NOT NULL THEN
       RAISE EXCEPTION 'PAYROLL_SERVER_OWNED' USING ERRCODE = '42501';
     END IF;
   ELSIF NEW.weekly_rest_pay IS DISTINCT FROM OLD.weekly_rest_pay OR NEW.weekly_rest_snapshot IS DISTINCT FROM OLD.weekly_rest_snapshot
     OR NEW.weekly_rest_confirmed_by IS DISTINCT FROM OLD.weekly_rest_confirmed_by OR NEW.weekly_rest_confirmed_at IS DISTINCT FROM OLD.weekly_rest_confirmed_at
     OR NEW.weekly_rest_edited IS DISTINCT FROM OLD.weekly_rest_edited OR NEW.paid_absence_pay IS DISTINCT FROM OLD.paid_absence_pay
-    OR NEW.absence_snapshot IS DISTINCT FROM OLD.absence_snapshot OR NEW.first_settled_at IS DISTINCT FROM OLD.first_settled_at THEN
+    OR NEW.absence_snapshot IS DISTINCT FROM OLD.absence_snapshot OR NEW.first_settled_at IS DISTINCT FROM OLD.first_settled_at
+    OR NEW.settled_weekly_rest_pay IS DISTINCT FROM OLD.settled_weekly_rest_pay THEN
     RAISE EXCEPTION 'PAYROLL_SERVER_OWNED' USING ERRCODE = '42501';
   END IF;
   RETURN NEW;
@@ -550,7 +564,7 @@ DROP TRIGGER IF EXISTS b_payroll_server_columns ON public.payroll;
 CREATE TRIGGER b_payroll_server_columns BEFORE INSERT OR UPDATE ON public.payroll
   FOR EACH ROW EXECUTE FUNCTION private.guard_payroll_server_columns();
 
--- 처음 정산한 때를 남기고(비우지 않음), 정규직 스냅샷이 바뀌면 그 달 예외를 복사한다.
+-- 처음 정산한 때를 남기고(비우지 않음), 정산 완료로 바뀔 때의 주휴를 남기고, 정규직 스냅샷이 바뀌면 그 달 예외를 복사한다.
 -- 이름이 z로 시작해 prepare_payroll_work 뒤에 돈다(여기서 바꾸는 칸 때문에 정산이 풀리지 않는다).
 CREATE OR REPLACE FUNCTION private.fill_payroll_server_columns() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
@@ -558,10 +572,14 @@ BEGIN
   IF TG_OP = 'UPDATE' THEN
     NEW.first_settled_at := coalesce(OLD.first_settled_at,
       CASE WHEN OLD.is_settled OR OLD.settled_at IS NOT NULL THEN coalesce(OLD.settled_at, now()) END);
+    NEW.settled_weekly_rest_pay := OLD.settled_weekly_rest_pay;
   ELSE
     NEW.first_settled_at := NULL;
+    NEW.settled_weekly_rest_pay := NULL;
   END IF;
   IF NEW.is_settled AND NEW.first_settled_at IS NULL THEN NEW.first_settled_at := coalesce(NEW.settled_at, now()); END IF;
+  -- 정산 완료로 바뀔 때마다 그때의 주휴를 남긴다(정산한 달 주휴 하한의 기준).
+  IF NEW.is_settled AND (TG_OP = 'INSERT' OR NOT OLD.is_settled) THEN NEW.settled_weekly_rest_pay := coalesce(NEW.weekly_rest_pay, 0); END IF;
   IF NEW.regular_wage_snapshot IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.regular_wage_snapshot IS DISTINCT FROM OLD.regular_wage_snapshot) THEN
     NEW.absence_snapshot := private.payroll_absence_snapshot(NEW.employee_id, NEW.year_month);
   END IF;
@@ -866,8 +884,7 @@ END $$;
 -- 주휴 확인(더하기·고치기·풀기). 앱이 새 세전으로 공제를 다시 계산해 p_calculated로 보낸다(apply_daily_payroll과 같은 모양).
 -- 명세 바탕(일별 근무·예외 복사·세전 식)이 지금과 같아야 한다(아니면 WEEKLY_REST_CHANGED → 다시 반영·다시 불러오기).
 -- p_edited=false면 금액이 서버 계산 합계와 같아야 하고, true면 0 이상 아무 금액. p_amount NULL이면 확인을 푼다.
--- 한 번이라도 정산된 달에서 더해 둔 주휴(0 초과)를 least(더해 둔 금액, 지금 계산)보다 낮추거나, 지금 계산이 0보다 큰데 풀면
--- PAYROLL_SETTLED_REDUCTION.
+-- 정산한 달 주휴 하한 least(마지막 정산 때 주휴, 지금 계산)보다 낮추거나, 하한이 0보다 큰데 풀면 PAYROLL_SETTLED_REDUCTION.
 CREATE OR REPLACE FUNCTION private.confirm_weekly_rest_on(p_payroll_id uuid, p_revision integer, p_amount numeric, p_edited boolean,
   p_calculated jsonb, p_today date) RETURNS public.payroll
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, private, pg_temp AS $$
@@ -903,11 +920,12 @@ BEGIN
      OR (NOT p_edited AND p_amount <> server_total)) THEN
     RAISE EXCEPTION 'WEEKLY_REST_INVALID' USING ERRCODE = '22023';
   END IF;
-  -- 한 번이라도 정산된 달이고 더해 둔 주휴가 0보다 크면 줄이기를 막는다(늘리기는 항상 허용):
-  --   · 금액: least(더해 둔 금액, 지금 서버 계산 합계)보다 낮으면 거절(다시 계산해 낮아진 금액 그대로는 허용, 그보다 낮게 고치기는 거절).
-  --   · 풀기(NULL): 지금 서버 계산 합계가 0보다 크면 거절, 0이면 허용.
-  IF coalesce(pr.weekly_rest_pay, 0) > 0 AND private.payroll_settled_once(e.id, pr.year_month)
-     AND ((p_amount IS NULL AND server_total > 0) OR p_amount < least(pr.weekly_rest_pay, server_total)) THEN
+  -- 정산한 달 주휴 하한 = least(마지막 정산 때 주휴, 지금 서버 계산 합계)(늘리기는 항상 허용).
+  --   · 금액이 하한보다 낮으면 거절(다시 계산해 낮아진 금액 그대로는 허용, 그보다 낮게 고치기는 거절).
+  --   · 풀기(NULL)는 하한이 0보다 크면 거절. 다시 넣기로 확인이 풀린 뒤에도 같은 하한이 남는다.
+  --   기준은 '마지막 정산 금액' 하나다: 정산 뒤 올려서 확인만 하고 다시 정산하지 않은 금액은 아직 마감된 급여가 아니다.
+  IF (p_amount IS NULL AND least(coalesce(pr.settled_weekly_rest_pay, 0), server_total) > 0)
+     OR p_amount < least(coalesce(pr.settled_weekly_rest_pay, 0), server_total) THEN
     RAISE EXCEPTION 'PAYROLL_SETTLED_REDUCTION' USING ERRCODE = '55000';
   END IF;
   new_gross := daily_total + pr.paid_absence_pay + coalesce(p_amount, 0);
@@ -1018,7 +1036,7 @@ REVOKE ALL ON FUNCTION private.week_monday(date), private.month_bounds(text), pr
   private.payroll_absence_snapshot(uuid, text), private.paid_absence_total(jsonb), private.payroll_settled_once(uuid, text),
   private.rest_day_slot(uuid, date, date), private.rest_day_candidates(uuid, date, date, date),
   private.weekly_rest_for_period(uuid, date, date, date), private.weekly_rest_is_current(public.payroll, date),
-  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb), private.last_work_day(public.employees),
+  private.daily_payroll_needs_reapply(public.payroll), private.regular_snapshot_mismatch(uuid, text, jsonb), private.last_work_day(public.employees), private.weekly_rest_floor(public.payroll, date),
   private.guard_payroll_server_columns(), private.fill_payroll_server_columns(), private.absence_change_unsettle(),
   private.get_payroll_close_gaps_on(uuid, text, date), private.open_clock_ins(uuid, uuid, date, date, date),
   private.answer_rest_day_on(uuid, date, text, boolean, boolean, date), private.answer_store_closed_day_on(uuid, date, date),

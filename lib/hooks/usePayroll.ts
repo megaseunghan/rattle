@@ -6,6 +6,7 @@ import { queryClient, queryKeys, useQueryScope } from '../query';
 import { STALE_TIME } from '../query/staleTimes';
 import {
   getPayrollByMonth,
+  getMyPayroll,
   upsertPayroll,
   replaceRegularPayroll,
   REGULAR_PAYROLL_SAVE_MESSAGES,
@@ -21,6 +22,8 @@ import { getWageHistory } from '../services/wageHistory';
 import { buildRegularWageSnapshot, regularSnapshotGross, regularSnapshotNonTaxable } from '../utils/regularWages';
 import { probationDayFactor } from '../services/payroll';
 import { getDeductedDates } from '../services/payrollClose';
+
+const PART_TIME_RECALC_MESSAGE = '파트타이머 급여는 근무시간에서 다시 넣어 주세요.';
 
 /** 공제 날짜가 그 달 재직 날짜에 없거나(입사 전·퇴사 뒤) 퇴사한 뒤의 달이면 계산을 멈추고 안내한다. */
 function buildSnapshotWithDeductions(employee: Employee, history: Parameters<typeof buildRegularWageSnapshot>[1], yearMonth: string, deductedDates: string[]) {
@@ -124,6 +127,8 @@ export function usePayroll(yearMonth: string, active = false) {
     if (previous.employee_id !== employee.id || previous.store_id !== store.id || previous.year_month !== yearMonth) {
       throw new UserFacingError('선택한 매장과 월의 급여를 다시 확인해주세요.');
     }
+    // 파트타이머·일별 근무 명세는 월급 계산으로 덮지 않는다(서버도 거절한다). 근무시간의 '급여에 넣기'가 그 길이다.
+    if (employee.employment_type === 'part_time' || previous.daily_work_snapshot) throw new UserFacingError(PART_TIME_RECALC_MESSAGE);
     setCalculating(employee.id);
     try {
       const result = await regularPayrollResult(employee, yearMonth, () => currentKey.current === key);
@@ -134,6 +139,18 @@ export function usePayroll(yearMonth: string, active = false) {
       if (currentKey.current === key) setCalculating(null);
     }
   }, [store, yearMonth, key, canManageStore, applySaved]);
+
+  /**
+   * 최신 명세를 다시 읽어 그 revision으로 다시 계산한다(쉰 날 답 저장으로 서버가 정산을 풀며 revision을 올린 뒤 등).
+   * 명세가 없으면 null. payrollId를 주면 그 명세가 아니거나 이미 정산된 명세일 때도 null(오래된 줄로 정산을 풀지 않는다).
+   */
+  const recalculateLatest = useCallback(async (employee: Employee, payrollId?: string): Promise<Payroll | null> => {
+    if (!store || !canManageStore || currentKey.current !== key) throw new UserFacingError('사장님이나 점장님에게 요청해주세요.');
+    const latest = await getMyPayroll(employee.id, yearMonth);
+    if (!latest || latest.store_id !== store.id) return null;
+    if (payrollId !== undefined && (latest.id !== payrollId || latest.is_settled)) return null;
+    return recalculate(employee, latest);
+  }, [store, yearMonth, key, canManageStore, recalculate]);
 
   const remove = useCallback(async (id: string) => {
     if (!canManageStore || currentKey.current !== key) throw new UserFacingError('사장님이나 점장님에게 요청해주세요.');
@@ -180,7 +197,7 @@ export function usePayroll(yearMonth: string, active = false) {
   return {
     payrolls: visiblePayrolls, loading: !!storeId && query.isFetching && query.data === undefined, calculating, savingDeductions,
     error: storeId && query.isError ? getErrorMessage(query.error) : null,
-    refetch, calculate, recalculate, saveWork, saveDeductions, remove,
+    refetch, calculate, recalculate, recalculateLatest, saveWork, saveDeductions, remove,
     totalLaborCost: sum(p => p.gross),
     totalNetPay: sum(p => p.net_pay),
     totalInsurance: sum(p => p.national_pension + p.health_insurance + p.long_term_care + p.employment_insurance),

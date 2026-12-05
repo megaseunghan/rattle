@@ -275,7 +275,13 @@ describe('검증 뒤 보완 2', () => {
   });
 });
 
-test('유급 결근 합계: 점장 본인 줄(DAILY_WORK_FORBIDDEN)은 사장님에게 요청하라고 안내한다', async () => {
+test('유급 결근 합계: DAILY_WORK_FORBIDDEN(점장 본인·파트타이머 아님·직원 없음)은 모두 맞는 문구로 안내한다', async () => {
   mockRpc.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'DAILY_WORK_FORBIDDEN' } });
-  await expect(getPaidAbsenceTotal('s', 'e', '2027-01')).rejects.toThrow('점장 본인 급여는 사장님이 바꿔요. 사장님에게 요청해 주세요.');
+  await expect(getPaidAbsenceTotal('s', 'e', '2027-01')).rejects.toThrow('이 직원의 급여는 여기서 바꿀 수 없어요. 사장님에게 확인해 주세요.');
+});
+
+test('쉰 날 답이 정산 마친 달 감액으로 거절되면 직원 확인 길을 말하지 않는다', async () => {
+  mockRpc.mockResolvedValueOnce({ data: null, error: { code: '55000', message: 'PAYROLL_SETTLED_REDUCTION' } });
+  await expect(answerRestDay({ employeeId: 'e', workDate: '2027-01-05', kind: 'absence_unexcused', isPaid: null }))
+    .rejects.toThrow('정산을 마친 달이라 급여가 줄어드는 쪽으로는 바꿀 수 없어요.');
 });

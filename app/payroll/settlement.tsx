@@ -78,7 +78,7 @@ export default function PayrollCloseScreen() {
   const canChange = useCallback((employee: Employee) => isOwner || (employee.user_id !== user?.id && employee.id !== access?.employee_id),
     [isOwner, user?.id, access?.employee_id]);
   const { gap: gapFlow, gapBusy, rest: restFlow, record } = useCloseFlows({ yearMonth, scope, active: data.isAdmin, rows, slipGaps: gaps, employees: emp.employees,
-    payrolls: pay.payrolls, canChange, guardWrite: () => guardWrite(), refetchPayrolls: pay.refetch, recalculate: pay.recalculate, openWork: setWorkEmployee });
+    payrolls: pay.payrolls, canChange, guardWrite: () => guardWrite(), refetchPayrolls: pay.refetch, recalculateLatest: pay.recalculateLatest, openWork: setWorkEmployee });
   const { notices } = usePayrollCloseNotices(yearMonth, data.isAdmin);
   const fiveOrMore = useStoreFill(store?.id ?? null, data.isAdmin).query.data?.headcount_class === 'five_or_more';
 
