@@ -255,7 +255,8 @@ await db.exec(`INSERT INTO public.daily_laborers(id, store_id, name, phone, bank
   ('${id(303)}', '${store}', '가상일용무근무옛', '01011110003', NULL, NULL, ${ts(4)}),
   ('${id(304)}', '${store}', '가상일용무근무새', '01011110004', NULL, NULL, now()),
   ('${id(305)}', '${store}', '가상일용4년', '01011110005', '가상은행', 'enc:v1:0005:c', now()),
-  ('${id(306)}', '${store}', '가상일용무근무7년', '01011110006', NULL, NULL, ${ts(7)});
+  ('${id(306)}', '${store}', '가상일용무근무7년', '01011110006', NULL, NULL, ${ts(7)}),
+  ('${id(307)}', '${deletedStore}', '가상일용삭제대기매장', '01011110007', NULL, NULL, ${ts(7)});
   INSERT INTO public.daily_labor_payments(id, store_id, laborer_id, paid_on) VALUES
   ('${id(311)}', '${store}', '${id(301)}', ${y(6)}), ('${id(312)}', '${store}', '${id(302)}', ${y(1)});
   INSERT INTO public.daily_labor_entries(id, store_id, laborer_id, work_date) VALUES
@@ -263,7 +264,7 @@ await db.exec(`INSERT INTO public.daily_laborers(id, store_id, name, phone, bank
   ('${id(323)}', '${store}', '${id(302)}', ${y(1)}), ('${id(324)}', '${store}', '${id(305)}', ${y(4)});
   UPDATE public.daily_labor_entries SET payment_id = '${id(311)}' WHERE id = '${id(321)}';
   UPDATE public.daily_labor_entries SET payment_id = '${id(312)}' WHERE id = '${id(322)}';
-  UPDATE public.daily_laborers SET memo = '가상메모', weekday_wage = 100000, weekend_wage = 120000 WHERE id IN ('${id(301)}', '${id(302)}', '${id(306)}');`);
+  UPDATE public.daily_laborers SET memo = '가상메모', weekday_wage = 100000, weekend_wage = 120000 WHERE id IN ('${id(301)}', '${id(302)}', '${id(306)}', '${id(307)}');`);
 
 // 매장 멤버(신청 때 휴대폰·이메일): 4년 전 퇴사자 / 1년 전 퇴사자 / 재직자 / 직원 없는 멤버 / 4년 전 퇴사 뒤 다시 신청(대기)
 await db.query(`INSERT INTO public.store_members(id, store_id, user_id, status, applicant_name, phone, user_email) VALUES
@@ -572,10 +573,13 @@ check((await one("SELECT left_at < now() - interval '3 years' AS old FROM public
 check([await count('public.store_join_profiles', 'member_id = $1', [id(401)]), await count('public.store_join_profiles', 'member_id = $1', [id(402)])], [0, 1], 'join profile copy of account');
 const laborers = (await db.query('SELECT name, phone IS NULL AS gone FROM public.daily_laborers ORDER BY id')).rows;
 check(laborers.map(r => [r.name, r.gone]), [['가상일용옛', true], ['가상일용최근', false], ['가상일용무근무옛', true], ['가상일용무근무새', false], ['가상일용4년', true],
-  ['(일용근로자)', true]], 'laborer contacts by last work date; name masked only for a laborer without any work or payment record');
+  ['(일용근로자)', true], ['가상일용삭제대기매장', false]], 'laborer contacts by last work date; name masked only for a laborer without any work or payment record');
 check((await db.query('SELECT memo, weekday_wage, weekend_wage, is_active FROM public.daily_laborers WHERE id = ANY($1) ORDER BY id', [[id(301), id(302), id(306)]])).rows,
   [{ memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true }, { memo: '가상메모', weekday_wage: 100000, weekend_wage: 120000, is_active: true },
    { memo: null, weekday_wage: 100000, weekend_wage: 120000, is_active: false }], 'laborer with old records keeps memo and wages; 5y without records: memo cleared, wages kept');
+check((await db.query('SELECT name, phone, memo, weekday_wage, is_active FROM public.daily_laborers WHERE id = $1', [id(307)])).rows,
+  [{ name: '가상일용삭제대기매장', phone: '01011110007', memo: '가상메모', weekday_wage: 100000, is_active: true }],
+  'laborer in a pending-deletion store is untouched');
 check((await db.query("SELECT id FROM public.notifications WHERE category <> 'board' ORDER BY id")).rows.map(r => r.id), [id(502), id(503), id(504), id(506), id(520), id(521), id(522), id(523)],
   'notifications 1y, open attendance task and deleted store kept (520 resolved but under 1 year)');
 check(await count('public.personal_info_access_logs'), 2, 'access logs past retain_until deleted (deleted store too)');
