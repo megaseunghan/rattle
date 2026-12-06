@@ -3,19 +3,19 @@
  * 누가 어떤 글을 보는지는 서버가 정한다(받는 사람이 아닌 공지·'사장·점장만' 건의·남이 숨긴 글은 오지 않는다).
  */
 import { useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Colors } from '../../constants/colors';
 import { Fonts } from '../../constants/fonts';
 import { Spacing } from '../../constants/designTokens';
 import { useAuth } from '../../lib/contexts/AuthContext';
-import { useBoardList, useBoardPhotoUrls } from '../../lib/hooks/useBoard';
+import { useBoardList, useBoardPhotoUrls, useBoardWriteBlock } from '../../lib/hooks/useBoard';
 import { EmptyState } from '../../lib/components/ui';
 import { GrayNotice } from '../../lib/components/notifications/GrayNotice';
 import { Skeleton, SkeletonGroup } from '../../lib/components/skeleton';
 import { TextTabs, type TextTab } from '../../lib/components/cleaning/cleaningUi';
-import { BoardAppBar, BoardCard } from '../../lib/components/board/boardUi';
+import { BoardAppBar, BoardCard, boardWriteBlockMessage } from '../../lib/components/board/boardUi';
 import { BoardPinnedRow, BoardPostRow } from '../../lib/components/board/BoardPostRows';
 import type { BoardFilter, BoardPostSummary } from '../../lib/types/board';
 
@@ -38,6 +38,13 @@ export default function BoardListScreen() {
   const posts = page?.posts ?? EMPTY;
   const photoPaths = useMemo(() => posts.map(post => post.first_photo_path).filter((path): path is string => !!path), [posts]);
   const photoUrls = useBoardPhotoUrls(photoPaths);
+  const writeBlock = useBoardWriteBlock();
+
+  /** 운영자가 쓰기를 막은 계정이면 글쓰기 화면으로 옮기지 않고 안내한다(실제로 막는 쪽은 서버다). */
+  function startWrite() {
+    if (writeBlock.blocked) { Alert.alert('게시판 글쓰기가 제한됐어요', boardWriteBlockMessage(writeBlock.until)); return; }
+    router.push('/board/new');
+  }
 
   async function onRefresh() {
     setRefreshing(true);
@@ -56,7 +63,7 @@ export default function BoardListScreen() {
   } else if (pinned.length === 0 && posts.length === 0) {
     body = filter === 'all'
       ? <EmptyState icon="chatbubbles-outline" illustration={null} title="아직 글이 없어요" description="매장에서 바뀐 것, 건의할 것을 올려 보세요."
-          ctaLabel="글쓰기" onCtaPress={() => router.push('/board/new')} />
+          ctaLabel="글쓰기" onCtaPress={startWrite} />
       : <EmptyState icon="chatbubbles-outline" illustration={null} title={`${TABS.find(tab => tab.key === filter)?.label ?? ''} 글이 아직 없어요`} />;
   } else {
     body = <>
@@ -77,7 +84,7 @@ export default function BoardListScreen() {
 
   return <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
     <BoardAppBar trail={store?.name} title="게시판" onBack={() => { if (router.canGoBack()) router.back(); else router.replace('/(tabs)'); }}
-      action={{ label: '글쓰기', onPress: () => router.push('/board/new') }} />
+      action={{ label: '글쓰기', onPress: startWrite }} />
     <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.tabs} contentContainerStyle={styles.tabsContent}>
       <TextTabs tabs={TABS} value={filter} onChange={setFilter} />
     </ScrollView>

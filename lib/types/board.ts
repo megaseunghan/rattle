@@ -55,6 +55,12 @@ interface BoardCommentBase {
   id: string;
   created_at: string;
 }
+/** 댓글 본문 안 '@이름' 태그. start는 본문에서 '@'의 0부터 세는 글자(코드 포인트) 위치다. 탈퇴한 사람은 user_id null. */
+export interface BoardCommentMention {
+  user_id: string | null;
+  name: string;
+  start: number;
+}
 export interface BoardVisibleComment extends BoardCommentBase {
   state: 'visible';
   author_id: string | null;
@@ -70,6 +76,8 @@ export interface BoardVisibleComment extends BoardCommentBase {
   can_edit: boolean;
   can_delete: boolean;
   can_hide: boolean;
+  /** 본문 안 태그(start 오름차순). 태그 기능 전 서버 응답에는 없다. */
+  mentions?: BoardCommentMention[];
 }
 /** 맨 위 댓글. 지웠거나 남이 숨긴 댓글은 답글이 있을 때만 자리(state)만 온다. */
 export type BoardThread =
@@ -111,6 +119,27 @@ export interface BoardPostInput {
   allowComments: boolean;
 }
 
+/** 댓글에서 부를 수 있는 사람(그 글을 볼 수 있는 지금 매장 사람, 나 제외). */
+export interface BoardMentionCandidate {
+  user_id: string;
+  name: string;
+  role: BoardRole;
+}
+
+/** 서버로 보내는 태그: 사람과 본문 안 '@' 글자(코드 포인트) 위치. 이름은 서버가 다시 찾는다. */
+export interface BoardMentionInput {
+  user_id: string;
+  start: number;
+}
+
+export type BoardReportReason = 'abuse' | 'privacy' | 'spam' | 'other';
+
+/** 운영자가 막은 계정인지(게시판 글·댓글 쓰기). until이 없으면 풀 때까지다. */
+export interface BoardWriteBlock {
+  blocked: boolean;
+  until: string | null;
+}
+
 export const BOARD_KIND_LABELS: Record<BoardKind, string> = { notice: '공지', change: '매장 변경', suggest: '건의', free: '자유' };
 export const BOARD_ROLE_LABELS: Record<BoardRole, string> = { owner: '사장', manager: '점장', employee: '직원', part_timer: '파트타이머' };
 export const BOARD_AUDIENCE_LABELS: Record<BoardAudience, string> = { all: '모두', staff: '직원만', part_timer: '파트타이머만' };
@@ -119,3 +148,9 @@ export const BOARD_TITLE_MAX = 60;
 export const BOARD_BODY_MAX = 4000;
 export const BOARD_COMMENT_MAX = 1000;
 export const BOARD_PHOTO_MAX = 10;
+/** 한 댓글에서 부를 수 있는 사람 수. */
+export const BOARD_MENTION_MAX = 10;
+export const BOARD_REPORT_REASON_LABELS: Record<BoardReportReason, string> = {
+  abuse: '욕설·괴롭힘', privacy: '개인정보 노출', spam: '스팸·광고', other: '기타',
+};
+export const BOARD_REPORT_DETAIL_MAX = 300;

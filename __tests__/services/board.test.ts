@@ -1,6 +1,6 @@
 import {
-  confirmBoardPost, createBoardComment, createBoardPosts, deleteBoardPost, getBoardPost, getBoardSummary, listBoardPosts, requestBoardPush,
-  reserveBoardPhotos, setBoardPostHidden, updateBoardPost,
+  confirmBoardPost, createBoardComment, createBoardPosts, deleteBoardPost, getBoardPost, getBoardSummary, getBoardWriteBlock, listBoardMentionCandidates,
+  listBoardPosts, reportBoardContent, requestBoardPush, reserveBoardPhotos, setBoardPostHidden, updateBoardComment, updateBoardPost,
 } from '../../lib/services/board';
 import { getBoardPhotoUrls, removeBoardPhotos, uploadBoardPhotoBytes } from '../../lib/services/boardPhotos';
 import type { BoardPostInput } from '../../lib/types/board';
@@ -121,4 +121,65 @@ test('사진 올리기는 같은 자리에 다시 올릴 수 있고(응답 유�
   mockRemove.mockResolvedValueOnce({ error: new Error('denied') });
   expect(await removeBoardPhotos(['set/a.jpg'])).toBe(false);
   expect(await removeBoardPhotos([])).toBe(true);
+});
+
+describe('게시판 2차 — 태그·신고·쓰기 제한 RPC', () => {
+  const tagged = [{ user_id: 'u1', start: 0, name: '김민' }, { user_id: 'u2', start: 4, name: '박' }];
+
+  test('태그가 없는 새 댓글은 p_mentions 칸을 보내지 않는다(예전 서버에서도 그대로 된다)', async () => {
+    // Act
+    await createBoardComment('c-1', 'post-1', '안녕하세요', null, []);
+    await createBoardComment('c-2', 'post-1', '안녕하세요', null);
+    // Assert
+    expect(mockRpc).toHaveBeenNthCalledWith(1, 'create_board_comment', { p_id: 'c-1', p_post_id: 'post-1', p_body: '안녕하세요', p_reply_to: null });
+    expect(mockRpc).toHaveBeenNthCalledWith(2, 'create_board_comment', { p_id: 'c-2', p_post_id: 'post-1', p_body: '안녕하세요', p_reply_to: null });
+  });
+
+  test('태그가 있으면 사람과 위치만 보낸다(이름은 보내지 않는다)', async () => {
+    await createBoardComment('c-1', 'post-1', '@김민 @박', 'c-0', tagged);
+    expect(mockRpc).toHaveBeenLastCalledWith('create_board_comment', {
+      p_id: 'c-1', p_post_id: 'post-1', p_body: '@김민 @박', p_reply_to: 'c-0', p_mentions: [{ user_id: 'u1', start: 0 }, { user_id: 'u2', start: 4 }],
+    });
+  });
+
+  test('댓글 고치기는 태그가 없으면 p_mentions 칸을 보내지 않는다(태그 기능 전 서버에서도 고칠 수 있다)', async () => {
+    await updateBoardComment('c-1', '고친 글', []);
+    expect(mockRpc).toHaveBeenLastCalledWith('update_board_comment', { p_comment_id: 'c-1', p_body: '고친 글' });
+    await updateBoardComment('c-1', '@김민 고친 글', tagged.slice(0, 1));
+    expect(mockRpc).toHaveBeenLastCalledWith('update_board_comment', { p_comment_id: 'c-1', p_body: '@김민 고친 글', p_mentions: [{ user_id: 'u1', start: 0 }] });
+  });
+
+  test('부를 사람 목록은 글 ID로 받고, 빈 응답은 빈 목록이다', async () => {
+    const people = [{ user_id: 'u1', name: '김민', role: 'employee' }];
+    mockRpc.mockResolvedValueOnce({ data: people, error: null });
+    expect(await listBoardMentionCandidates('post-1')).toEqual(people);
+    expect(mockRpc).toHaveBeenLastCalledWith('list_board_mention_candidates', { p_post_id: 'post-1' });
+    mockRpc.mockResolvedValueOnce({ data: null, error: null });
+    expect(await listBoardMentionCandidates('post-1')).toEqual([]);
+  });
+
+  test('신고는 글·댓글·사유·설명을 보내고 이미 신고했는지 돌려준다(빈 설명은 null)', async () => {
+    mockRpc.mockResolvedValueOnce({ data: { reused: false }, error: null });
+    expect(await reportBoardContent('post-1', null, 'spam', '  ')).toEqual({ reused: false });
+    expect(mockRpc).toHaveBeenLastCalledWith('report_board_content', { p_post_id: 'post-1', p_comment_id: null, p_reason: 'spam', p_detail: null });
+    mockRpc.mockResolvedValueOnce({ data: { reused: true }, error: null });
+    expect(await reportBoardContent('post-1', 'c-1', 'other', ' 계속 욕을 해요 ')).toEqual({ reused: true });
+    expect(mockRpc).toHaveBeenLastCalledWith('report_board_content', { p_post_id: 'post-1', p_comment_id: 'c-1', p_reason: 'other', p_detail: '계속 욕을 해요' });
+  });
+
+  test('쓰기 제한은 인자 없이 묻는다', async () => {
+    mockRpc.mockResolvedValueOnce({ data: { blocked: true, until: '2026-12-20T00:00:00Z' }, error: null });
+    expect(await getBoardWriteBlock()).toEqual({ blocked: true, until: '2026-12-20T00:00:00Z' });
+    expect(mockRpc).toHaveBeenLastCalledWith('get_board_write_block', {});
+  });
+
+  test('새 RPC도 서버 오류를 그대로 던진다(호출하는 쪽이 정한다)', async () => {
+    const error = { message: 'BOARD_REPORT_LIMIT', code: '22023' };
+    mockRpc.mockResolvedValue({ data: null, error });
+    await expect(reportBoardContent('post-1', null, 'abuse', '')).rejects.toBe(error);
+    await expect(listBoardMentionCandidates('post-1')).rejects.toBe(error);
+    await expect(getBoardWriteBlock()).rejects.toBe(error);
+    await expect(createBoardComment('c-1', 'post-1', '@김민', null, tagged)).rejects.toBe(error);
+    await expect(updateBoardComment('c-1', '글', [])).rejects.toBe(error);
+  });
 });

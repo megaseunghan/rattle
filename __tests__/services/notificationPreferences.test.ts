@@ -2,7 +2,7 @@ jest.mock('../../lib/supabase', () => ({ supabase: { from: jest.fn() } }));
 import { supabase } from '../../lib/supabase';
 import {
   getNotificationPreferences, notifyIfEnabled, preferenceKeyOf, preferencesOrDefault, setNotificationPreference,
-  PREFERENCES_UPDATE_MESSAGE,
+  NOTIFICATION_PREFERENCE_DEFS, PREFERENCES_UPDATE_MESSAGE,
 } from '../../lib/services/notifications';
 
 const responses: Record<string, any[]> = {};
@@ -25,6 +25,9 @@ it('알림 종류마다 따르는 설정을 정한다(매출은 설정 없음)',
   expect(preferenceKeyOf({ category: 'sales' })).toBeNull();
   expect(preferenceKeyOf({ category: 'board', type: 'board_notice' })).toBe('board_notice');
   expect(preferenceKeyOf({ category: 'board', type: 'board_reply' })).toBe('board_comment');
+  // 댓글에서 나를 부른 알림도 '댓글' 설정을 따른다(끄면 오지 않는다). 신고 알림은 설정 없이 늘 온다.
+  expect(preferenceKeyOf({ category: 'board', type: 'board_mention' })).toBe('board_comment');
+  expect(preferenceKeyOf({ category: 'board', type: 'board_report' })).toBeNull();
   expect(preferenceKeyOf({ category: 'board', type: 'unknown' })).toBeNull();
 });
 
@@ -54,4 +57,9 @@ it('품절 임박 알림은 매장 설정을 읽지 않고 바로 만든다(받�
   await notifyIfEnabled({ storeId: 's', settingKey: 'stock_low', category: 'stock', type: 'low_stock', title: '품절 임박', message: 'm', dedupeKey: 'k' });
   expect((supabase.from as jest.Mock).mock.calls.map(([table]) => table)).toEqual(['notifications']);
   expect(chains[0].upsert).toHaveBeenCalledWith(expect.objectContaining({ store_id: 's', dedupe_key: 'k' }), { onConflict: 'store_id,dedupe_key', ignoreDuplicates: true });
+});
+
+it('댓글 설정 설명은 댓글에서 나를 부를 때도 알린다고 말한다', () => {
+  const comment = NOTIFICATION_PREFERENCE_DEFS.find(def => def.key === 'board_comment');
+  expect(comment?.description).toBe('내 글에 댓글이, 내 댓글에 답글이 달리거나 댓글에서 나를 부르면 알려 줘요');
 });

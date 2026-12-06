@@ -20,7 +20,7 @@ export const NOTIFICATION_PREFERENCE_DEFS: readonly NotificationPreferenceDef[] 
   { key: 'board_notice', group: '게시판', label: '공지', description: '새 공지가 올라오면 알려 줘요', managersOnly: false },
   { key: 'board_suggest', group: '게시판', label: '건의', description: '직원이 건의를 올리면 알려 줘요', managersOnly: true },
   { key: 'board_change', group: '게시판', label: '매장 변경', description: '매장에서 바뀐 것이 올라오면 알려 줘요', managersOnly: false },
-  { key: 'board_comment', group: '게시판', label: '댓글', description: '내 글에 댓글이, 내 댓글에 답글이 달리면 알려 줘요', managersOnly: false },
+  { key: 'board_comment', group: '게시판', label: '댓글', description: '내 글에 댓글이, 내 댓글에 답글이 달리거나 댓글에서 나를 부르면 알려 줘요', managersOnly: false },
   { key: 'stock_low', group: '재고', label: '품절 임박', description: '안전 수량 아래로 떨어지면 알려 줘요', managersOnly: false },
   { key: 'attendance', group: '근무', label: '출퇴근 확인', description: '퇴근 기록이 빠졌거나, 인건비 기록에 실패했거나, 직원이 출퇴근 휴대폰을 등록하거나 바꾸려고 할 때', managersOnly: true },
   { key: 'member_requests', group: '매장 참여', label: '매장 참여 요청', description: '새 직원이 참여 코드로 신청했을 때', managersOnly: true },
@@ -37,10 +37,10 @@ export function preferenceKeyOf(notification: Pick<AppNotification, 'category'> 
   return null;
 }
 
-/** 게시판 알림 종류(type) → 설정. 댓글과 답글은 한 설정을 따른다. */
+/** 게시판 알림 종류(type) → 설정. 댓글·답글·댓글에서 부르기는 한 설정을 따른다. 신고 알림(board_report)은 설정 없이 늘 온다. */
 const BOARD_PREFERENCE_BY_TYPE: Readonly<Record<string, NotificationPreferenceKey>> = {
   board_notice: 'board_notice', board_suggest: 'board_suggest', board_change: 'board_change',
-  board_comment: 'board_comment', board_reply: 'board_comment',
+  board_comment: 'board_comment', board_reply: 'board_comment', board_mention: 'board_comment',
 };
 
 /** 근태 알림은 서버가 만드는 종류만 보여 준다(기기 바뀜은 2026-12-03 권한 표: 사장·점장에게 알림). */

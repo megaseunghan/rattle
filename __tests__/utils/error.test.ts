@@ -25,6 +25,11 @@ describe('사용자 오류 문구', () => {
     const thrown = mapMemberApprovalError({ code: 'P0001', message: 'OWNERSHIP_CURRENT_MEMBER_REQUIRED' });
     expect(getErrorMessage(thrown, '다시 시도해주세요.')).toBe('지금 일하는 직원에게만 넘길 수 있어요. 직원 정보를 확인해주세요.');
   });
+  it('게시판 쓰기 제한·태그 수·신고 횟수 거절은 다음 행동을 안내한다', () => {
+    expect(getErrorMessage({ code: '42501', message: 'BOARD_WRITE_BLOCKED' }, '글을 올리지 못했어요.')).toBe('게시판 글쓰기가 제한됐어요.');
+    expect(getErrorMessage({ code: '22023', message: 'BOARD_MENTION_LIMIT' }, '댓글을 올리지 못했어요.')).toBe('한 댓글에 10명까지 부를 수 있어요.');
+    expect(getErrorMessage({ code: '22023', message: 'BOARD_REPORT_LIMIT' }, '신고하지 못했어요.')).toBe('잠시 뒤에 다시 신고해 주세요.');
+  });
   it('알 수 없는 업무 오류도 원문으로 노출하지 않는다', () => {
     expect(getErrorMessage({ code: 'P0001', message: 'unknown payroll database error' }, '다시 시도해주세요.')).toBe('다시 시도해주세요.');
   });

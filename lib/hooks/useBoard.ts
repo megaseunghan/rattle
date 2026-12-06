@@ -11,18 +11,24 @@ import { useAuth } from '../contexts/AuthContext';
 import { usePreviewWriteGuard } from './usePreviewWriteGuard';
 import { invalidateStoreData, queryClient, queryKeys, useQueryScope } from '../query';
 import { withCommentHidden, withCommentRemoved, withEditedComment, withNewComment } from '../board/commentCache';
+import type { ResolvedMention } from '../board/mentions';
 import {
   confirmBoardPost, createBoardComment, deleteBoardComment, deleteBoardPost, getBoardPost, getBoardPostReaders, getBoardSummary,
-  listBoardPosts, requestBoardPush, setBoardCommentHidden, setBoardPostHidden, updateBoardComment,
+  getBoardWriteBlock, listBoardMentionCandidates, listBoardPosts, reportBoardContent, requestBoardPush, setBoardCommentHidden,
+  setBoardPostHidden, updateBoardComment,
 } from '../services/board';
 import { getBoardPhotoUrls, removeBoardPhotos } from '../services/boardPhotos';
-import type { BoardFilter, BoardPage, BoardPostDetail, BoardPostInput, BoardReader, BoardSummary } from '../types/board';
+import type {
+  BoardFilter, BoardMentionCandidate, BoardPage, BoardPostDetail, BoardPostInput, BoardReader, BoardReportReason, BoardSummary, BoardWriteBlock,
+} from '../types/board';
 
 const BOARD_DOMAIN = 'board';
 /** 사진 서명 주소는 글·댓글을 쓸 때마다 다시 받지 않게 따로 둔다(주소가 바뀌면 사진을 다시 내려받는다). */
 const BOARD_PHOTO_DOMAIN = 'board-photo';
 /** 화면에 다시 들어올 때 이 시간 안이면 다시 받지 않는다. */
 const BOARD_STALE_MS = 30_000;
+/** 부를 사람 목록·쓰기 제한은 자주 바뀌지 않는다. */
+const BOARD_SLOW_STALE_MS = 5 * 60_000;
 /** 서명 주소(1시간)보다 짧게. */
 export const PHOTO_URL_STALE_MS = 30 * 60_000;
 
@@ -281,17 +287,26 @@ export function useBoardPost(postId: string, { markRead: markOnOpen = true }: Bo
     await settle();
   }, [postId, key, settle, assertCanWrite]);
 
-  const addComment = useCallback(async (commentId: string, body: string, replyTo: string | null) => {
+  /** mentions는 보낼 때 한 번 계산한 태그(resolveMentions). 화면에는 먼저 넣고, 다시 받으면 서버가 받아들인 태그로 바뀐다. */
+  const addComment = useCallback(async (commentId: string, body: string, replyTo: string | null, mentions: readonly ResolvedMention[] = []) => {
     assertCanWrite();
-    await createBoardComment(commentId, postId, body, replyTo);
+    await createBoardComment(commentId, postId, body, replyTo, mentions);
     void requestBoardPush({ commentId });
-    await settle(post => withNewComment(post, { id: commentId, body, replyTo, authorId: userId, createdAt: new Date().toISOString() }));
+    await settle(post => withNewComment(post, { id: commentId, body, replyTo, authorId: userId, createdAt: new Date().toISOString(), mentions: [...mentions] }));
   }, [postId, userId, settle, assertCanWrite]);
-  const editComment = useCallback(async (commentId: string, body: string) => {
+  const editComment = useCallback(async (commentId: string, body: string, mentions: readonly ResolvedMention[] = []) => {
     assertCanWrite();
-    await updateBoardComment(commentId, body);
-    await settle(post => withEditedComment(post, commentId, body, new Date().toISOString()));
+    await updateBoardComment(commentId, body, mentions);
+    // 고치면서 새로 부른 사람에게 휴대폰 알림을 보낸다(서버는 아직 안 보낸 알림만 한 번 가져간다).
+    if (mentions.length > 0) void requestBoardPush({ commentId });
+    await settle(post => withEditedComment(post, commentId, body, new Date().toISOString(), [...mentions]));
   }, [settle, assertCanWrite]);
+  /** 신고(commentId null이면 글). 신고는 화면 값을 바꾸지 않는다. 이미 신고한 대상이면 true. */
+  const report = useCallback(async (commentId: string | null, reason: BoardReportReason, detail: string): Promise<boolean> => {
+    assertCanWrite();
+    const result = await reportBoardContent(postId, commentId, reason, detail);
+    return !!result?.reused;
+  }, [postId, assertCanWrite]);
   const removeComment = useCallback(async (commentId: string) => {
     assertCanWrite();
     await deleteBoardComment(commentId);
@@ -307,7 +322,7 @@ export function useBoardPost(postId: string, { markRead: markOnOpen = true }: Bo
     post: enabled ? query.data ?? null : null,
     loading: enabled && query.isPending,
     error: enabled && query.isError && !query.data ? query.error : null,
-    refetch, confirm, setHidden, remove, addComment, editComment, removeComment, setCommentHidden,
+    refetch, confirm, setHidden, remove, addComment, editComment, removeComment, setCommentHidden, report,
   };
 }
 
@@ -318,4 +333,34 @@ export function useBoardReaders(postId: string, open: boolean) {
   const query = useQuery({ queryKey: key, queryFn: () => getBoardPostReaders(postId), enabled: ready && open && !!postId, staleTime: 0 }, queryClient);
   const readers: BoardReader[] | null = query.data ?? null;
   return { readers, loading: query.isPending && open, failed: query.isError, refetch: query.refetch };
+}
+
+const NO_CANDIDATES: BoardMentionCandidate[] = [];
+
+/**
+ * 댓글에서 부를 수 있는 사람. enabled는 입력칸에 처음 '@'를 친 때부터 켠다.
+ * 못 받으면(예전 서버 포함) 목록 없이 조용히 둔다 — 댓글 쓰기는 막지 않는다.
+ */
+export function useBoardMentionCandidates(postId: string, enabled: boolean): BoardMentionCandidate[] {
+  const { scope, storeId, ready } = useBoardScope();
+  const key = useMemo(() => queryKeys.store(scope, storeId, BOARD_DOMAIN, 'mention-candidates', postId), [scope, storeId, postId]);
+  const query = useQuery({
+    queryKey: key, queryFn: () => listBoardMentionCandidates(postId), enabled: ready && enabled && !!postId,
+    staleTime: BOARD_SLOW_STALE_MS, retry: false, refetchOnWindowFocus: false,
+  }, queryClient);
+  return ready && enabled && Array.isArray(query.data) ? query.data : NO_CANDIDATES;
+}
+
+const NOT_BLOCKED: BoardWriteBlock = { blocked: false, until: null };
+
+/**
+ * 운영자가 내 계정의 게시판 쓰기를 막았는지(글쓰기 버튼·댓글 입력칸 안내용).
+ * 못 받거나 예전 서버(함수 없음)면 막히지 않은 것으로 본다 — 실제로 막는 쪽은 서버다.
+ */
+export function useBoardWriteBlock(): BoardWriteBlock {
+  const { scope, storeId, ready } = useBoardScope();
+  const key = useMemo(() => queryKeys.store(scope, storeId, BOARD_DOMAIN, 'write-block'), [scope, storeId]);
+  const query = useQuery({ queryKey: key, queryFn: getBoardWriteBlock, enabled: ready, staleTime: BOARD_SLOW_STALE_MS, retry: false }, queryClient);
+  const data = ready && !query.isError ? query.data : undefined;
+  return data?.blocked === true ? { blocked: true, until: data.until ?? null } : NOT_BLOCKED;
 }
