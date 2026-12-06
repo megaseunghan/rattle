@@ -36,7 +36,8 @@ export function BoardReportSheet({ visible, onClose, onSubmit }: Props) {
 
   const trimmed = detail.trim();
   const canSubmit = reason !== null && (reason !== 'other' || trimmed.length > 0) && !sending;
-  const dirty = !sending && (reason !== null || trimmed.length > 0);
+  // 적은 글이 있을 때만 닫기 전에 묻는다(사유만 고른 것은 다시 고르면 된다).
+  const dirty = !sending && trimmed.length > 0;
 
   async function submit() {
     if (!canSubmit || !reason) return;
@@ -58,7 +59,10 @@ export function BoardReportSheet({ visible, onClose, onSubmit }: Props) {
 
   return <TitledSheet visible={visible} title="신고하기" onClose={onClose} dirty={dirty} footer={footer}>
     <Text style={styles.question}>{QUESTION}</Text>
-    <ChoiceList label={QUESTION} options={OPTIONS} value={reason} onChange={setReason} disabled={sending} />
+    {/* 선택지의 고른 줄 바탕은 글자보다 14만큼 넓다. 시트 본문(스크롤)이 그 바깥을 잘라 내므로 안쪽으로 들여 둔다(입력칸 글자와 같은 줄). */}
+    <View style={styles.choices}>
+      <ChoiceList label={QUESTION} options={OPTIONS} value={reason} onChange={setReason} disabled={sending} />
+    </View>
     <TextInput style={styles.input} value={detail} onChangeText={setDetail} multiline maxLength={BOARD_REPORT_DETAIL_MAX} editable={!sending}
       placeholder={reason === 'other' ? '어떤 점이 문제인지 적어 주세요' : '자세한 내용을 적어 주세요(선택)'} placeholderTextColor={Colors.gray400}
       accessibilityLabel="자세한 내용" textAlignVertical="top" />
@@ -67,6 +71,7 @@ export function BoardReportSheet({ visible, onClose, onSubmit }: Props) {
 
 const styles = StyleSheet.create({
   question: { fontFamily: Fonts.wantedSemiBold, fontSize: 15, color: Colors.gray700 },
+  choices: { paddingHorizontal: 14 },
   input: {
     minHeight: 96, maxHeight: 160, marginTop: 12, marginBottom: 8, borderRadius: 14, backgroundColor: Colors.gray100,
     paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, fontFamily: Fonts.wantedRegular, fontSize: 15, lineHeight: 22, color: Colors.black,

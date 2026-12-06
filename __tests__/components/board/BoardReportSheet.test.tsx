@@ -26,6 +26,16 @@ test('사유를 골라야 신고하기 버튼이 켜진다', () => {
   fireEvent.press(screen.getByRole('radio', { name: '스팸·광고' }));
   // Assert
   expect(submitButton().props.accessibilityState.disabled).toBe(false);
+  // 사유만 고른 채로 닫을 때는 '버릴까요?'를 묻지 않는다.
+  expect(mockDirty.at(-1)).toBe(false);
+});
+
+test('글을 적었을 때만 닫기 전에 버릴지 묻는다', () => {
+  render(<BoardReportSheet visible onClose={jest.fn()} onSubmit={jest.fn()} />);
+  fireEvent.press(screen.getByRole('radio', { name: '스팸·광고' }));
+  fireEvent.changeText(screen.getByLabelText('자세한 내용'), '   ');
+  expect(mockDirty.at(-1)).toBe(false);
+  fireEvent.changeText(screen.getByLabelText('자세한 내용'), '광고 글이에요');
   expect(mockDirty.at(-1)).toBe(true);
 });
 
